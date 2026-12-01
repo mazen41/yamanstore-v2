@@ -1,0 +1,31 @@
+.env
+.env.*
+!.env.example
+
+*.log
+
+uploads/
+temp/
+cache/
+
+.DS_Store
+Thumbs.db
+
+node_modules/
+vendor/
+
+.idea/
+.vscode/
+
+# Large WordPress folders
+/wp*/
+uploads/
+
+profile.php.zip
+/erpgo/
+/infyhms/
+/config/aqari-pro-backup/
+
+# Server-only DB credentials (never commit)
+config/db.local.php
+.git-backup-before-cleanup/
