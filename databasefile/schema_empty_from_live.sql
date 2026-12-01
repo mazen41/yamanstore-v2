@@ -3888,7 +3888,7 @@ CREATE TABLE `whatsapp_templates` (
 /*!50001 SET character_set_results     = utf8mb4 */;
 /*!50001 SET collation_connection      = utf8mb4_general_ci */;
 /*!50001 CREATE ALGORITHM=UNDEFINED */
-/*!50013 DEFINER=`u724930382_yamanstore`@`127.0.0.1` SQL SECURITY DEFINER */
+/*!50013 SQL SECURITY DEFINER */
 /*!50001 VIEW `active_sessions` AS select `sl`.`user_id` AS `user_id`,`u`.`username` AS `username`,`u`.`full_name` AS `full_name`,`sl`.`session_id` AS `session_id`,`sl`.`ip_address` AS `ip_address`,`sl`.`created_at` AS `login_time`,timestampdiff(MINUTE,`sl`.`created_at`,current_timestamp()) AS `session_duration_minutes` from (`session_logs` `sl` join `users` `u` on(`sl`.`user_id` = `u`.`id`)) where `sl`.`action` = 'login' and exists(select 1 from `session_logs` `sl2` where `sl2`.`user_id` = `sl`.`user_id` and `sl2`.`session_id` = `sl`.`session_id` and `sl2`.`action` in ('logout','timeout') and `sl2`.`created_at` > `sl`.`created_at` limit 1) is false and `sl`.`created_at` > current_timestamp() - interval 2 hour order by `sl`.`created_at` desc */;
 /*!50001 SET character_set_client      = @saved_cs_client */;
 /*!50001 SET character_set_results     = @saved_cs_results */;

@@ -32,7 +32,9 @@ class Database {
                 )
             );
         } catch(PDOException $e) {
-            echo "Connection Error: " . $e->getMessage();
+            error_log('DB connection failed: ' . $e->getMessage());
+            http_response_code(500);
+            echo 'Database connection failed. Please try again later.';
             die();
         }
         return $this->conn;
