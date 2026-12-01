@@ -3,6 +3,7 @@
  * customer_summary_pdf.php — Matches customer_summary.php exactly
  */
 session_start();
+require_once __DIR__ . '/../../includes/report_access.php';
 
 // Large reports (many customers + order lines) need more memory/time than the PHP defaults
 ini_set('memory_limit', '1024M');

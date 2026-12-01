@@ -1,9 +1,15 @@
 <?php
 /**
- * Secured Login Page with Complete Security Implementation
- * AES-256-CBC, CSRF, XSS, SQL Injection Protection, Rate Limiting, Session Management
+ * Login with password hashing, CSRF protection, throttling, and secure sessions.
  */
 
+// Set cookie flags before creating the session cookie.
+ini_set('session.cookie_httponly', '1');
+ini_set('session.use_only_cookies', '1');
+ini_set('session.cookie_samesite', 'Lax');
+if (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') {
+    ini_set('session.cookie_secure', '1');
+}
 session_start();
 
 // If user is already logged in, redirect to dashboard
@@ -33,16 +39,17 @@ if (isset($_GET['timeout'])) {
 
 // Rate limiting helper functions
 function checkRateLimit($db, $username, $ip_address) {
-    $stmt = $db->prepare("
-        SELECT COUNT(*) as attempts 
-        FROM failed_login_attempts 
-        WHERE (username = ? OR ip_address = ?) 
-        AND attempted_at > DATE_SUB(NOW(), INTERVAL 15 MINUTE)
-    ");
+    $stmt = $db->prepare("SELECT
+        SUM(username = ?) AS account_attempts,
+        SUM(ip_address = ?) AS network_attempts
+        FROM failed_login_attempts
+        WHERE attempted_at > DATE_SUB(NOW(), INTERVAL 15 MINUTE)");
     $stmt->execute([$username, $ip_address]);
-    $result = $stmt->fetch(PDO::FETCH_ASSOC);
-    
-    return $result['attempts'] < 5;
+    $result = $stmt->fetch(PDO::FETCH_ASSOC) ?: [];
+    // Account throttle blocks targeted guessing; the higher network threshold
+    // slows distributed username guessing without locking a shared office out
+    // after a few mistakes.
+    return (int)($result['account_attempts'] ?? 0) < 5 && (int)($result['network_attempts'] ?? 0) < 50;
 }
 
 function logFailedAttempt($db, $username, $ip_address, $user_agent) {
@@ -54,20 +61,10 @@ function logFailedAttempt($db, $username, $ip_address, $user_agent) {
 }
 
 function getClientIP() {
-    $ip_keys = ['HTTP_CLIENT_IP', 'HTTP_X_FORWARDED_FOR', 'HTTP_X_FORWARDED', 
-                'HTTP_X_CLUSTER_CLIENT_IP', 'HTTP_FORWARDED_FOR', 'HTTP_FORWARDED', 'REMOTE_ADDR'];
-    
-    foreach ($ip_keys as $key) {
-        if (array_key_exists($key, $_SERVER) === true) {
-            foreach (explode(',', $_SERVER[$key]) as $ip) {
-                $ip = trim($ip);
-                if (filter_var($ip, FILTER_VALIDATE_IP) !== false) {
-                    return $ip;
-                }
-            }
-        }
-    }
-    return $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
+    // Forwarded headers are user-controlled unless the application explicitly
+    // trusts a configured reverse proxy, so use the connection address here.
+    $ip = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
+    return filter_var($ip, FILTER_VALIDATE_IP) ? $ip : '0.0.0.0';
 }
 
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
@@ -102,7 +99,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         $stmt->execute([$username, $username]);
         $user = $stmt->fetch(PDO::FETCH_ASSOC);
         
-        if (!$user || !password_verify($password, $user['password'])) {
+        if (!$user || (int)$user['is_active'] !== 1 || !password_verify($password, $user['password'])) {
             // Log failed attempt
             logFailedAttempt($db, $username, $ip_address, $_SERVER['HTTP_USER_AGENT'] ?? '');
             
@@ -116,8 +113,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         }
         
         // Clear failed attempts on successful login
-        $db->prepare("DELETE FROM failed_login_attempts WHERE username = ? OR ip_address = ?")
-           ->execute([$username, $ip_address]);
+        $db->prepare("DELETE FROM failed_login_attempts WHERE username = ?")
+           ->execute([$username]);
         
         // Regenerate session ID (Session Hijacking Protection)
         session_regenerate_id(true);
@@ -172,6 +169,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         
         // --- END EDITED REDIRECT LOGIC ---
         
+    } catch (PDOException $e) {
+        error_log('Login request failed: ' . $e->getMessage());
+        $error_message = 'تعذر تسجيل الدخول الآن. حاول مرة أخرى لاحقاً.';
     } catch (Exception $e) {
         $error_message = $e->getMessage();
         $is_credentials_error = (strpos($error_message, 'كلمة المرور غير صحيحة') !== false);
@@ -238,7 +238,7 @@ $page_title = 'تسجيل الدخول';
             <div class="mt-4 flex justify-center">
                 <div class="security-badge inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-amber-100 text-amber-800">
                     <i class="fas fa-lock ml-1"></i>
-                    محمي بتشفير AES-256-CBC
+                    كلمات المرور لا تُحفظ كنص ظاهر
                 </div>
             </div>
         </div>
@@ -332,25 +332,21 @@ $page_title = 'تسجيل الدخول';
                 </div>
             </form>
             
-            <!-- Security Features -->
+            <!-- Security information -->
             <div class="mt-6 pt-6 border-t border-gray-200">
-                <p class="text-xs text-gray-600 text-center mb-3 font-semibold">ميزات الأمان المفعلة:</p>
+                <p class="text-xs text-gray-600 text-center mb-3 font-semibold">إجراءات حماية تسجيل الدخول:</p>
                 <div class="grid grid-cols-2 gap-2 text-xs">
                     <div class="flex items-center text-amber-600">
                         <i class="fas fa-check-circle ml-1"></i>
-                        <span>تشفير AES-256</span>
+                        <span>رمز أمان للنموذج</span>
                     </div>
                     <div class="flex items-center text-amber-600">
                         <i class="fas fa-check-circle ml-1"></i>
-                        <span>حماية CSRF</span>
+                        <span>تحديد محاولات الدخول</span>
                     </div>
                     <div class="flex items-center text-amber-600">
                         <i class="fas fa-check-circle ml-1"></i>
-                        <span>حماية XSS</span>
-                    </div>
-                    <div class="flex items-center text-amber-600">
-                        <i class="fas fa-check-circle ml-1"></i>
-                        <span>حماية SQL Injection</span>
+                        <span>كلمات المرور مخزنة بتجزئة آمنة</span>
                     </div>
                     <div class="flex items-center text-amber-600">
                         <i class="fas fa-check-circle ml-1"></i>

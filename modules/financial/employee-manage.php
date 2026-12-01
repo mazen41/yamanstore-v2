@@ -6,28 +6,44 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once '../../config/database.php';
+require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
+if (!isUserAdmin($_SESSION['user_id'], $db)) {
+    http_response_code(403);
+    exit('إدارة حسابات الموظفين متاحة لمدير النظام فقط.');
+}
 $page_title = 'إنشاء وحذف الموظفين';
 
-// Handle delete
-if (isset($_GET['delete'])) {
+// Destructive actions use POST and the session CSRF token.
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_user_id'])) {
     try {
-        $id = intval($_GET['delete']);
+        $id = intval($_POST['delete_user_id']);
         // Delete user (cascade will delete permissions)
         $db->prepare("DELETE FROM users WHERE id = ?")->execute([$id]);
         $success_message = 'تم حذف الموظف بنجاح';
     } catch (PDOException $e) {
         $error_message = 'حدث خطأ: ' . $e->getMessage();
+    } catch (Exception $e) {
+        $error_message = $e->getMessage();
     }
 }
 
 // Handle add/edit
-if ($_SERVER['REQUEST_METHOD'] == 'POST') {
+if ($_SERVER['REQUEST_METHOD'] == 'POST' && !isset($_POST['delete_user_id'])) {
     try {
         $username = trim($_POST['username']);
         $full_name = trim($_POST['full_name']);
         $email = trim($_POST['email']);
         $role = $_POST['role'];
         $password = $_POST['password'];
+
+        if ((!isset($_POST['id']) || $_POST['id'] === '') && strlen($password) < 12) {
+            throw new Exception('كلمة المرور الجديدة يجب ألا تقل عن 12 حرفاً.');
+        }
+        if (!empty($password) && strlen($password) < 12) {
+            throw new Exception('كلمة المرور يجب ألا تقل عن 12 حرفاً.');
+        }
         
         if (isset($_POST['id']) && !empty($_POST['id'])) {
             // Update
@@ -63,17 +79,20 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             }
         }
     } catch (PDOException $e) {
+        error_log('Employee account change failed: ' . $e->getMessage());
         if ($e->getCode() == 23000) {
             $error_message = 'اسم المستخدم أو البريد الإلكتروني موجود مسبقاً';
         } else {
-            $error_message = 'حدث خطأ: ' . $e->getMessage();
+            $error_message = 'تعذر حفظ بيانات الموظف حالياً.';
         }
+    } catch (Exception $e) {
+        $error_message = $e->getMessage();
     }
 }
 
 // Fetch all users
 $users = $db->query("
-    SELECT u.*, 
+    SELECT u.id, u.username, u.full_name, u.email, u.role, u.is_active, u.created_at,
     (SELECT COUNT(*) FROM user_permissions WHERE user_id = u.id) as permissions_count
     FROM users u
     WHERE u.id != {$_SESSION['user_id']}
@@ -84,7 +103,9 @@ $users = $db->query("
 $edit_user = null;
 if (isset($_GET['edit'])) {
     $edit_id = intval($_GET['edit']);
-    $edit_user = $db->query("SELECT * FROM users WHERE id = $edit_id")->fetch();
+    $edit_stmt = $db->prepare("SELECT id, username, full_name, email, role, is_active FROM users WHERE id = ?");
+    $edit_stmt->execute([$edit_id]);
+    $edit_user = $edit_stmt->fetch(PDO::FETCH_ASSOC);
 }
 
 // Statistics
@@ -192,6 +213,7 @@ include '../../includes/header.php';
                     </h2>
                     
                     <form method="POST" class="space-y-4">
+                        <?php echo yaman_csrf_field(); ?>
                         <?php if ($edit_user): ?>
                         <input type="hidden" name="id" value="<?php echo $edit_user['id']; ?>">
                         <?php endif; ?>
@@ -232,7 +254,7 @@ include '../../includes/header.php';
                             <label class="block text-sm font-medium text-gray-700 mb-2">
                                 كلمة المرور <?php echo $edit_user ? '(اتركها فارغة إذا لم ترد التغيير)' : ''; ?>
                             </label>
-                            <input type="password" name="password" 
+                            <input type="password" name="password"
                                    <?php echo !$edit_user ? 'required' : ''; ?>
                                    class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500">
                         </div>
@@ -320,22 +342,21 @@ include '../../includes/header.php';
                                         </span>
                                     </td>
                                     <td class="px-6 py-4 whitespace-nowrap text-sm">
-                                        <a href="employee-permissions.php?user_id=<?php echo $user['id']; ?>" 
+                                        <a href="employee-permissions.php?user_id=<?php echo $user['id']; ?>"
                                            class="text-indigo-600 hover:text-indigo-900 ml-3"
                                            title="إدارة الصلاحيات">
                                             <i class="fas fa-user-shield"></i>
                                         </a>
-                                        <a href="?edit=<?php echo $user['id']; ?>" 
+                                        <a href="?edit=<?php echo $user['id']; ?>"
                                            class="text-blue-600 hover:text-blue-900 ml-3"
                                            title="تعديل">
                                             <i class="fas fa-edit"></i>
                                         </a>
-                                        <a href="?delete=<?php echo $user['id']; ?>" 
-                                           onclick="return confirm('هل أنت متأكد من حذف هذا الموظف؟ سيتم حذف جميع صلاحياته أيضاً.')"
-                                           class="text-red-600 hover:text-red-900"
-                                           title="حذف">
-                                            <i class="fas fa-trash"></i>
-                                        </a>
+                                        <form method="POST" class="inline" onsubmit="return confirm('هل أنت متأكد من حذف هذا الموظف؟ سيتم حذف جميع صلاحياته أيضاً.')">
+                                            <?php echo yaman_csrf_field(); ?>
+                                            <input type="hidden" name="delete_user_id" value="<?php echo (int)$user['id']; ?>">
+                                            <button type="submit" class="text-red-600 hover:text-red-900" title="حذف"><i class="fas fa-trash"></i></button>
+                                        </form>
                                     </td>
                                 </tr>
                                 <?php endforeach; ?>

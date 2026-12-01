@@ -26,10 +26,23 @@ function create_invoice_for_order($order_id, $order_data) {
         // Generate invoice number
         $invoice_number = 'INV-' . date('Ymd') . '-' . sprintf('%04d', $order_id);
         
-        // Calculate tax (assuming 15% VAT)
-        $amount = $order_data['total_amount'] ?? 0;
-        $tax_amount = $amount * 0.15;
-        $total_amount = $amount + $tax_amount;
+        // Orders now store the tax calculated at checkout; use it instead of
+        // applying a second hard-coded tax during invoice generation.
+        $base_order_amount = (float)($order_data['total_amount'] ?? 0) + (float)($order_data['shipping_cost'] ?? 0);
+        if (array_key_exists('tax_amount', $order_data)) {
+            $tax_amount = (float)$order_data['tax_amount'];
+        } else {
+            $tax_rate = 0.0;
+            try {
+                $tax_rate_stmt = $db->query("SELECT setting_value FROM system_settings WHERE setting_key = 'tax_rate' LIMIT 1");
+                $tax_rate = max(0.0, min(100.0, (float)$tax_rate_stmt->fetchColumn()));
+            } catch (PDOException $taxSettingError) {
+                error_log('Could not load tax rate for legacy invoice hook: ' . $taxSettingError->getMessage());
+            }
+            $tax_amount = round(max(0, $base_order_amount) * ($tax_rate / 100), 2);
+        }
+        $total_amount = (float)($order_data['final_amount'] ?? ($base_order_amount + $tax_amount));
+        $amount = max(0, $total_amount - $tax_amount);
         
         // Set due date (15 days from order date)
         $due_date = date('Y-m-d', strtotime($order_data['created_at'] . ' + 15 days'));

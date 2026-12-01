@@ -30,12 +30,22 @@ if (
 
     try {
         // ── 1. Fetch coupon from coupons (modules/coupons) ─────────────────
+        $coupon_columns = $db->query('DESCRIBE coupons')->fetchAll(PDO::FETCH_COLUMN);
+        $start_column = in_array('start_date', $coupon_columns, true) ? 'start_date' : (in_array('valid_from', $coupon_columns, true) ? 'valid_from' : null);
+        $end_column = in_array('end_date', $coupon_columns, true) ? 'end_date' : (in_array('valid_to', $coupon_columns, true) ? 'valid_to' : null);
+        if (!$start_column || !$end_column) {
+            throw new PDOException('Coupon validity columns are missing.');
+        }
+        $start_expression = in_array('start_date', $coupon_columns, true) && in_array('valid_from', $coupon_columns, true)
+            ? 'COALESCE(start_date, valid_from)' : '`' . $start_column . '`';
+        $end_expression = in_array('end_date', $coupon_columns, true) && in_array('valid_to', $coupon_columns, true)
+            ? 'COALESCE(end_date, valid_to)' : '`' . $end_column . '`';
         $stmt = $db->prepare("
             SELECT
                 id, discount_type, discount_value,
                 min_order_amount, max_discount_amount,
                 usage_limit, user_usage_limit,
-                start_date, end_date, is_active
+                {$start_expression} AS starts_on, {$end_expression} AS ends_on, is_active
             FROM coupons
             WHERE UPPER(coupon_code) = ? AND is_active = 1
         ");
@@ -49,7 +59,7 @@ if (
         }
 
         // ── 2. Validate dates ──────────────────────────────────────────────
-        if ($current_date < $coupon['start_date'] || $current_date > $coupon['end_date']) {
+        if ($current_date < $coupon['starts_on'] || $current_date > $coupon['ends_on']) {
             $response['message'] = 'هذا الكوبون منتهي الصلاحية أو لم يصبح ساري المفعول بعد.';
             echo json_encode($response);
             exit;

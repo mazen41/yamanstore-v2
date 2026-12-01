@@ -10,18 +10,35 @@ if (!isset($_SESSION['user_id'])) {
 // Include necessary files
 require_once '../../config/database.php';
 require_once '../../includes/accounting_functions.php';
+require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
+if (!hasPermission($_SESSION['user_id'], 'expenses', 'add')) {
+    http_response_code(403);
+    exit('ليس لديك صلاحية لإضافة المصروفات.');
+}
 
 // Page setup
 $page_title = 'إضافة مصروف جديد';
 $error_message = '';
 $success_message = '';
+$exchange_rates = ['YER' => 1.0];
+try {
+    $rate_stmt = $db->query("SELECT setting_key, setting_value FROM system_settings WHERE setting_key = 'exchange_rate_sar_yer'");
+    foreach ($rate_stmt->fetchAll(PDO::FETCH_KEY_PAIR) as $key => $value) {
+        $rate = (float)$value;
+        if ($rate > 0) $exchange_rates['SAR'] = $rate;
+    }
+} catch (PDOException $e) {
+    error_log('Could not load expense exchange rates: ' . $e->getMessage());
+}
 
 // Fetch active expense categories for the dropdown
 $categories = $db->query("SELECT * FROM expense_categories WHERE is_active = 1 ORDER BY category_name")->fetchAll(PDO::FETCH_ASSOC);
 
 // Fetch all active bank accounts for use in the bank transfer dropdown
 try {
-    $bank_accounts_stmt = $db->query("SELECT id, bank_name, account_number, current_balance, account_id FROM bank_accounts WHERE is_active = 1 ORDER BY bank_name");
+    $bank_accounts_stmt = $db->query("SELECT id, bank_name, account_number, currency, current_balance, account_id FROM bank_accounts WHERE is_active = 1 ORDER BY bank_name");
     $bank_accounts = $bank_accounts_stmt->fetchAll(PDO::FETCH_ASSOC);
 } catch (PDOException $e) {
     // If fetching fails, initialize as an empty array to prevent errors
@@ -29,38 +46,18 @@ try {
     error_log("Database error fetching bank accounts: " . $e->getMessage());
 }
 
-// ===================================================================
-// START: REPLACEMENT LOGIC TO CALCULATE TOTAL CASH BALANCE FROM TRANSACTIONS
-// ===================================================================
+// Cash in the expense form is the same cash asset shown in the ledger.
 try {
-    // Step 1: Calculate total cash received from customer payments.
-    $cash_in_stmt = $db->query("
-        SELECT SUM(amount) as total_in 
-        FROM customer_payments 
-        WHERE payment_method = 'cash'
-    ");
-    $total_cash_in = $cash_in_stmt->fetch(PDO::FETCH_ASSOC)['total_in'] ?? 0;
-
-    // Step 2: Calculate total cash paid out for approved expenses.
-    $cash_out_stmt = $db->query("
-        SELECT SUM(amount) as total_out 
-        FROM expenses 
-        WHERE payment_method = 'cash' AND status = 'approved'
-    ");
-    $total_cash_out = $cash_out_stmt->fetch(PDO::FETCH_ASSOC)['total_out'] ?? 0;
-    
-    // Step 3: Calculate the final cash balance.
-    $cash_balance = $total_cash_in - $total_cash_out;
+    $cash_account_id = (int)(get_accounting_setting($db, 'default_cash_account_id') ?: 0);
+    $balance_stmt = $db->prepare("SELECT COALESCE(SUM(CASE WHEN jei.type = 'debit' THEN jei.amount ELSE -jei.amount END), 0)
+        FROM journal_entry_items jei JOIN journal_entries je ON je.id = jei.entry_id WHERE jei.account_id = ?");
+    $balance_stmt->execute([$cash_account_id]);
+    $cash_balance = (float)$balance_stmt->fetchColumn();
 
 } catch (PDOException $e) {
-    // In case of a database error during calculation, default to 0 and log the error.
     $cash_balance = 0;
-    $error_message = "Could not calculate cash balance. Error: " . $e->getMessage();
-    error_log("Database error dynamically calculating cash balance: " . $e->getMessage());
+    error_log("Could not calculate cash account balance: " . $e->getMessage());
 }
-// ===================================================================
-// END: REPLACEMENT LOGIC
-// ===================================================================
 
 // --- Orders with credit are now fetched via AJAX search (ajax_search_orders.php) ---
 // No need to load all 587+ orders upfront.
@@ -73,6 +70,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     $category_id = $_POST['category_id'] ?? '';
     $amount = floatval($_POST['amount'] ?? 0);
     $currency = $_POST['currency'] ?? 'YER';
+    if (!in_array($currency, ['YER', 'SAR'], true)) $currency = 'YER';
     $payment_method = $_POST['payment_method'] ?? 'cash';
     $bank_account_id = ($payment_method === 'bank_transfer' && !empty($_POST['bank_account_id'])) ? intval($_POST['bank_account_id']) : null;
     $description = trim($_POST['description'] ?? '');
@@ -90,29 +88,39 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         $error_message = 'يرجى إدخال مبلغ صحيح وموجب';
     } elseif ($payment_method === 'bank_transfer' && empty($bank_account_id)) {
         $error_message = 'يرجى اختيار الحساب البنكي عند استخدام طريقة الدفع "تحويل بنكي"';
+    } elseif ($payment_method === 'cash' && $currency !== 'YER') {
+        $error_message = 'حساب الصندوق الحالي بالريال اليمني فقط؛ اختر حساباً بنكياً يطابق عملة المصروف.';
     } elseif ($is_customer_refund && empty($refund_order_id)) {
         $error_message = 'يرجى اختيار الطلب المراد رد المبلغ له';
     } else {
         try {
+            $db->beginTransaction();
             // ===================================================================
             // START: BALANCE VALIDATION LOGIC
             // ===================================================================
             $account_name_for_error = '';
             if ($payment_method === 'cash') {
                 $account_name_for_error = "الصندوق";
+                $cash_account_id = (int)(get_accounting_setting($db, 'default_cash_account_id') ?: 0);
+                $cash_lock = $db->prepare("SELECT id FROM accounts WHERE id = ? AND is_active = 1 AND type = 'asset' FOR UPDATE");
+                $cash_lock->execute([$cash_account_id]);
+                if (!$cash_lock->fetchColumn()) throw new Exception('حساب الصندوق غير مربوط أو غير نشط.');
+                $fresh_balance = $db->prepare("SELECT COALESCE(SUM(CASE WHEN jei.type = 'debit' THEN jei.amount ELSE -jei.amount END), 0)
+                    FROM journal_entry_items jei JOIN journal_entries je ON je.id = jei.entry_id WHERE jei.account_id = ?");
+                $fresh_balance->execute([$cash_account_id]);
+                $cash_balance = (float)$fresh_balance->fetchColumn();
                 if ($amount > $cash_balance) {
                      throw new Exception("الرصيد غير كافٍ في حساب {$account_name_for_error}. الرصيد الحالي: " . number_format($cash_balance, 2) . " والمبلغ المطلوب: " . number_format($amount, 2));
                 }
             } else if ($payment_method === 'bank_transfer' && $bank_account_id) {
-                $account_to_check_balance = null;
-                foreach ($bank_accounts as $acc) {
-                    if ($acc['id'] == $bank_account_id) {
-                        $account_to_check_balance = $acc;
-                        $account_name_for_error = "البنك ({$acc['bank_name']})";
-                        break;
-                    }
-                }
+                $bank_check = $db->prepare("SELECT bank_name, current_balance, currency FROM bank_accounts WHERE id = ? AND is_active = 1 FOR UPDATE");
+                $bank_check->execute([$bank_account_id]);
+                $account_to_check_balance = $bank_check->fetch(PDO::FETCH_ASSOC);
                 if ($account_to_check_balance) {
+                    $account_name_for_error = "البنك ({$account_to_check_balance['bank_name']})";
+                    if (strtoupper((string)$account_to_check_balance['currency']) !== $currency) {
+                        throw new Exception('عملة الحساب البنكي لا تطابق عملة المصروف.');
+                    }
                     $current_balance = floatval($account_to_check_balance['current_balance']);
                     if ($amount > $current_balance) {
                         throw new Exception("الرصيد غير كافٍ في حساب {$account_name_for_error}. الرصيد الحالي: " . number_format($current_balance, 2) . " والمبلغ المطلوب: " . number_format($amount, 2));
@@ -124,8 +132,6 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             // ===================================================================
             // END: BALANCE VALIDATION LOGIC
             // ===================================================================
-
-            $db->beginTransaction();
 
             // --- CRITICAL FIX/IMPROVEMENT: Override vendor_name for consistent refund description ---
             if ($is_customer_refund && $refund_order_id && $customer_id) {
@@ -199,13 +205,25 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             // The original logic here seems to assume the expense is immediately approved and affects the balance,
             // which aligns with the 'approved' status in the insert.
             if ($payment_method === 'bank_transfer' && $bank_account_id) {
-                $db->prepare("UPDATE bank_accounts SET current_balance = current_balance - ? WHERE id = ?")
-                  ->execute([$amount, $bank_account_id]);
+                $bank_lock = $db->prepare('SELECT current_balance, currency FROM bank_accounts WHERE id = ? AND is_active = 1 FOR UPDATE');
+                $bank_lock->execute([$bank_account_id]);
+                $bank_row = $bank_lock->fetch(PDO::FETCH_ASSOC);
+                if (!$bank_row || (float)$bank_row['current_balance'] + 0.009 < $amount) throw new Exception('رصيد الحساب البنكي غير كافٍ.');
+                if (strtoupper((string)$bank_row['currency']) !== $currency) throw new Exception('عملة المصروف لا تطابق عملة الحساب البنكي.');
+                $bank_after = (float)$bank_row['current_balance'] - $amount;
+                $db->prepare("UPDATE bank_accounts SET current_balance = ? WHERE id = ?")->execute([$bank_after, $bank_account_id]);
+                $db->prepare("INSERT INTO bank_account_transactions (account_id, transaction_type, amount, balance_before, balance_after, description, created_by) VALUES (?, 'withdrawal', ?, ?, ?, ?, ?)")
+                    ->execute([$bank_account_id, $amount, $bank_row['current_balance'], $bank_after, 'مصروف ' . $expense_number, $_SESSION['user_id']]);
             } elseif ($payment_method === 'cash') {
-                // NOTE: This relies on a 'الصندوق' bank_account existing.
-                // The dynamic cash balance calculation is already more robust.
-                $db->prepare("UPDATE bank_accounts SET current_balance = current_balance - ? WHERE bank_name = 'الصندوق'")
-                  ->execute([$amount]);
+                $cash_lock = $db->prepare("SELECT id, current_balance FROM bank_accounts WHERE bank_name = 'الصندوق' AND is_active = 1 ORDER BY id LIMIT 1 FOR UPDATE");
+                $cash_lock->execute();
+                $cash_row = $cash_lock->fetch(PDO::FETCH_ASSOC);
+                if ($cash_row) {
+                    if ((float)$cash_row['current_balance'] + 0.009 < $amount) throw new Exception('رصيد الصندوق غير كافٍ.');
+                    $db->prepare('UPDATE bank_accounts SET current_balance = current_balance - ? WHERE id = ?')->execute([$amount, $cash_row['id']]);
+                }
+                $db->prepare("INSERT INTO cash_transactions (amount, type, description, created_by) VALUES (?, 'out', ?, ?)")
+                    ->execute([$amount, 'مصروف ' . $expense_number, $_SESSION['user_id']]);
             }
 
             // --- Step 6: Create the corresponding accounting journal entry ---
@@ -241,9 +259,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                     throw new Exception("فشل في تحديد الحسابات المحاسبية اللازمة (مدين: " . ($debit_account_id ?? 'N/A') . ", دائن: " . ($credit_account_id ?? 'N/A') . ")");
                 }
 
+                if (!isset($exchange_rates[$currency])) {
+                    throw new Exception('سعر صرف ' . $currency . ' غير مضبوط. حدّث سعر الصرف من إعدادات النظام قبل تسجيل المصروف.');
+                }
+                $base_amount = round($amount * $exchange_rates[$currency], 2);
                 $entry_items = [
-                    ['account_id' => $debit_account_id, 'type' => 'debit', 'amount' => $amount],
-                    ['account_id' => $credit_account_id, 'type' => 'credit', 'amount' => $amount],
+                    ['account_id' => $debit_account_id, 'type' => 'debit', 'amount' => $base_amount],
+                    ['account_id' => $credit_account_id, 'type' => 'credit', 'amount' => $base_amount],
                 ];
 
                 create_journal_entry(
@@ -253,6 +275,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
             } catch (Exception $acc_e) {
                 error_log("Accounting entry failed for Expense ID $expense_id: " . $acc_e->getMessage());
+                throw new Exception('تعذر تسجيل القيد المحاسبي للمصروف. راجع إعدادات الحسابات وسعر الصرف ثم أعد المحاولة.');
             }
 
             $db->commit();
@@ -334,6 +357,7 @@ include '../../includes/header.php';
         <div class="bg-white rounded-xl shadow-lg overflow-hidden">
             <div class="p-8">
                 <form method="POST" action="">
+                    <?php echo yaman_csrf_field(); ?>
 
                     <!-- Row 1: Date & Category -->
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
@@ -367,7 +391,6 @@ include '../../includes/header.php';
                             <label class="block text-sm font-bold text-gray-700 mb-2">العملة <span class="text-red-500">*</span></label>
                             <select name="currency" required class="w-full px-4 py-3 rounded-lg border border-gray-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-200 outline-none transition-all">
                                 <option value="YER" selected>ريال يمني (YER)</option>
-                                <option value="USD">دولار أمريكي (USD)</option>
                                 <option value="SAR">ريال سعودي (SAR)</option>
                             </select>
                         </div>

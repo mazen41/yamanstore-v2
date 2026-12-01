@@ -7,6 +7,11 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once '../../config/database.php';
+require_once '../../includes/check_permissions.php';
+if (!hasPermission($_SESSION['user_id'], 'loyalty_cards', 'view')) {
+    http_response_code(403);
+    exit('ليس لديك صلاحية لعرض حركات البطاقات.');
+}
 
 $card_id = filter_input(INPUT_GET, 'card_id', FILTER_VALIDATE_INT);
 

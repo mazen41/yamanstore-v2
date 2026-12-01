@@ -8,6 +8,10 @@ if (!isset($_SESSION['user_id'])) {
 
 require_once '../../config/database.php';
 require_once '../../includes/accounting_functions.php';
+require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
+if (!hasPermission($_SESSION['user_id'], 'shipping', 'add')) { http_response_code(403); exit('ليس لديك صلاحية إضافة شحنات.'); }
 
 $page_title = 'إضافة شحنة جديدة';
 $error_message = '';
@@ -303,6 +307,7 @@ include '../../includes/header.php';
 
         <!-- Form -->
         <form method="POST" class="bg-white rounded-xl shadow-lg p-8 space-y-6" id="shipmentForm">
+            <?php echo yaman_csrf_field(); ?>
             
             <!-- Order Selection -->
             <div>

@@ -7,28 +7,40 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once '../../config/database.php';
+require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
+if (!hasPermission($_SESSION['user_id'], 'loyalty_cards', 'view')) {
+    http_response_code(403);
+    exit('ليس لديك صلاحية لعرض بطاقات العملاء.');
+}
 
 $page_title = 'إدارة بطاقات الهدية والولاء';
 
-// Handle delete action
-if (isset($_GET['action']) && $_GET['action'] == 'delete' && isset($_GET['id'])) {
+// State changes require an explicit, CSRF-protected POST and edit permission.
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'], $_POST['id'])) {
+    if (!hasPermission($_SESSION['user_id'], 'loyalty_cards', 'edit')) {
+        http_response_code(403);
+        exit('ليس لديك صلاحية لتغيير حالة بطاقات العملاء.');
+    }
+    $action = (string)$_POST['action'];
+    $id = filter_var($_POST['id'], FILTER_VALIDATE_INT);
+    if (!$id || !in_array($action, ['delete', 'block', 'unblock'], true)) {
+        http_response_code(400);
+        exit('الطلب غير صالح.');
+    }
+    if ($action === 'delete') {
     try {
         // Soft delete by setting is_active to 0
         $stmt = $db->prepare("UPDATE loyalty_cards SET is_active = 0 WHERE id = ?");
-        $stmt->execute([$_GET['id']]);
+        $stmt->execute([$id]);
         $_SESSION['success_message'] = 'تم حذف البطاقة بنجاح';
     } catch (PDOException $e) {
         $_SESSION['error_message'] = 'حدث خطأ أثناء الحذف';
     }
     header('Location: index.php');
     exit();
-}
-
-// Handle block/unblock action
-if (isset($_GET['action']) && isset($_GET['id'])) {
-    $action = $_GET['action'];
-    $id = $_GET['id'];
-
+    }
     if ($action == 'block') {
         try {
             $stmt = $db->prepare("UPDATE loyalty_cards SET status = 'blocked' WHERE id = ?");
@@ -459,24 +471,11 @@ include '../../includes/header.php';
                                                 <i class="fas fa-exchange-alt text-lg"></i>
                                             </a>
                                             <?php if ($card['status'] == 'active'): ?>
-                                                <a href="?action=block&id=<?php echo $card['id']; ?>"
-                                                    class="text-orange-600 hover:text-orange-800 transition-colors"
-                                                    title="حظر البطاقة"
-                                                    onclick="return confirm('هل أنت متأكد من حظر هذه البطاقة؟')">
-                                                    <i class="fas fa-ban text-lg"></i>
-                                                </a>
+                                                <form method="POST" onsubmit="return confirm('هل أنت متأكد من حظر هذه البطاقة؟')"><input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars(yaman_csrf_token(), ENT_QUOTES); ?>"><input type="hidden" name="action" value="block"><input type="hidden" name="id" value="<?php echo (int)$card['id']; ?>"><button type="submit" class="text-orange-600 hover:text-orange-800 transition-colors" title="حظر البطاقة"><i class="fas fa-ban text-lg"></i></button></form>
                                             <?php elseif ($card['status'] == 'blocked'): ?>
-                                                <a href="?action=unblock&id=<?php echo $card['id']; ?>"
-                                                    class="text-amber-600 hover:text-amber-800 transition-colors"
-                                                    title="إلغاء الحظر">
-                                                    <i class="fas fa-check-circle text-lg"></i>
-                                                </a>
+                                                <form method="POST"><input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars(yaman_csrf_token(), ENT_QUOTES); ?>"><input type="hidden" name="action" value="unblock"><input type="hidden" name="id" value="<?php echo (int)$card['id']; ?>"><button type="submit" class="text-amber-600 hover:text-amber-800 transition-colors" title="إلغاء الحظر"><i class="fas fa-check-circle text-lg"></i></button></form>
                                             <?php endif; ?>
-                                            <a href="?action=delete&id=<?php echo $card['id']; ?>"
-                                                class="text-red-600 hover:text-red-800 transition-colors" title="حذف"
-                                                onclick="return confirm('هل أنت متأكد من حذف هذه البطاقة؟ الحذف لا يمكن التراجع عنه.')">
-                                                <i class="fas fa-trash text-lg"></i>
-                                            </a>
+                                            <form method="POST" onsubmit="return confirm('هل أنت متأكد من حذف هذه البطاقة؟')"><input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars(yaman_csrf_token(), ENT_QUOTES); ?>"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="<?php echo (int)$card['id']; ?>"><button type="submit" class="text-red-600 hover:text-red-800 transition-colors" title="حذف"><i class="fas fa-trash text-lg"></i></button></form>
                                         </div>
                                     </td>
                                 </tr>

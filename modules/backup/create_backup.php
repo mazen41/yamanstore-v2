@@ -9,17 +9,21 @@ if (!isset($_SESSION['user_id'])) {
 
 // Load DB config
 require_once '../../config/database.php';
+require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
 
-// Connect via PDO
-try {
-    $dsn = "mysql:host=" . DB_HOST . ";dbname=" . DB_NAME;
-    $pdo = new PDO($dsn, DB_USER, DB_PASS, [
-        PDO::MYSQL_ATTR_INIT_COMMAND => "SET NAMES utf8mb4",
-        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION
-    ]);
-} catch (PDOException $e) {
-    die("Database connection failed: " . $e->getMessage());
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    http_response_code(405);
+    exit('طريقة الطلب غير مسموحة.');
 }
+
+if (!isUserAdmin($_SESSION['user_id'], $db)) {
+    http_response_code(403);
+    exit('ليس لديك صلاحية لتنزيل النسخة الاحتياطية.');
+}
+
+$pdo = $db;
 
 // File name
 $filename = DB_NAME . '_backup_' . date('Y-m-d_H-i-s') . '.sql';
@@ -44,8 +48,8 @@ foreach ($tables as $table) {
     // Table data
     $data = $pdo->query("SELECT * FROM `$table`")->fetchAll(PDO::FETCH_ASSOC);
     foreach ($data as $row_data) {
-        $columns = array_map(function($col){ return "`$col`"; }, array_keys($row_data));
-        $values = array_map(function($val){ return isset($val) ? "'" . addslashes($val) . "'" : "NULL"; }, array_values($row_data));
+        $columns = array_map(function($col){ return '`' . str_replace('`', '``', $col) . '`'; }, array_keys($row_data));
+        $values = array_map(function($val) use ($pdo) { return $val === null ? 'NULL' : $pdo->quote((string)$val); }, array_values($row_data));
         echo "INSERT INTO `$table` (" . implode(',', $columns) . ") VALUES (" . implode(',', $values) . ");\n";
     }
 }

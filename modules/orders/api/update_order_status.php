@@ -11,6 +11,9 @@ header('Content-Type: application/json');
 
 require_once '../../../config/database.php';
 require_once '../../../includes/check_permissions.php';
+require_once '../../../includes/csrf.php';
+require_once '../../../includes/accounting_functions.php';
+yaman_csrf_require_post();
 
 // --- 1. SECURITY & PERMISSIONS ---
 if (!isset($_SESSION['user_id'])) {
@@ -54,12 +57,62 @@ try {
     $db->beginTransaction();
 
     // Get the current (old) status key from the main order table
-    $old_status_stmt = $db->prepare("SELECT status FROM customer_orders WHERE id = ?");
+    $old_status_stmt = $db->prepare("SELECT status, order_number, paid_amount FROM customer_orders WHERE id = ? FOR UPDATE");
     $old_status_stmt->execute([$order_id]);
-    $old_status_key = $old_status_stmt->fetchColumn();
+    $order_row = $old_status_stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$order_row) throw new Exception('الطلب غير موجود.');
+    $old_status_key = $order_row['status'];
 
     // Proceed only if the status is actually different
     if ($old_status_key !== $new_status_key) {
+
+        $is_cancellation = (bool)preg_match('/cancel|cancell|ملغ|إلغاء|الغاء/iu', $new_status_key . ' ' . $new_status_name_ar);
+        if ($is_cancellation) {
+            // Reverse the original order posting instead of deleting it, keeping
+            // the audit trail intact and preventing a cancelled invoice from
+            // remaining due. Collected funds become a customer credit balance.
+            $already_reversed = $db->prepare("SELECT id FROM journal_entries WHERE source_module = 'order_cancel_reversal' AND source_id = ? LIMIT 1");
+            $already_reversed->execute([$order_id]);
+            if ($already_reversed->fetchColumn()) throw new Exception('تم إلغاء الطلب محاسبياً من قبل.');
+
+            $original_lines = $db->prepare("SELECT jei.account_id, jei.type, jei.amount
+                FROM journal_entries je
+                JOIN journal_entry_items jei ON jei.entry_id = je.id
+                WHERE je.source_module = 'orders' AND je.source_id = ?");
+            $original_lines->execute([$order_id]);
+            $reversal_items = [];
+            foreach ($original_lines->fetchAll(PDO::FETCH_ASSOC) as $line) {
+                $reversal_items[] = [
+                    'account_id' => (int)$line['account_id'],
+                    'type' => $line['type'] === 'debit' ? 'credit' : 'debit',
+                    'amount' => (float)$line['amount'],
+                ];
+            }
+
+            $paid_amount = max(0, (float)$order_row['paid_amount']);
+            if ($paid_amount > 0.009) {
+                $ar_id = get_accounting_setting($db, 'default_accounts_receivable_id');
+                $customer_credit_id = get_accounting_setting($db, 'default_customer_deposit_liability_id');
+                if (empty($ar_id) || empty($customer_credit_id)) {
+                    throw new Exception('لا يمكن إلغاء طلب عليه دفعات قبل ربط حسابات العملاء المستحقة وحساب رصيد العميل في إعدادات المحاسبة.');
+                }
+                $reversal_items[] = ['account_id' => (int)$ar_id, 'type' => 'debit', 'amount' => $paid_amount];
+                $reversal_items[] = ['account_id' => (int)$customer_credit_id, 'type' => 'credit', 'amount' => $paid_amount];
+            }
+
+            if ($reversal_items) {
+                create_journal_entry(
+                    $db,
+                    date('Y-m-d'),
+                    'عكس إلغاء الطلب #' . $order_row['order_number'],
+                    $reversal_items,
+                    'order_cancel_reversal',
+                    $order_id,
+                    $user_id
+                );
+            }
+            $db->prepare("UPDATE customer_invoices SET status = 'cancelled', updated_at = NOW() WHERE order_id = ?")->execute([$order_id]);
+        }
         
         // Step 1: Update the main `customer_orders` table.
         // THIS MUST USE THE `status_key` FOR THE APPLICATION TO WORK CORRECTLY.

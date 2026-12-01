@@ -2,11 +2,15 @@
 session_start();
 
 // --- 1. CONFIG & PERMISSIONS ---
-ini_set('display_errors', 1);
+ini_set('display_errors', 0);
 error_reporting(E_ALL);
 
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+require_once '../../includes/accounting_functions.php';
+require_once '../../includes/auto_generate_helpers.php';
+yaman_csrf_require_post();
 
 if (!isset($_SESSION['user_id'])) {
     header('Location: ../../login.php');
@@ -47,57 +51,136 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') { // No global permission check here,
         } else {
         // CHANGE END
             $bank_account_id = filter_input(INPUT_POST, 'bank_account_id', FILTER_VALIDATE_INT);
-            $order_total_amount = filter_input(INPUT_POST, 'order_total', FILTER_VALIDATE_FLOAT);
-
-            if (!$bank_account_id || !$order_total_amount) {
+            if (!$bank_account_id) {
                 $error_message = "يرجى اختيار الحساب البنكي. المبلغ غير صحيح.";
             } else {
                 try {
                     $db->beginTransaction();
 
+                    $shop_stmt = $db->prepare("SELECT * FROM shop_orders WHERE id = ? FOR UPDATE");
+                    $shop_stmt->execute([$order_id]);
+                    $shop_order = $shop_stmt->fetch(PDO::FETCH_ASSOC);
+                    if (!$shop_order || $shop_order['status'] !== 'new') {
+                        throw new Exception('طلب المتجر غير موجود أو تمت معالجته مسبقاً.');
+                    }
+                    $order_total_amount = (float)$shop_order['total_amount'];
+                    if ($order_total_amount <= 0) throw new Exception('إجمالي طلب المتجر غير صالح.');
+
                     // 1. Lock bank account row to prevent race conditions
-                    $stmt = $db->prepare("SELECT id, bank_name, current_balance FROM bank_accounts WHERE id = ? FOR UPDATE");
+                    $stmt = $db->prepare("SELECT id, bank_name, current_balance, account_id, currency FROM bank_accounts WHERE id = ? FOR UPDATE");
                     $stmt->execute([$bank_account_id]);
                     $bank_account = $stmt->fetch(PDO::FETCH_ASSOC);
 
                     if (!$bank_account) throw new Exception("الحساب البنكي المختار غير موجود.");
+                    if (strtoupper((string)$bank_account['currency']) !== strtoupper((string)($shop_order['currency'] ?? 'YER'))) {
+                        throw new Exception('عملة الحساب البنكي لا تطابق عملة طلب المتجر.');
+                    }
 
-                    // 2. Fetch order items to update product stock
-                    $items_stmt = $db->prepare("SELECT product_id, quantity FROM shop_order_items WHERE order_id = ?");
+                    // Lock full item values for stock changes and the customer-order copy.
+                    $items_stmt = $db->prepare("SELECT product_id, product_name, variant_key, quantity, unit_price, total_price FROM shop_order_items WHERE order_id = ? FOR UPDATE");
                     $items_stmt->execute([$order_id]);
                     $order_items = $items_stmt->fetchAll(PDO::FETCH_ASSOC);
 
                  // 3. Decrease product quantities
-    $update_product_qty_stmt = $db->prepare("
-        UPDATE products 
-        SET product_quantity = product_quantity - ? 
-        WHERE id = ? AND product_quantity >= ?
-    ");
-
     foreach ($order_items as $item) {
-        $update_product_qty_stmt->execute([
-            $item['quantity'],
-            $item['product_id'],
-            $item['quantity']
-        ]);
-
-        if ($update_product_qty_stmt->rowCount() === 0) {
+        $quantity = (int)$item['quantity'];
+        if ($quantity < 1) throw new Exception('كمية المنتج غير صالحة.');
+        $variant_id = null;
+        if (preg_match('/(?:^|_)v(\d+)$/', (string)($item['variant_key'] ?? ''), $variant_match)) {
+            $variant_id = (int)$variant_match[1];
+        }
+        if ($variant_id) {
+            $variant_update = $db->prepare("UPDATE product_variants SET quantity = quantity - ? WHERE id = ? AND product_id = ? AND is_active = 1 AND quantity >= ?");
+            $variant_update->execute([$quantity, $variant_id, $item['product_id'], $quantity]);
+            if ($variant_update->rowCount() !== 1) {
+                throw new Exception("الكمية غير كافية في متغير المنتج رقم #{$variant_id}.");
+            }
+        }
+        $update_product_qty_stmt = $db->prepare("UPDATE products
+            SET total_quantity = IF(total_quantity > 0, total_quantity - ?, total_quantity),
+                product_quantity = IF(product_quantity > 0, GREATEST(0, product_quantity - ?), product_quantity)
+            WHERE id = ? AND GREATEST(total_quantity, product_quantity) >= ?");
+        $update_product_qty_stmt->execute([$quantity, $quantity, $item['product_id'], $quantity]);
+        if ($update_product_qty_stmt->rowCount() !== 1) {
             throw new Exception("الكمية غير كافية في المخزون للمنتج رقم #{$item['product_id']}.");
         }
     }
+                    // Create the regular customer order and invoice in this same
+                    // transaction so the store approval cannot be half-posted.
+                    $customer_stmt = $db->prepare("SELECT c.customer_type_id, ct.name AS customer_type_name FROM customers c LEFT JOIN customer_types ct ON ct.id = c.customer_type_id WHERE c.id = ?");
+                    $customer_stmt->execute([$shop_order['customer_id']]);
+                    $shop_customer = $customer_stmt->fetch(PDO::FETCH_ASSOC);
+                    if (!$shop_customer) throw new Exception('العميل المرتبط بطلب المتجر غير موجود.');
+
+                    $subtotal_amount = (float)$shop_order['subtotal'];
+                    $shipping_cost = (float)($shop_order['shipping_fee'] ?? $shop_order['shipping_cost'] ?? 0);
+                    $discount_amount = (float)$shop_order['discount_amount'];
+                    $tax_amount = (float)($shop_order['tax_amount'] ?? 0);
+                    $net_sales_amount = max(0, $subtotal_amount - $discount_amount);
+                    $generated_order_number = generateOrderNumber($db);
+                    $invoice_number = 'inv-' . date('Y') . '-' . str_pad((string)$generated_order_number, 4, '0', STR_PAD_LEFT);
+                    $create_customer_order = $db->prepare("INSERT INTO customer_orders
+                        (order_number, invoice_number, shop_order_id, customer_id, customer_type_id, customer_type_name,
+                         order_date, subtotal, subtotal_amount, total_amount, tax_amount, discount_amount, final_amount, paid_amount,
+                         status, shipping_cost, currency, created_by, coupon_id, coupon_code, coupon_discount_amount, notes)
+                        VALUES (?, ?, ?, ?, ?, ?, CURDATE(), ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?)");
+                    $create_customer_order->execute([
+                        (string)$generated_order_number, $invoice_number, $order_id, (int)$shop_order['customer_id'],
+                        $shop_customer['customer_type_id'], $shop_customer['customer_type_name'],
+                        $subtotal_amount, $subtotal_amount, $net_sales_amount, $tax_amount, $discount_amount,
+                        $order_total_amount, $order_total_amount, $shipping_cost, $shop_order['currency'] ?? 'YER',
+                        $user_id, $shop_order['coupon_id'] ?? null, $shop_order['coupon_code'] ?? null,
+                        $discount_amount, 'تم إنشاؤه من طلب المتجر #' . $shop_order['order_number']
+                    ]);
+                    $customer_order_id = (int)$db->lastInsertId();
+                    $create_item = $db->prepare("INSERT INTO order_items (order_id, product_name, product_id, quantity, unit_price, total_price, product_link, product_status) VALUES (?, ?, ?, ?, ?, ?, '', 'available')");
+                    foreach ($order_items as $item) {
+                        $create_item->execute([$customer_order_id, $item['product_name'], $item['product_id'], $item['quantity'], $item['unit_price'], $item['total_price']]);
+                    }
+
+                    if (!createInvoiceForOrder($db, $customer_order_id, $user_id)) throw new Exception('تعذر إنشاء فاتورة طلب المتجر.');
+                    $invoice_stmt = $db->prepare("SELECT id FROM customer_invoices WHERE order_id = ? AND invoice_number = ?");
+                    $invoice_stmt->execute([$customer_order_id, $invoice_number]);
+                    $invoice_id = (int)$invoice_stmt->fetchColumn();
+                    if (!$invoice_id) throw new Exception('لم يتم العثور على فاتورة طلب المتجر.');
+                    $payment_number = 'PAY-SHOP-' . $shop_order['order_number'];
+                    $payment_stmt = $db->prepare("INSERT INTO customer_payments (payment_number, customer_id, invoice_id, amount, currency, payment_method, bank_account_id, payment_date, notes, created_by, added_by) VALUES (?, ?, ?, ?, ?, 'transfer', ?, CURDATE(), ?, ?, ?)");
+                    $payment_stmt->execute([$payment_number, (int)$shop_order['customer_id'], $invoice_id, $order_total_amount, $shop_order['currency'] ?? 'YER', $bank_account_id, 'تحصيل طلب المتجر #' . $shop_order['order_number'], $user_id, $user_id]);
+
+                    $ar_account_id = get_accounting_setting($db, 'default_accounts_receivable_id');
+                    $sales_account_id = get_accounting_setting($db, 'default_sales_revenue_id');
+                    $shipping_account_id = get_accounting_setting($db, 'default_shipping_revenue_id');
+                    $discount_account_id = get_accounting_setting($db, 'default_sales_discount_id');
+                    $tax_payable_id = get_accounting_setting($db, 'default_vat_payable_id');
+                    if (empty($bank_account['account_id']) || empty($ar_account_id) || empty($sales_account_id) || ($shipping_cost > 0 && empty($shipping_account_id)) || ($discount_amount > 0 && empty($discount_account_id)) || ($tax_amount > 0 && empty($tax_payable_id))) {
+                        throw new Exception('تأكد من ربط حساب البنك والإيرادات والخصومات في إعدادات الحسابات.');
+                    }
+                    $sale_items = [
+                        ['account_id' => (int)$ar_account_id, 'type' => 'debit', 'amount' => $order_total_amount],
+                        ['account_id' => (int)$discount_account_id, 'type' => 'debit', 'amount' => $discount_amount],
+                        ['account_id' => (int)$sales_account_id, 'type' => 'credit', 'amount' => $subtotal_amount],
+                    ];
+                    if ($shipping_cost > 0) $sale_items[] = ['account_id' => (int)$shipping_account_id, 'type' => 'credit', 'amount' => $shipping_cost];
+                    if ($tax_amount > 0) $sale_items[] = ['account_id' => (int)$tax_payable_id, 'type' => 'credit', 'amount' => $tax_amount];
+                    create_journal_entry($db, date('Y-m-d'), 'مبيعات طلب المتجر #' . $shop_order['order_number'], $sale_items, 'shop_orders', $order_id, $user_id);
+                    create_journal_entry($db, date('Y-m-d'), 'تحصيل طلب المتجر #' . $shop_order['order_number'], [
+                        ['account_id' => (int)$bank_account['account_id'], 'type' => 'debit', 'amount' => $order_total_amount],
+                        ['account_id' => (int)$ar_account_id, 'type' => 'credit', 'amount' => $order_total_amount],
+                    ], 'shop_order_payment', $order_id, $user_id);
+
                     // 4. Update bank account balance
                     $new_balance = $bank_account['current_balance'] + $order_total_amount;
                     $update_bank_stmt = $db->prepare("UPDATE bank_accounts SET current_balance = ? WHERE id = ?");
                     $update_bank_stmt->execute([$new_balance, $bank_account_id]);
 
                     // 5. Log the bank transaction
-                    $log_desc = "إيداع من الطلب رقم #{$_POST['order_number']}";
+                    $log_desc = "إيداع من الطلب رقم #{$shop_order['order_number']}";
                     $log_stmt = $db->prepare("INSERT INTO bank_account_transactions (account_id, transaction_type, amount, balance_before, balance_after, description, created_by) VALUES (?, 'deposit', ?, ?, ?, ?, ?)");
                     $log_stmt->execute([$bank_account_id, $order_total_amount, $bank_account['current_balance'], $new_balance, $log_desc, $user_id]);
 
                     // 6. Update order status to 'Approved'
-                    $update_order_stmt = $db->prepare("UPDATE shop_orders SET order_status = 'طلب معتمد', approved_by = ? WHERE id = ?");
-                    $update_order_stmt->execute([$user_id, $order_id]);
+                    $update_order_stmt = $db->prepare("UPDATE shop_orders SET status = 'approved', order_status = 'طلب معتمد', approved_by = ?, selected_bank_id = ?, updated_at = NOW() WHERE id = ?");
+                    $update_order_stmt->execute([$user_id, $bank_account_id, $order_id]);
 
                     $db->commit();
                     $success_message = "تم اعتماد الطلب بنجاح! تم تحديث المخزون ورصيد البنك.";
@@ -122,8 +205,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') { // No global permission check here,
             if (empty($rejection_reason)) {
                 $error_message = "سبب الرفض مطلوب.";
             } else {
-                $stmt = $db->prepare("UPDATE shop_orders SET order_status = 'مرفوض', rejection_reason = ? WHERE id = ?");
-                if ($stmt->execute([$rejection_reason, $order_id])) {
+                $stmt = $db->prepare("UPDATE shop_orders SET status = 'rejected', order_status = 'مرفوض', rejection_reason = ?, updated_at = NOW() WHERE id = ? AND status = 'new'");
+                if ($stmt->execute([$rejection_reason, $order_id]) && $stmt->rowCount() === 1) {
                     $success_message = "تم رفض الطلب بنجاح.";
                 } else {
                     $error_message = "فشل تحديث حالة الطلب.";
@@ -987,9 +1070,8 @@ include '../../includes/header.php';
     <div id="approveModal" class="modal-overlay" onclick="closeApproveModal()">
         <div class="modal-box" onclick="event.stopPropagation()">
             <form method="POST">
+                <?php echo yaman_csrf_field(); ?>
                 <input type="hidden" name="action" value="approve">
-                <input type="hidden" name="order_total" value="<?php echo $order['total_amount']; ?>">
-                <input type="hidden" name="order_number" value="<?php echo $order['order_number']; ?>">
                 <h3 class="text-xl font-bold mb-4 text-center">تأكيد الموافقة على الطلب</h3>
                 <p class="text-center text-gray-600 mb-6">سيتم خصم الكميات من المخزون وإضافة المبلغ إلى الحساب البنكي.</p>
                 <div>
@@ -1015,6 +1097,7 @@ include '../../includes/header.php';
     <div id="rejectModal" class="modal-overlay" onclick="closeRejectModal()">
         <div class="modal-box" onclick="event.stopPropagation()">
             <form method="POST">
+                <?php echo yaman_csrf_field(); ?>
                 <input type="hidden" name="action" value="reject">
                 <h3 class="text-xl font-bold mb-4 text-center">رفض الطلب</h3>
                 <p class="text-center text-gray-600 mb-6">سيتم تغيير حالة الطلب إلى "مرفوض".</p>

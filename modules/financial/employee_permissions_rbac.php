@@ -6,6 +6,8 @@
 
 session_start();
 require_once '../../config/database.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
 
 // Simple admin check
 function isAdminUser() {
@@ -71,8 +73,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         
         // Debug: Log what we received
         error_log("RBAC Debug - User ID: $user_id, Role ID: $role_id");
-        error_log("RBAC Debug - Test field: " . ($_POST['test_field'] ?? 'NOT RECEIVED'));
-        error_log("RBAC Debug - All POST data: " . print_r($_POST, true));
         error_log("RBAC Debug - Permissions received: " . print_r($selected_permissions, true));
         error_log("RBAC Debug - Permissions count: " . count($selected_permissions));
         
@@ -422,6 +422,7 @@ include '../../includes/header.php';
                             
                             return false;
                         ">
+                            <?php echo yaman_csrf_field(); ?>
                             <input type="hidden" name="action" value="update_permissions">
                             <input type="hidden" name="user_id" value="<?php echo $selected_user_id; ?>">
                             <input type="hidden" name="test_field" value="form_is_working">

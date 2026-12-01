@@ -1,8 +1,7 @@
 <?php
 // modules/customer_text/copying.php
-ini_set('display_errors', 1);
-ini_set('display_startup_errors', 1);
-error_reporting(E_ALL);
+ini_set('display_errors', 0);
+ini_set('display_startup_errors', 0);
 session_start();
 
 if (!isset($_SESSION['user_id'])) {
@@ -12,6 +11,8 @@ if (!isset($_SESSION['user_id'])) {
 
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
 
 // Check for 'view' permission for the calculations page itself
 if (!hasPermission($_SESSION['user_id'], 'calculations', 'view')) {
@@ -83,13 +84,20 @@ try {
             exit();
         }
 
-        $percentage  = filter_input(INPUT_POST, 'percentage',  FILTER_VALIDATE_FLOAT) ?? 11;
-        $percentage2 = filter_input(INPUT_POST, 'percentage2', FILTER_VALIDATE_FLOAT) ?? 11;
-        $percentage3 = filter_input(INPUT_POST, 'percentage3', FILTER_VALIDATE_FLOAT) ?? 11;
-        $price_sr    = filter_input(INPUT_POST, 'price_sr',    FILTER_VALIDATE_FLOAT) ?? 0;
-        $quantity    = filter_input(INPUT_POST, 'quantity',    FILTER_VALIDATE_INT)   ?? 0;
-        $cut_date    = filter_input(INPUT_POST, 'cut_date',    FILTER_SANITIZE_STRING);
-        $amount_paid_yr = filter_input(INPUT_POST, 'amount_paid_yr', FILTER_VALIDATE_FLOAT) ?? 0;
+        $posted_number = static function ($key, $default = 0) {
+            $raw = str_replace(',', '', trim((string)($_POST[$key] ?? $default)));
+            return is_numeric($raw) ? (float)$raw : (float)$default;
+        };
+        $percentage  = $posted_number('percentage', 11);
+        $percentage2 = $posted_number('percentage2', 11);
+        $percentage3 = $posted_number('percentage3', 11);
+        $price_sr    = $posted_number('price_sr');
+        $quantity    = (int)$posted_number('quantity');
+        $cut_date    = trim((string)($_POST['cut_date'] ?? date('Y-m-d')));
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $cut_date) || !checkdate((int)substr($cut_date, 5, 2), (int)substr($cut_date, 8, 2), (int)substr($cut_date, 0, 4))) {
+            $cut_date = date('Y-m-d');
+        }
+        $amount_paid_yr = $posted_number('amount_paid_yr');
 
         $button1_template = $_POST['button1_template'] ?? '';
         $button2_template = $_POST['button2_template'] ?? '';
@@ -417,6 +425,7 @@ $generated_id = 'CALC-' . time();
     </div>
 
     <form method="POST" id="calcForm">
+        <?php echo yaman_csrf_field(); ?>
         <input type="hidden" name="action" value="save_calculation">
 
         <div class="content-padding">

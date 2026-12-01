@@ -27,6 +27,12 @@ if (!isset($_SESSION['user_id'])) {
 
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
+if (!hasPermission($_SESSION['user_id'], 'payments', 'edit')) {
+    http_response_code(403);
+    exit('ليس لديك صلاحية لتعديل الدفعات.');
+}
 require_once '../../includes/accounting_functions.php';
 
 // Only users with payments_edit can edit
@@ -244,10 +250,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && empty($error_message)) {
             }
 
             // 5) Recreate accounting entries
-            $accounting_succeeded = true;
             try {
-                // Delete the old journal entry
-                delete_journal_entry_by_source($db, 'payments', $payment_id);
+                // Preserve the former posting in the audit trail before
+                // recording the corrected payment details.
+                reverse_latest_journal_entry_by_source(
+                    $db,
+                    'payments',
+                    $payment_id,
+                    date('Y-m-d'),
+                    'عكس القيد السابق لتعديل الدفعة ' . ($payment['payment_number'] ?? $payment_id),
+                    (int)$_SESSION['user_id']
+                );
 
                 // Determine correct accounts for the new entry
                 $ar_account_id = get_accounting_setting($db, 'default_accounts_receivable_id');
@@ -281,11 +294,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && empty($error_message)) {
 
             } catch (Exception $acc_e) {
                 error_log("Accounting update failed for Payment ID $payment_id: " . $acc_e->getMessage());
-                $accounting_succeeded = false;
+                throw new Exception('تعذر تحديث القيد المحاسبي؛ لم يتم حفظ تعديل الدفعة.');
             }
 
             $db->commit();
-            $_SESSION['success_message'] = 'تم تحديث الدفعة ومبلغ الطلب المدفوع بنجاح' . ($accounting_succeeded ? '' : ' - تحذير: فشل إنشاء القيد المحاسبي.');
+            $_SESSION['success_message'] = 'تم تحديث الدفعة ومبلغ الطلب المدفوع بنجاح';
 
             header("Location: view.php?id=$payment_id&success=updated");
             exit();
@@ -337,6 +350,7 @@ include '../../includes/header.php';
         <!-- Edit Payment Form -->
         <div class="bg-white shadow rounded-lg overflow-hidden">
             <form method="POST" class="p-6" enctype="multipart/form-data">
+                <?php echo yaman_csrf_field(); ?>
 
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
                     <!-- Amount -->

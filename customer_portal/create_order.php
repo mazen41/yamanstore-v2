@@ -2,6 +2,8 @@
 session_start();
 
 require_once __DIR__ . '/../config/database.php';
+require_once __DIR__ . '/../includes/csrf.php';
+yaman_csrf_require_post();
 
 // --- 1. Customer Authentication via Token ---
 $token = $_GET['token'] ?? '';
@@ -124,11 +126,19 @@ function getCouponDiscount($db, $coupon_code, $total_amount, $customer_id) {
 
     try {
         $coupon_code = strtoupper(trim($coupon_code));
-        $stmt = $db->prepare("SELECT * FROM coupons WHERE UPPER(coupon_code) = ? AND is_active = 1");
+        $coupon_columns = $db->query('DESCRIBE coupons')->fetchAll(PDO::FETCH_COLUMN);
+        $start_column = in_array('start_date', $coupon_columns, true) ? 'start_date' : (in_array('valid_from', $coupon_columns, true) ? 'valid_from' : null);
+        $end_column = in_array('end_date', $coupon_columns, true) ? 'end_date' : (in_array('valid_to', $coupon_columns, true) ? 'valid_to' : null);
+        if (!$start_column || !$end_column) return ['discount_amount' => 0, 'message' => 'تعذر التحقق من فترة صلاحية الكوبون'];
+        $start_expression = in_array('start_date', $coupon_columns, true) && in_array('valid_from', $coupon_columns, true)
+            ? 'COALESCE(c.start_date, c.valid_from)' : 'c.`' . $start_column . '`';
+        $end_expression = in_array('end_date', $coupon_columns, true) && in_array('valid_to', $coupon_columns, true)
+            ? 'COALESCE(c.end_date, c.valid_to)' : 'c.`' . $end_column . '`';
+        $stmt = $db->prepare("SELECT c.*, {$start_expression} AS starts_on, {$end_expression} AS ends_on FROM coupons c WHERE UPPER(coupon_code) = ? AND is_active = 1");
         $stmt->execute([$coupon_code]);
         $coupon = $stmt->fetch(PDO::FETCH_ASSOC);
 
-        if (!$coupon || $current_date < $coupon['start_date'] || $current_date > $coupon['end_date'] || $total_amount < $coupon['min_order_amount']) {
+        if (!$coupon || $current_date < $coupon['starts_on'] || $current_date > $coupon['ends_on'] || $total_amount < $coupon['min_order_amount']) {
             return ['discount_amount' => 0, 'message' => 'كوبون غير صالح أو منتهي الصلاحية'];
         }
 
@@ -479,6 +489,7 @@ $total_after_discounts = $subtotal_amount - $calculated_automatic_discount_amoun
             <?php endif; ?>
 
             <form method="POST" enctype="multipart/form-data" class="p-6 sm:p-8 space-y-8">
+                <?php echo yaman_csrf_field(); ?>
                 <!-- Hidden inputs -->
                 <input type="hidden" name="automatic_discount_amount" id="automaticDiscountAmountHidden" value="0">
                 <input type="hidden" name="automatic_discount_percentage" id="automaticDiscountPercentageHidden" value="0">

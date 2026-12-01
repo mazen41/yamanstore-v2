@@ -105,6 +105,8 @@ function createInvoiceForOrder($db, $orderId, $userId = null) {
         $subtotal = $order['subtotal_amount'] ?? 0;
         $discountAmount = $order['discount_amount'] ?? 0;
         $finalAmount = $order['final_amount'] ?? 0;
+        $taxAmount = (float)($order['tax_amount'] ?? 0);
+        $invoiceBase = max(0, (float)$finalAmount - $taxAmount);
         $paidAmount = $order['paid_amount'] ?? 0;
         $remainingAmount = $finalAmount - $paidAmount;
 
@@ -131,9 +133,9 @@ function createInvoiceForOrder($db, $orderId, $userId = null) {
             $invoiceNumber,
             $order['customer_id'],
             $orderId,
-            $subtotal,
+            $invoiceBase,
             $discountAmount,
-            0, // Value for tax_amount (we assume 0 for now)
+            $taxAmount,
             $finalAmount,
             $paidAmount,
             $remainingAmount,

@@ -8,7 +8,19 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once '../../config/database.php';
+require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
 require_once '../../includes/accounting_functions.php'; // We will use the function from our plan
+yaman_csrf_require_post();
+
+if (!hasPermission($_SESSION['user_id'], 'journal', 'view')) {
+    http_response_code(403);
+    exit('ليس لديك صلاحية لعرض القيود اليومية.');
+}
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && !hasPermission($_SESSION['user_id'], 'journal', 'add')) {
+    http_response_code(403);
+    exit('ليس لديك صلاحية لإضافة قيد يومية.');
+}
 
 $page_title = 'القيود اليومية';
 $success_message = isset($_GET['success']) ? 'تم إنشاء القيد اليدوي بنجاح.' : '';
@@ -113,6 +125,7 @@ include '../../includes/header.php';
         <div class="bg-white rounded-xl shadow-lg p-6 mb-8" x-data="journalEntryForm()">
             <h2 class="text-xl font-bold text-gray-800 mb-4 flex items-center gap-2"><i class="fas fa-plus-circle text-teal-600"></i> إضافة قيد يومية يدوي</h2>
             <form method="POST">
+                <?php echo yaman_csrf_field(); ?>
                 <input type="hidden" name="action" value="add_manual_entry">
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
                     <div>

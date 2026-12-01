@@ -9,6 +9,8 @@ if (!isset($_SESSION['user_id'])) {
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/accounting_functions.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
 
 // Check add permission
 if (!hasPermission($_SESSION['user_id'], 'orders', 'add')) {
@@ -28,6 +30,14 @@ require_once '../../includes/shein_helpers.php';
 sheinEnsureSchema($db);
 
 $page_title = 'إنشاء طلب جديد';
+$configured_tax_rate = 0.0;
+try {
+    $tax_rate_stmt = $db->prepare("SELECT setting_value FROM system_settings WHERE setting_key = 'tax_rate' LIMIT 1");
+    $tax_rate_stmt->execute();
+    $configured_tax_rate = max(0.0, min(100.0, (float)$tax_rate_stmt->fetchColumn()));
+} catch (PDOException $e) {
+    error_log('Could not load configured tax rate: ' . $e->getMessage());
+}
 $error_message = '';
 $success_message = '';
 $creator_name = $_SESSION['username'] ?? 'المستخدم الحالي';
@@ -75,10 +85,29 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     // END: New field
 
     // 1. CLEAN UP ITEMS: Remove empty items to prevent "Product #1" ghost values
+    $errors = [];
     $clean_items = [];
     foreach ($items as $itm) {
+        if (!is_array($itm)) {
+            continue;
+        }
         $p_link = trim($itm['product_link'] ?? $itm['link'] ?? '');
-        $p_total = floatval($itm['total'] ?? 0);
+        $raw_total = $itm['total'] ?? 0;
+        $raw_quantity = $itm['item_count'] ?? $itm['quantity'] ?? 1;
+        if (!is_numeric($raw_total) || !is_numeric($raw_quantity)) {
+            $errors[] = 'قيمة أو كمية المنتج غير صالحة';
+            continue;
+        }
+        $p_total = round((float)$raw_total, 2);
+        $p_quantity = (int)$raw_quantity;
+        if (!is_finite($p_total) || $p_total < 0 || $p_quantity < 1 || abs((float)$raw_quantity - $p_quantity) > 0.000001) {
+            $errors[] = 'يجب إدخال كمية صحيحة وإجمالي غير سالب لكل منتج';
+            continue;
+        }
+        $itm['item_count'] = $p_quantity;
+        $itm['quantity'] = $p_quantity;
+        $itm['total'] = $p_total;
+        $itm['price'] = $p_quantity > 0 ? round($p_total / $p_quantity, 4) : 0;
         $p_notes = trim($itm['notes'] ?? '');
         
         // Only add if there is a link OR a value OR notes. Skip completely empty rows.
@@ -97,7 +126,6 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     }
 
     // Validation
-    $errors = [];
 
     if (empty($customer_id)) {
         $errors[] = 'يرجى اختيار العميل';
@@ -145,7 +173,10 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             // Calculate subtotal (before discount)
             $subtotal_amount = 0;
             foreach ($items as $item) {
-                $subtotal_amount += floatval($item['total'] ?? 0);
+                $quantity = (int)($item['item_count'] ?? $item['quantity'] ?? 1);
+                $unit_price = (float)($item['price'] ?? 0);
+                $line_total = round($quantity * $unit_price, 2);
+                $subtotal_amount += $line_total;
             }
 
             // Get customer type information
@@ -257,7 +288,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             // Safety Check: Total cannot be negative
             if ($total_amount < 0) $total_amount = 0;
 
-            $final_amount = $total_amount + $shipping_cost;
+            $taxable_amount = max(0, $total_amount + $shipping_cost);
+            $tax_amount = round($taxable_amount * ($configured_tax_rate / 100), 2);
+            $final_amount = $taxable_amount + $tax_amount;
 
             // CREDIT LIMIT CHECK
             $credit_check_stmt = $db->prepare("
@@ -305,14 +338,14 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
              // --- INSERT customer_orders with the FINAL, CORRECT numbers from the start ---
             $stmt = $db->prepare("
                 INSERT INTO customer_orders (
-                    order_number, customer_id, subtotal_amount, total_amount, final_amount,
+                    order_number, customer_id, subtotal_amount, total_amount, tax_amount, final_amount,
                     discount_type, discount_value, discount_amount, paid_amount, status,
                     shipping_cost, expected_delivery_date, order_link, additional_link, notes,
                     requires_approval, created_by, customer_type_id, customer_type_name,
                     customer_type_discount, automatic_discount_percentage, automatic_discount_amount,
                     coupon_id, coupon_code, currency, invoice_number
                 ) VALUES (
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new',
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new',
                     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
                 )
             ");
@@ -322,6 +355,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 $customer_id,
                 $subtotal_amount,
                 $total_amount,
+                $tax_amount,
                 $final_amount,
                 $discount_info['discount_type'] ?? null,
                 $discount_info['discount_value'] ?? 0,
@@ -420,7 +454,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
                     $quantity = intval($item['item_count'] ?? $item['quantity'] ?? 1);
                     $unit_price = floatval($item['price'] ?? 0);
-                    $total_price = floatval($item['total'] ?? 0);
+                    $total_price = round($quantity * $unit_price, 2);
                     $product_link = trim($item['product_link'] ?? $item['link'] ?? '');
                     $item_notes = trim($item['notes'] ?? '');
 
@@ -492,11 +526,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 }
 
             } catch (Exception $e) {
-                // This catch is important. If the invoice fails, we now know why.
                 error_log("CRITICAL: Failed to auto-generate invoice for order ID $order_id: " . $e->getMessage());
-                // We will NOT roll back the transaction, because the order itself is valid.
-                // The invoice can be created manually later.
-                // You could add a user-facing error message here if you want.
+                throw new Exception('تعذر إنشاء فاتورة الطلب؛ لم يتم حفظ الطلب.');
             }
             // ===================================================================
             // END: Auto Invoice AND Derive Order Number
@@ -511,6 +542,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 $sales_account_id    = get_accounting_setting($db, 'default_sales_revenue_id');
                 $shipping_account_id = get_accounting_setting($db, 'default_shipping_revenue_id');
                 $discount_account_id = get_accounting_setting($db, 'default_sales_discount_id');
+                $tax_payable_id = get_accounting_setting($db, 'default_vat_payable_id');
 
                 // Use the *final* generated order_number (numeric suffix) for the description
                 $description = "إيراد الطلب رقم " . $final_order_number_for_accounting . " للعميل " . $customer['name'];
@@ -532,6 +564,12 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                     // We earned revenue from the shipping charge.
                     ['account_id' => $shipping_account_id, 'type' => 'credit', 'amount' => $shipping_cost],
                 ];
+                if ($tax_amount > 0) {
+                    if (empty($tax_payable_id) || get_account_type($db, (int)$tax_payable_id) !== 'liability') {
+                        throw new Exception('اربط حساب ضريبة المبيعات قبل إنشاء طلب خاضع للضريبة.');
+                    }
+                    $entry_items[] = ['account_id' => (int)$tax_payable_id, 'type' => 'credit', 'amount' => $tax_amount];
+                }
 
                 create_journal_entry(
                     $db,
@@ -544,8 +582,10 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 );
 
             } catch (Exception $acc_e) {
-                // If accounting fails, log the error but DO NOT stop the order from being created.
                 error_log("Accounting entry failed for Order ID $order_id: " . $acc_e->getMessage());
+                // An order must not be committed without its balanced receivable
+                // entry. The surrounding transaction will roll back the order.
+                throw new Exception('تعذر تسجيل القيد المحاسبي للطلب. راجع ربط الحسابات ثم أعد المحاولة.');
             }
             // ===================================================================
             // END: NEW ACCOUNTING LOGIC
@@ -650,6 +690,7 @@ include '../../includes/header.php';
 
         <!-- Order Form -->
         <form method="POST" id="orderForm" enctype="multipart/form-data" class="bg-white shadow rounded-lg overflow-hidden">
+            <?php echo yaman_csrf_field(); ?>
             <div class="px-4 py-4 sm:px-6 border-b border-gray-200">
                 <h2 class="text-lg font-medium text-gray-900">بيانات الطلب</h2>
             </div>
@@ -806,6 +847,11 @@ include '../../includes/header.php';
                             <div class="flex justify-between items-center">
                                 <span class="font-semibold text-gray-700">تكلفة الشحن:</span>
                                 <input type="number" name="shipping_cost" id="shippingCost" value="0" min="0" step="0.01" class="form-input w-32 p-2 text-right dir-ltr font-semibold">
+                            </div>
+
+                            <div class="flex justify-between items-center bg-amber-50 p-2 rounded">
+                                <span class="font-semibold text-amber-700">ضريبة القيمة المضافة (<?php echo number_format($configured_tax_rate, 2); ?>%):</span>
+                                <span class="font-bold text-amber-700"><span id="taxAmount">0.00</span> ريال</span>
                             </div>
 
                             <div class="flex justify-between items-center bg-green-50 p-3 rounded border-t-2 border-green-300">
@@ -1199,12 +1245,16 @@ include '../../includes/header.php';
 
         const totalAfterDiscount = subtotal - automaticDiscountAmount - couponDiscountAmount;
         const shippingCost = parseFloat(document.getElementById('shippingCost')?.value) || 0;
-        const finalAmount = Math.max(0, totalAfterDiscount + shippingCost);
+        const taxableAmount = Math.max(0, totalAfterDiscount + shippingCost);
+        const taxRate = <?php echo json_encode($configured_tax_rate); ?>;
+        const taxAmount = Math.round(taxableAmount * taxRate) / 100;
+        const finalAmount = taxableAmount + taxAmount;
 
         document.getElementById('totalQuantity').textContent = totalQuantity;
         document.getElementById('subtotalAmount').textContent = Math.round(subtotal);
         document.getElementById('totalAmount').textContent = Math.round(totalAfterDiscount);
-        document.getElementById('finalTotal').textContent = Math.round(finalAmount);
+        document.getElementById('taxAmount').textContent = taxAmount.toFixed(2);
+        document.getElementById('finalTotal').textContent = finalAmount.toFixed(2);
     }
 
     const shippingCostEl = document.getElementById('shippingCost');

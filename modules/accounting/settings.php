@@ -9,7 +9,18 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once '../../config/database.php';
-// require_once '../../includes/check_permissions.php'; // Add permission checks as needed
+require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
+
+if (!hasPermission($_SESSION['user_id'], 'accounting_settings', 'view')) {
+    http_response_code(403);
+    exit('ليس لديك صلاحية لعرض إعدادات الربط المحاسبي.');
+}
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && !hasPermission($_SESSION['user_id'], 'accounting_settings', 'edit')) {
+    http_response_code(403);
+    exit('ليس لديك صلاحية لتعديل إعدادات الربط المحاسبي.');
+}
 
 $page_title = 'إعدادات الربط المحاسبي';
 $success_message = '';
@@ -72,6 +83,11 @@ $settings_fields = [
         'default_cash_account_id' => ['label' => 'حساب الصندوق (الكاش)', 'icon' => 'fa-cash-register'],
         // You can add more for specific banks if needed
     ],
+    'Customer Credits & Capital' => [
+        'default_customer_deposit_liability_id' => ['label' => 'التزامات أرصدة بطاقات/مستحقات العملاء', 'icon' => 'fa-wallet'],
+        'default_owner_equity_id' => ['label' => 'حساب رأس المال / الأرصدة الافتتاحية', 'icon' => 'fa-landmark'],
+        'default_retained_earnings_id' => ['label' => 'حساب الأرباح المرحلة لإقفال السنة', 'icon' => 'fa-chart-pie'],
+    ],
      'Shipping & Expenses' => [
         'default_shipping_expense_account_id' => ['label' => 'حساب مصروفات الشحن', 'icon' => 'fa-truck'],
         'default_shipping_payment_account_id' => ['label' => 'حساب سداد تكلفة الشحن (الصندوق أو البنك)', 'icon' => 'fa-money-bill-wave'],
@@ -101,6 +117,7 @@ include '../../includes/header.php';
         <?php endif; ?>
 
         <form method="POST">
+            <?php echo yaman_csrf_field(); ?>
             <input type="hidden" name="action" value="save_settings">
 
             <?php foreach($settings_fields as $group_name => $fields): ?>

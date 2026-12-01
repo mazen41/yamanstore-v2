@@ -5,6 +5,7 @@
  * Read-only. Filters: dates, account, side, account kind, user, amount range, search.
  */
 session_start();
+require_once __DIR__ . '/../../includes/report_access.php';
 if (!isset($_SESSION['user_id'])) {
     header('Location: ../../login.php');
     exit();

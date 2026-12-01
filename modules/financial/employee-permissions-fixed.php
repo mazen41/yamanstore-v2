@@ -6,7 +6,7 @@
 
 // Enable error reporting for debugging
 error_reporting(E_ALL);
-ini_set('display_errors', 1);
+ini_set('display_errors', 0);
 
 session_start();
 
@@ -20,8 +20,12 @@ if (!isset($_SESSION['user_id'])) {
 try {
     require_once '../../config/database.php';
 } catch (Exception $e) {
-    die("Database connection error: " . $e->getMessage());
+    error_log('employee permissions database connection failed: ' . $e->getMessage());
+    http_response_code(500);
+    exit('تعذر تحميل الصفحة.');
 }
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
 
 // Check if user is admin
 function isAdmin() {
@@ -249,6 +253,7 @@ if ($selected_user_id > 0) {
 
                         <!-- Role Assignment Form -->
                         <form method="POST" class="bg-gradient-to-r from-blue-50 to-indigo-50 p-6 rounded-xl border-2 border-blue-200">
+                            <?php echo yaman_csrf_field(); ?>
                             <input type="hidden" name="action" value="assign_role">
                             <input type="hidden" name="user_id" value="<?php echo $selected_user_id; ?>">
                             

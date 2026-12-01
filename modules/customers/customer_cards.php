@@ -20,14 +20,26 @@ if (!isset($_SESSION['user_id'])) {
 
 require_once '../../config/database.php';
 require_once '../../includes/accounting_functions.php'; // Needed for delete accounting entry
+require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
+if (!hasPermission($_SESSION['user_id'], 'customers', 'view')) {
+    http_response_code(403);
+    exit('ليس لديك صلاحية لعرض بطاقات العملاء.');
+}
 
 $page_title = 'قائمة بطاقات العملاء';
 $error_message = '';
 $success_message = '';
 
 // --- Handle Delete Action ---
-if (isset($_GET['action']) && $_GET['action'] === 'delete' && isset($_GET['id'])) {
-    $card_to_delete_id = intval($_GET['id']);
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'deactivate' && isset($_POST['id'])) {
+    if (!hasPermission($_SESSION['user_id'], 'customers', 'edit')) {
+        http_response_code(403);
+        exit('ليس لديك صلاحية لإيقاف بطاقة عميل.');
+    }
+    $card_to_delete_id = filter_var($_POST['id'], FILTER_VALIDATE_INT);
+    if (!$card_to_delete_id) { http_response_code(400); exit('معرّف البطاقة غير صالح.'); }
 
     try {
         $db->beginTransaction();
@@ -41,22 +53,14 @@ if (isset($_GET['action']) && $_GET['action'] === 'delete' && isset($_GET['id'])
             throw new Exception("لا يمكن حذف البطاقة ذات الرصيد المتبقي. يرجى تصفية الرصيد أولاً.");
         }
 
-        // Delete related transactions first
-        $db->prepare("DELETE FROM customer_card_transactions WHERE card_id = ?")->execute([$card_to_delete_id]);
-        
-        // Delete related journal entries (if any were created for this card, e.g., initial revenue/liability)
-        $db->prepare("DELETE FROM journal_entries WHERE source_module = 'customer_cards' AND source_id = ?")->execute([$card_to_delete_id]);
-        $db->prepare("DELETE FROM journal_entries WHERE source_module = 'customer_cards_topup' AND source_id = ?")->execute([$card_to_delete_id]);
-
-
-        // Finally, delete the card
-        $stmt = $db->prepare("DELETE FROM customer_cards WHERE id = ?");
+        // Keep the card, transactions, and journal history for auditability.
+        $stmt = $db->prepare("UPDATE customer_cards SET status = 'inactive', updated_at = NOW() WHERE id = ?");
         $stmt->execute([$card_to_delete_id]);
 
         $db->commit();
         $success_message = 'تم حذف البطاقة بنجاح.';
         // Remove delete parameters from URL to prevent re-deletion on refresh
-        header('Location: index.php?success=deleted');
+        header('Location: customer_cards.php?success=deleted');
         exit();
 
     } catch (Exception $e) {
@@ -277,7 +281,7 @@ include '../../includes/header.php';
                                         <div class="flex space-x-2 space-x-reverse">
                                             <a href="view_customer_card.php?id=<?php echo $card['id']; ?>" class="text-blue-600 hover:text-blue-900" title="عرض"><i class="fas fa-eye"></i></a>
                                             <a href="edit_customer_card.php?id=<?php echo $card['id']; ?>" class="text-yellow-600 hover:text-yellow-900" title="تعديل"><i class="fas fa-edit"></i></a>
-                                            <a href="#" onclick="confirmDelete(<?php echo $card['id']; ?>, '<?php echo htmlspecialchars($card['card_number']); ?>')" class="text-red-600 hover:text-red-900" title="حذف"><i class="fas fa-trash-alt"></i></a>
+                                            <?php if (hasPermission($_SESSION['user_id'], 'customers', 'edit')): ?><form method="POST" onsubmit="return confirm('إيقاف بطاقة العميل <?php echo htmlspecialchars(addslashes($card['card_number']), ENT_QUOTES); ?>؟');"><input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars(yaman_csrf_token(), ENT_QUOTES); ?>"><input type="hidden" name="action" value="deactivate"><input type="hidden" name="id" value="<?php echo (int)$card['id']; ?>"><button type="submit" class="text-red-600 hover:text-red-900" title="إيقاف البطاقة"><i class="fas fa-ban"></i></button></form><?php endif; ?>
                                         </div>
                                     </td>
                                 </tr>
@@ -318,13 +322,5 @@ include '../../includes/header.php';
         </div>
     </div>
 </div>
-
-<script>
-    function confirmDelete(cardId, cardNumber) {
-        if (confirm(`هل أنت متأكد أنك تريد حذف البطاقة رقم ${cardNumber}؟ هذا الإجراء لا يمكن التراجع عنه وقد يتطلب تصفير الرصيد أولاً.`)) {
-            window.location.href = `index.php?action=delete&id=${cardId}`;
-        }
-    }
-</script>
 
 <?php include '../../includes/footer.php'; ?>

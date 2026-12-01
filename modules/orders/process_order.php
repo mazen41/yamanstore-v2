@@ -1,6 +1,12 @@
 <?php
 session_start();
 
+// This legacy endpoint writes orders without the current invoice and journal
+// transaction rules. It has no in-app callers; keep it closed so it cannot
+// bypass the audited order workflows through a direct URL.
+http_response_code(410);
+exit('مسار الطلبات القديم غير متاح. استخدم صفحة الطلبات لإجراء العملية.');
+
 if (!isset($_SESSION['user_id'])) {
     header('Location: ../../login.php');
     exit();

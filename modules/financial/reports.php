@@ -6,6 +6,8 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once '../../config/database.php';
+require_once '../../includes/check_permissions.php';
+if (!hasPermission($_SESSION['user_id'], 'financial', 'view')) { http_response_code(403); exit('ليس لديك صلاحية لعرض التقارير المالية.'); }
 $page_title = 'التقارير المالية';
 
 // Date filters

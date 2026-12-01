@@ -5,8 +5,8 @@
  */
 
 // --- 1. SETUP ---
-ini_set('display_errors', 1);
-ini_set('display_startup_errors', 1);
+ini_set('display_errors', 0);
+ini_set('display_startup_errors', 0);
 error_reporting(E_ALL);
 session_start();
 
@@ -17,6 +17,8 @@ if (!isset($_SESSION['user_id'])) {
 
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
 
 // --- 2. PERMISSIONS & INITIALIZATION ---
 $user_id = $_SESSION['user_id'];
@@ -116,6 +118,7 @@ include '../../includes/header.php';
         <?php if (!empty($error_message)): ?><div class="alert alert-danger"><?php echo $error_message; ?></div><?php endif; ?>
 
         <form method="POST" action="edit_status.php?id=<?php echo htmlspecialchars($status_id); ?>&table=<?php echo htmlspecialchars($table_name); ?>">
+            <?php echo yaman_csrf_field(); ?>
             <div class="form-group">
                 <label for="status_key">المعرّف (Key)</label>
                 <input type="text" id="status_key" name="status_key" class="form-control" value="<?php echo htmlspecialchars($status['status_key']); ?>" required>

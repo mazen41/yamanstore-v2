@@ -8,6 +8,14 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once '../../config/database.php';
+require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
+if (!hasPermission($_SESSION['user_id'], 'orders', 'edit')) {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'message' => 'ليس لديك صلاحية مراجعة الطلبات']);
+    exit();
+}
 
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     $order_id = intval($_POST['order_id'] ?? 0);

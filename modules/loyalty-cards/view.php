@@ -7,6 +7,11 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once '../../config/database.php';
+require_once '../../includes/check_permissions.php';
+if (!hasPermission($_SESSION['user_id'], 'loyalty_cards', 'view')) {
+    http_response_code(403);
+    exit('ليس لديك صلاحية لعرض بطاقات العملاء.');
+}
 
 $page_title = 'عرض بطاقة الهدية / الولاء';
 $error_message = '';
@@ -20,8 +25,12 @@ if (!isset($_GET['id']) || !is_numeric($_GET['id'])) {
 $id = (int) $_GET['id'];
 
 try {
-    // جلب بيانات البطاقة مع عدد المعاملات وآخر عملية (بنفس منطق index)
-    $stmt = $db->prepare("SELECT lc.*, 
+    // Return only fields intended for display. In particular, never expose the
+    // stored password hash through a general-purpose SELECT * or debug table.
+    $stmt = $db->prepare("SELECT lc.id, lc.card_number, lc.card_type, lc.customer_name,
+                                  lc.customer_phone, lc.customer_email, lc.initial_balance,
+                                  lc.current_balance, lc.bonus_balance, lc.total_spent,
+                                  lc.status, lc.expiry_date, lc.notes, lc.created_at,
                                   (SELECT COUNT(*) FROM loyalty_card_transactions t WHERE t.card_id = lc.id) AS transaction_count,
                                   (SELECT MAX(transaction_date) FROM loyalty_card_transactions t2 WHERE t2.card_id = lc.id) AS last_transaction_date
                            FROM loyalty_cards lc
@@ -185,39 +194,6 @@ include '../../includes/header.php';
             </div>
         </div>
 
-        <!-- Raw data table -->
-        <div class="bg-white rounded-xl shadow-md p-6">
-            <h2 class="text-lg font-bold text-gray-800 border-b pb-3 mb-4 flex items-center gap-2">
-                <i class="fas fa-database text-gray-500"></i>
-                جميع بيانات البطاقة (من جدول loyalty_cards)
-            </h2>
-            <div class="overflow-x-auto">
-                <table class="min-w-full text-sm">
-                    <thead class="bg-gray-50">
-                        <tr>
-                            <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase">الحقل</th>
-                            <th class="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase">القيمة</th>
-                        </tr>
-                    </thead>
-                    <tbody class="divide-y divide-gray-200">
-                        <?php foreach ($card as $key => $value): ?>
-                            <tr>
-                                <td class="px-4 py-2 font-medium text-gray-700 whitespace-nowrap"><?php echo htmlspecialchars($key); ?></td>
-                                <td class="px-4 py-2 text-gray-800">
-                                    <?php
-                                    if ($value === null || $value === '') {
-                                        echo '<span class="text-gray-400">-</span>';
-                                    } else {
-                                        echo nl2br(htmlspecialchars((string)$value));
-                                    }
-                                    ?>
-                                </td>
-                            </tr>
-                        <?php endforeach; ?>
-                    </tbody>
-                </table>
-            </div>
-        </div>
     </div>
 </div>
 

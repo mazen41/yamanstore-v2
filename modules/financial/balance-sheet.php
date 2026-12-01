@@ -6,6 +6,11 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once '../../config/database.php';
+require_once '../../includes/check_permissions.php';
+if (!hasPermission($_SESSION['user_id'], 'financial', 'view')) {
+    http_response_code(403);
+    exit('ليس لديك صلاحية لعرض الميزانية العمومية.');
+}
 
 $page_title = 'الميزانية العمومية';
 $report_date = $_GET['report_date'] ?? date('Y-m-d');
@@ -44,8 +49,8 @@ try {
             a.code,
             a.name,
             a.type,
-            (COALESCE(SUM(CASE WHEN jei.type = 'debit' THEN jei.amount ELSE 0 END), 0) - 
-             COALESCE(SUM(CASE WHEN jei.type = 'credit' THEN jei.amount ELSE 0 END), 0)) as balance
+            (COALESCE(SUM(CASE WHEN je.id IS NOT NULL AND jei.type = 'debit' THEN jei.amount ELSE 0 END), 0) -
+             COALESCE(SUM(CASE WHEN je.id IS NOT NULL AND jei.type = 'credit' THEN jei.amount ELSE 0 END), 0)) as balance
         FROM 
             accounts a
         LEFT JOIN 
@@ -86,7 +91,8 @@ try {
     }
 
 } catch(Exception $e) {
-    $error_message = "حدث خطأ أثناء إعداد التقرير: " . $e->getMessage();
+    error_log('Balance sheet generation failed: ' . $e->getMessage());
+    $error_message = 'تعذر إعداد التقرير حالياً. حاول مرة أخرى أو تواصل مع مدير النظام.';
 }
 
 include '../../includes/header.php';

@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/../../includes/report_access.php';
 require_once '../../config/database.php';
 
 echo "<h1>Debug Dashboard Data</h1>";

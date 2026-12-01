@@ -7,6 +7,8 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once '../../config/database.php';
+require_once '../../includes/check_permissions.php';
+if (!hasPermission($_SESSION['user_id'], 'payments', 'view')) { http_response_code(403); exit('ليس لديك صلاحية لطباعة الدفعات.'); }
 
 // Check if payment ID is provided
 if (!isset($_GET['id']) || !is_numeric($_GET['id'])) {

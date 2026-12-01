@@ -6,6 +6,10 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once '../../config/database.php';
+require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
+if (!hasPermission($_SESSION['user_id'], 'journal', 'add')) { http_response_code(403); exit('ليس لديك صلاحية إضافة قيود مالية.'); }
 // --- EDIT: Include the accounting functions file, which contains create_journal_entry() ---
 require_once '../../includes/accounting_functions.php'; 
 require_once '../../includes/account_helpers.php';
@@ -143,6 +147,7 @@ include '../../includes/header.php';
         <!-- EDIT: Add x-data to the form wrapper div -->
         <div class="bg-white shadow rounded-lg p-6" x-data="transactionForm()">
             <form method="POST">
+                <?php echo yaman_csrf_field(); ?>
                 
                 <!-- Basic Information (No major changes here) -->
                 <div class="mb-6">

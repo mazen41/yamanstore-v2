@@ -8,6 +8,12 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once '../../config/database.php';
+require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+if (!hasPermission($_SESSION['user_id'], 'expenses', 'view')) {
+    http_response_code(403);
+    exit('ليس لديك صلاحية لعرض المصروفات.');
+}
 
 $page_title = 'إدارة المصروفات';
 
@@ -309,6 +315,7 @@ include '../../includes/header.php';
                                             <a href="view.php?id=<?php echo $expense['id']; ?>" class="text-gray-500 hover:text-blue-600 transition-colors" title="عرض التفاصيل"><i class="fas fa-eye text-lg"></i></a>
                                             <a href="edit.php?id=<?php echo $expense['id']; ?>" class="text-gray-500 hover:text-yellow-600 transition-colors" title="تعديل"><i class="fas fa-edit text-lg"></i></a>
                                             <form action="delete_expense.php" method="POST" onsubmit="return confirm('هل أنت متأكد من حذف هذا المصروف؟ لا يمكن التراجع عن هذا الإجراء.');" class="inline">
+                                                <?php echo yaman_csrf_field(); ?>
                                                 <input type="hidden" name="expense_id" value="<?php echo $expense['id']; ?>">
                                                 <button type="submit" class="text-gray-500 hover:text-red-600 transition-colors" title="حذف"><i class="fas fa-trash-alt text-lg"></i></button>
                                             </form>
@@ -352,7 +359,7 @@ document.addEventListener('DOMContentLoaded', function () {
             fetch('update_status.php', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body: `expense_id=${expenseId}&new_status=${newStatus}`
+                body: new URLSearchParams({ expense_id: expenseId, new_status: newStatus, csrf_token: <?php echo json_encode(yaman_csrf_token()); ?> })
             })
             .then(response => {
                 if (!response.ok) {

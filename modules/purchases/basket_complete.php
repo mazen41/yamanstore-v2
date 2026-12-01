@@ -22,6 +22,13 @@ if (!isset($_SESSION['user_id'])) {
 require_once '../../config/database.php';
 require_once '../../includes/phone_utils.php';
 require_once '../../includes/accounting_functions.php';
+require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
+if (!hasPermission($_SESSION['user_id'], 'baskets', 'add')) {
+    http_response_code(403);
+    exit('ليس لديك صلاحية إنشاء سلال الشراء.');
+}
 $page_title = 'إنشاء سلة شراء يدوية';
 $error_message = '';
 $success_message = '';
@@ -85,54 +92,36 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
             $payment_source_id = !empty($_POST['payment_source_id_purchase']) ? intval($_POST['payment_source_id_purchase']) : null;
         }
 
-        $yer_exchange_rate = $sanitize_decimal($_POST['yer_exchange_rate'] ?? 140, 140);
-        if ($yer_exchange_rate <= 0) {
-            $yer_exchange_rate = 140;
-        }
         $sar_amount = $sanitize_decimal($_POST['sar_amount'] ?? 0);
-        $subtotal_amount_yer = $sanitize_decimal($_POST['subtotal_amount_yer'] ?? $subtotal_amount);
-        $shipping_cost_yer = $sanitize_decimal($_POST['shipping_cost_yer'] ?? $shipping_cost);
-        $tax_amount_yer = $sanitize_decimal($_POST['tax_amount_yer'] ?? 0);
-        $manual_discount_yer = $sanitize_decimal($_POST['manual_discount_yer'] ?? $manual_discount_amount);
-        $points_discount_yer = $sanitize_decimal($_POST['points_discount_yer'] ?? $points_discount);
-        $club_discount_yer = $sanitize_decimal($_POST['club_discount_yer'] ?? $club_discount);
-        $total_discount_yer = $sanitize_decimal($_POST['total_discount_yer'] ?? $total_discount_for_calculation);
-        $grand_total_yer = $sanitize_decimal($_POST['grand_total_yer'] ?? 0);
-
-        // Keep YER fields in sync when SAR is entered manually (while preserving manual edit capability).
-        if ($sar_amount > 0) {
-            $subtotal_from_sar = $sar_amount * $yer_exchange_rate;
-            if ($subtotal_amount <= 0) {
-                $subtotal_amount = $subtotal_from_sar;
-            }
-            if ($subtotal_amount_yer <= 0) {
-                $subtotal_amount_yer = $subtotal_from_sar;
-            }
-            if ($manual_discount_yer <= 0) {
-                $manual_discount_yer = $manual_discount_amount;
-            }
-            if ($points_discount_yer <= 0) {
-                $points_discount_yer = $points_discount;
-            }
-            if ($club_discount_yer <= 0) {
-                $club_discount_yer = $club_discount;
-            }
-            if ($total_discount_yer <= 0) {
-                $total_discount_yer = $manual_discount_yer + $points_discount_yer + $club_discount_yer;
-            }
-
-            $base_for_tax_yer = $subtotal_amount_yer - $total_discount_yer;
-            if ($tax_included) {
-                $tax_amount_yer = ($tax_rate > 0) ? ($base_for_tax_yer * $tax_rate) / (100 + $tax_rate) : 0;
-                $calculated_grand_total_yer = $base_for_tax_yer + $shipping_cost_yer;
-            } else {
-                $tax_amount_yer = $base_for_tax_yer * ($tax_rate / 100);
-                $calculated_grand_total_yer = $base_for_tax_yer + $tax_amount_yer + $shipping_cost_yer;
-            }
-            if ($grand_total_yer <= 0) {
-                $grand_total_yer = $calculated_grand_total_yer;
-            }
+        $rate_stmt = $db->prepare("SELECT setting_value FROM system_settings WHERE setting_key = 'exchange_rate_sar_yer'");
+        $rate_stmt->execute();
+        $yer_exchange_rate = (float)$rate_stmt->fetchColumn();
+        if ($yer_exchange_rate <= 0) throw new Exception('سعر تحويل الريال السعودي غير مضبوط في إعدادات النظام.');
+        $shipping_cost_sar = $sanitize_decimal($_POST['shipping_cost_sar'] ?? 0);
+        $manual_discount_sar = $manual_discount_amount;
+        $points_discount_sar = $points_discount;
+        $club_discount_sar = $club_discount;
+        $manual_discount_yer = $manual_discount_sar > 0 ? $manual_discount_sar * $yer_exchange_rate : $sanitize_decimal($_POST['manual_discount_yer'] ?? 0);
+        $points_discount_yer = $points_discount_sar > 0 ? $points_discount_sar * $yer_exchange_rate : $sanitize_decimal($_POST['points_discount_yer'] ?? 0);
+        $club_discount_yer = $club_discount_sar > 0 ? $club_discount_sar * $yer_exchange_rate : $sanitize_decimal($_POST['club_discount_yer'] ?? 0);
+        $subtotal_amount = $sar_amount > 0 ? $sar_amount * $yer_exchange_rate : $subtotal_amount;
+        $shipping_cost = $shipping_cost_sar > 0 ? $shipping_cost_sar * $yer_exchange_rate : $shipping_cost;
+        $subtotal_amount_yer = $subtotal_amount;
+        $shipping_cost_yer = $shipping_cost;
+        $tax_amount_yer = 0;
+        $total_discount_for_calculation = $manual_discount_yer + $points_discount_yer + $club_discount_yer;
+        $total_discount_yer = $total_discount_for_calculation;
+        $grand_total_yer = 0; // Recalculated below; never trust the hidden browser total.
+        $final_price_override_sar = $sanitize_decimal($_POST['final_price_override_sar'] ?? 0);
+        if ($final_price_override_sar > 0) {
+            $final_price_override = $final_price_override_sar * $yer_exchange_rate;
         }
+
+        foreach ([$sar_amount, $shipping_cost, $subtotal_amount, $manual_discount_yer, $points_discount_yer, $club_discount_yer, $final_price_override ?? 0] as $money_input) {
+            if (!is_finite((float)$money_input) || (float)$money_input < 0) throw new Exception('لا يمكن إدخال مبالغ سالبة أو غير صالحة.');
+        }
+        if ($tax_rate < 0 || $tax_rate > 100) throw new Exception('نسبة الضريبة يجب أن تكون بين 0 و100.');
+        if ($total_discount_for_calculation > $subtotal_amount) throw new Exception('إجمالي الخصومات لا يمكن أن يتجاوز قيمة المشتريات.');
 
         // --- Handle multiple file uploads ---
         $attachment_paths = [];
@@ -168,25 +157,11 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
             $tax_amount = $base_for_tax * ($tax_rate / 100);
             $final_total = $base_for_tax + $tax_amount + $shipping_cost;
         }
-
-        // Ensure YER editable columns exist (backward compatible safe extension)
-        $yerColumnsToEnsure = [
-            'sar_amount' => "DECIMAL(15,2) NULL",
-            'yer_exchange_rate' => "DECIMAL(10,4) NULL",
-            'subtotal_amount_yer' => "DECIMAL(15,2) NULL",
-            'shipping_cost_yer' => "DECIMAL(15,2) NULL",
-            'tax_amount_yer' => "DECIMAL(15,2) NULL",
-            'manual_discount_yer' => "DECIMAL(15,2) NULL",
-            'points_discount_yer' => "DECIMAL(15,2) NULL",
-            'club_discount_yer' => "DECIMAL(15,2) NULL",
-            'total_discount_yer' => "DECIMAL(15,2) NULL",
-            'grand_total_yer' => "DECIMAL(15,2) NULL"
-        ];
-        foreach ($yerColumnsToEnsure as $columnName => $columnType) {
-            $checkColStmt = $db->prepare("SHOW COLUMNS FROM purchase_baskets LIKE ?");
-            $checkColStmt->execute([$columnName]);
-            if (!$checkColStmt->fetch()) {
-                $db->exec("ALTER TABLE purchase_baskets ADD COLUMN `{$columnName}` {$columnType}");
+        $tax_amount_yer = $tax_amount;
+        $grand_total_yer = $final_total;
+        if ($final_price_override !== null && $final_price_override > 0) {
+            if (abs($final_price_override - $final_total) > 0.01) {
+                throw new Exception('السعر النهائي يجب أن يطابق المجموع المحسوب. استخدم حقول الخصم لتعديل الإجمالي.');
             }
         }
 
@@ -256,11 +231,14 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
             // Get the account IDs from settings
             $purchases_account_id    = get_accounting_setting($db, 'default_purchases_account_id');
             $payable_account_id      = get_accounting_setting($db, 'default_accounts_payable_id');
-            $shipping_expense_id     = get_accounting_setting($db, 'default_purchase_shipping_expense_id');
+            $shipping_expense_id     = get_accounting_setting($db, 'default_purchase_shipping_expense_id') ?: get_accounting_setting($db, 'default_shipping_expense_account_id');
             $purchase_card_asset_id  = get_accounting_setting($db, 'default_purchase_card_asset_id');
 
             // The total value we are liable for or have paid
-            $total_liability = $subtotal_amount - $total_discount_for_calculation + $shipping_cost; // Use the correct total discount
+            $net_subtotal = max(0, $subtotal_amount - $total_discount_for_calculation);
+            $tax_inventory_cost = $tax_included ? 0 : $tax_amount;
+            $purchase_cost = $net_subtotal + $tax_inventory_cost;
+            $total_liability = $purchase_cost + $shipping_cost;
 
             // Determine the Credit account (how we are paying)
             $credit_account_id = $payable_account_id; // Default to Accounts Payable
@@ -276,10 +254,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
             $description = "إثبات مشتريات للسلة رقم " . ($basket_code ?: "#$basket_id");
             
             $entry_items = [
-                ['account_id' => $purchases_account_id, 'type' => 'debit', 'amount' => $subtotal_amount],
-                ['account_id' => $shipping_expense_id, 'type' => 'debit', 'amount' => $shipping_cost],
+                ['account_id' => $purchases_account_id, 'type' => 'debit', 'amount' => $purchase_cost],
                 ['account_id' => $credit_account_id, 'type' => 'credit', 'amount' => $total_liability],
             ];
+            if ($shipping_cost > 0) {
+                if (empty($shipping_expense_id)) throw new Exception('اربط حساب مصروف شحن المشتريات قبل حفظ السلة.');
+                $entry_items[] = ['account_id' => $shipping_expense_id, 'type' => 'debit', 'amount' => $shipping_cost];
+            }
 
             create_journal_entry(
                 $db,
@@ -293,6 +274,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
 
         } catch (Exception $acc_e) {
             error_log("Accounting entry failed for Basket ID $basket_id: " . $acc_e->getMessage());
+            throw new Exception('تعذر تسجيل القيد المحاسبي للسلة. راجع ربط الحسابات ثم أعد المحاولة.');
         }
         // ===================================================================
         // END: ACCOUNTING LOGIC
@@ -335,16 +317,19 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
                         $_SESSION['user_id']
                     ]);
                 } elseif ($payment_source_type == 'bank_account') {
-                    $bank_stmt = $db->prepare("SELECT current_balance FROM bank_accounts WHERE id = ? FOR UPDATE");
+                    $bank_stmt = $db->prepare("SELECT current_balance, currency FROM bank_accounts WHERE id = ? FOR UPDATE");
                     $bank_stmt->execute([$payment_source_id]);
                     $bank_account = $bank_stmt->fetch(PDO::FETCH_ASSOC);
                     if (!$bank_account)
                         throw new Exception('الحساب البنكي المحدد غير صالح.');
+                    if (strtoupper((string)$bank_account['currency']) !== 'YER') throw new Exception('سلال الشراء تُسجل بالريال اليمني. اختر حساباً بنكياً بالريال اليمني.');
                     if ($bank_account['current_balance'] < $amount_to_deduct)
                         throw new Exception('الرصيد في الحساب البنكي غير كافٍ. الرصيد الحالي: ' . $bank_account['current_balance']);
                     $new_balance = $bank_account['current_balance'] - $amount_to_deduct;
                     $update_bank = $db->prepare("UPDATE bank_accounts SET current_balance = ? WHERE id = ?");
                     $update_bank->execute([$new_balance, $payment_source_id]);
+                    $db->prepare("INSERT INTO bank_account_transactions (account_id, transaction_type, amount, balance_before, balance_after, description, created_by) VALUES (?, 'withdrawal', ?, ?, ?, ?, ?)")
+                        ->execute([$payment_source_id, $amount_to_deduct, $bank_account['current_balance'], $new_balance, 'شراء سلة ' . $basket_code, $_SESSION['user_id']]);
                 }
             }
         }
@@ -817,6 +802,7 @@ include '../../includes/header.php';
             <?php endif; ?>
 
             <form method="POST" id="basketForm" enctype="multipart/form-data">
+                <?php echo yaman_csrf_field(); ?>
                 <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
 
                     <!-- Main Info Column -->

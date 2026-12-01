@@ -23,6 +23,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     $city_name = $_POST['city_name'] ?? '';
     $shipping_cost = $_POST['shipping_cost'] ?? 0;
     $currency = $_POST['currency'] ?? 'YER';
+    if (!in_array($currency, ['YER', 'SAR'], true)) $currency = 'YER';
 
     if (empty($city_name)) {
         $error_message = 'يرجى إدخال اسم المدينة';
@@ -84,7 +85,6 @@ include '../../includes/header.php';
                     <select name="currency" required class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none">
                         <option value="YER">ريال يمني (YER)</option>
                         <option value="SAR">ريال سعودي (SAR)</option>
-                        <option value="USD">دولار أمريكي (USD)</option>
                     </select>
                 </div>
             </div>

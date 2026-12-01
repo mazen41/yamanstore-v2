@@ -1,5 +1,5 @@
 <?php
-ini_set('display_errors', 1);
+ini_set('display_errors', 0);
 error_reporting(E_ALL);
 
 ob_start();
@@ -17,6 +17,9 @@ if (!file_exists($config_path)) {
 
 require_once $config_path;
 
+require_once __DIR__ . '/../../../includes/check_permissions.php';
+require_once __DIR__ . '/../../../includes/csrf.php';
+
 ob_end_clean();
 header('Content-Type: application/json; charset=utf-8');
 
@@ -26,6 +29,20 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 $action = $_GET['action'] ?? $_POST['action'] ?? '';
+
+if (!isUserAdmin($_SESSION['user_id'], $db)) {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'error' => 'ليس لديك صلاحية إدارة حسابات المندوبين.'], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+if ($action !== 'list_couriers') {
+    if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
+        http_response_code(405);
+        echo json_encode(['success' => false, 'error' => 'طريقة الطلب غير مسموحة.'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    yaman_csrf_require_post();
+}
 
 try {
     if ($action === 'list_couriers') {
@@ -113,5 +130,7 @@ try {
     
 } catch (Exception $e) {
     if (isset($db) && $db->inTransaction()) $db->rollBack();
-    echo json_encode(['success' => false, 'error' => $e->getMessage()]);
+    error_log('Courier management API error: ' . $e->getMessage());
+    http_response_code(500);
+    echo json_encode(['success' => false, 'error' => 'تعذر تنفيذ العملية حالياً.'], JSON_UNESCAPED_UNICODE);
 }

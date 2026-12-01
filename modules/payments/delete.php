@@ -9,6 +9,13 @@ if (!isset($_SESSION['user_id'])) {
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/accounting_functions.php';
+require_once '../../includes/csrf.php';
+
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    http_response_code(405);
+    exit('طريقة الطلب غير مسموحة.');
+}
+yaman_csrf_require_post();
 
 // Enforce permission: only users with payments_edit can delete
 if (!hasPermission($_SESSION['user_id'], 'payments', 'edit')) {
@@ -17,7 +24,7 @@ if (!hasPermission($_SESSION['user_id'], 'payments', 'edit')) {
     exit();
 }
 
-$payment_id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
+$payment_id = isset($_POST['id']) ? (int)$_POST['id'] : 0;
 
 if ($payment_id <= 0) {
     header('Location: index.php');
@@ -41,6 +48,7 @@ try {
 
     $invoice_id      = $payment['invoice_id'] ?? null;
     $bank_account_id = $payment['payment_method'] === 'transfer' ? ($payment['bank_account_id'] ?? null) : null;
+    $customer_card_id = $payment['payment_method'] === 'customer_card' ? ($payment['customer_card_id'] ?? null) : null;
     $amount          = (float)($payment['amount'] ?? 0);
 
     // Check if the payment is linked to an invoice
@@ -95,17 +103,42 @@ try {
 
     // 4) Reverse bank account balance for transfer
     if (!empty($bank_account_id) && $amount > 0) {
-        $bank_stmt = $db->prepare('UPDATE bank_accounts SET current_balance = COALESCE(current_balance,0) - ? WHERE id = ?');
-        $bank_stmt->execute([$amount, $bank_account_id]);
+        $bank_stmt = $db->prepare('SELECT current_balance FROM bank_accounts WHERE id = ? FOR UPDATE');
+        $bank_stmt->execute([$bank_account_id]);
+        $bank_before = $bank_stmt->fetchColumn();
+        if ($bank_before === false || (float)$bank_before + 0.009 < $amount) {
+            throw new RuntimeException('لا يمكن حذف الدفعة لأن رصيد الحساب البنكي أصبح أقل من مبلغها. سجّل تسوية مالية أولاً.');
+        }
+        $bank_after = (float)$bank_before - $amount;
+        $db->prepare('UPDATE bank_accounts SET current_balance = ? WHERE id = ?')->execute([$bank_after, $bank_account_id]);
+        $db->prepare("INSERT INTO bank_account_transactions (account_id, transaction_type, amount, balance_before, balance_after, description, created_by) VALUES (?, 'withdrawal', ?, ?, ?, ?, ?)")
+            ->execute([$bank_account_id, $amount, $bank_before, $bank_after, 'عكس حذف دفعة ' . $payment['payment_number'], $_SESSION['user_id']]);
+    }
+
+    if (!empty($customer_card_id) && $amount > 0) {
+        $card_stmt = $db->prepare('SELECT current_balance FROM customer_cards WHERE id = ? FOR UPDATE');
+        $card_stmt->execute([$customer_card_id]);
+        $card_before = $card_stmt->fetchColumn();
+        if ($card_before === false) throw new RuntimeException('بطاقة العميل المرتبطة بالدفعة غير موجودة.');
+        $card_after = (float)$card_before + $amount;
+        $db->prepare("UPDATE customer_cards SET current_balance = ?, status = 'active' WHERE id = ?")->execute([$card_after, $customer_card_id]);
+        $db->prepare("INSERT INTO customer_card_transactions (card_id, transaction_type, amount, description, reference_id, created_by) VALUES (?, 'load', ?, ?, ?, ?)")
+            ->execute([$customer_card_id, $amount, 'إرجاع قيمة الدفعة المحذوفة ' . $payment['payment_number'], $payment_id, $_SESSION['user_id']]);
     }
     
     // 5) Reverse accounting entries
-    // Safely delete the associated journal entry.
-    // This will not stop the payment deletion if the accounting part fails.
-    try {
-        delete_journal_entry_by_source($db, 'payments', $payment_id);
-    } catch (Exception $acc_e) {
-        error_log("Accounting cleanup failed for deleted Payment ID $payment_id: " . $acc_e->getMessage());
+    // Preserve the ledger history. Never remove a payment if its journal
+    // entry cannot be reversed in the same transaction.
+    $reversal_id = reverse_latest_journal_entry_by_source(
+        $db,
+        'payments',
+        $payment_id,
+        date('Y-m-d'),
+        'عكس قيد حذف الدفعة ' . $payment['payment_number'],
+        (int)$_SESSION['user_id']
+    );
+    if (!$reversal_id && $amount > 0) {
+        throw new RuntimeException('لا يوجد قيد محاسبي للدفعة؛ لم يتم حذفها حتى لا تتغير الأرصدة دون أثر محاسبي.');
     }
     
     // 6) Delete the payment itself
@@ -120,9 +153,16 @@ try {
     if ($db->inTransaction()) {
         $db->rollBack();
     }
-    $_SESSION['error_message'] = 'فشل في حذف الدفعة: ' . $e->getMessage();
+    error_log('Payment deletion failed: ' . $e->getMessage());
+    $_SESSION['error_message'] = 'تعذر حذف الدفعة. لم يتم تغيير القيود أو الأرصدة.';
+} catch (Throwable $e) {
+    if ($db->inTransaction()) {
+        $db->rollBack();
+    }
+    error_log('Payment deletion failed: ' . $e->getMessage());
+    $_SESSION['error_message'] = $e instanceof RuntimeException ? $e->getMessage() : 'تعذر حذف الدفعة.';
 }
 
-$redirect = $_GET['redirect'] ?? 'index.php';
+$redirect = in_array($_POST['redirect'] ?? '', ['index.php', 'customer_refund.php'], true) ? $_POST['redirect'] : 'index.php';
 header('Location: ' . $redirect);
 exit();

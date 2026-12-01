@@ -8,6 +8,7 @@ if (!isset($_SESSION['user_id'])) {
 
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
 
 // Check permission
 if (!hasPermission($_SESSION['user_id'], 'shipping', 'view')) {
@@ -404,9 +405,10 @@ include '../../includes/header.php';
                                             <?php endif; ?>
                                             <a href="print.php?id=<?php echo $shipment['id']; ?>" target="_blank" class="text-purple-600 hover:text-purple-800 transition-colors" title="طباعة"><i class="fas fa-print text-lg"></i></a>
                                             <?php if ($can_edit): ?>
-                                                <form method="POST" action="delete.php" onsubmit="return confirm('هل أنت متأكد من حذف هذه الشحنة؟ لا يمكن التراجع عن هذا الإجراء.');">
+                                                <form method="POST" action="delete.php" onsubmit="return confirm('هل تريد إلغاء هذه الشحنة؟ سيبقى سجلها محفوظاً.');">
+                                                    <?php echo yaman_csrf_field(); ?>
                                                     <input type="hidden" name="shipment_id" value="<?php echo $shipment['id']; ?>">
-                                                    <button type="submit" class="text-red-600 hover:text-red-800 transition-colors" title="حذف">
+                                                    <button type="submit" class="text-red-600 hover:text-red-800 transition-colors" title="إلغاء الشحنة">
                                                         <i class="fas fa-trash-alt text-lg"></i>
                                                     </button>
                                                 </form>

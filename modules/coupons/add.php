@@ -94,65 +94,36 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             // Map discount_type from form (percent/amount) to DB enum (percentage/fixed)
             $discount_type_db = $form['discount_type'] === 'percent' ? 'percentage' : 'fixed';
 
-            // Check if user_usage_limit and coupon_name columns exist (for backward compatibility)
+            // Some live schemas require both legacy (valid_from/valid_to) and
+            // current (start_date/end_date) columns. Build the insert from the
+            // actual schema so every required date is populated.
             $columns = $db->query("DESCRIBE coupons")->fetchAll(PDO::FETCH_COLUMN);
-            $has_user_usage_limit = in_array('user_usage_limit', $columns, true);
-            $has_coupon_name_column = in_array('coupon_name', $columns, true); // Check for coupon_name column
-
-            if ($has_user_usage_limit && $has_coupon_name_column) {
-                $stmt = $db->prepare("INSERT INTO coupons 
-                    (coupon_code, coupon_name, discount_type, discount_value, min_order_amount, max_discount_amount,
-                     usage_limit, user_usage_limit, used_count, start_date, end_date, is_active, created_at, updated_at)
-                    VALUES (:coupon_code, :coupon_name, :discount_type, :discount_value, :min_order_amount, :max_discount_amount,
-                     :usage_limit, :user_usage_limit, 0, :start_date, :end_date, :is_active, NOW(), NOW())");
-
-                $stmt->execute([
-                    ':coupon_code'       => $form['code'],
-                    ':coupon_name'       => $form['coupon_name'], // Bind coupon_name
-                    ':discount_type'     => $discount_type_db,
-                    ':discount_value'    => (float) $form['discount_value'],
-                    ':min_order_amount'  => ($form['min_order_amount'] === '' ? 0 : (float) $form['min_order_amount']),
-                    ':max_discount_amount'=> ($form['max_discount_amount'] === '' ? null : (float) $form['max_discount_amount']),
-                    ':usage_limit'       => ($form['usage_limit'] === '' ? null : (int) $form['usage_limit']),
-                    ':user_usage_limit'  => ($form['user_usage_limit'] === '' ? null : (int) $form['user_usage_limit']),
-                    ':start_date'        => $form['valid_from'],
-                    ':end_date'          => $form['valid_to'],
-                    ':is_active'         => $form['active'],
-                ]);
-            } else if ($has_coupon_name_column) { // Fallback for schema with coupon_name but no user_usage_limit / start_date
-                $stmt = $db->prepare("INSERT INTO coupons 
-                    (coupon_code, coupon_name, discount_type, discount_value, min_order_amount, max_discount_amount, usage_limit, used_count, valid_from, valid_to, is_active, created_at, updated_at)
-                    VALUES (:coupon_code, :coupon_name, :discount_type, :discount_value, :min_order_amount, :max_discount_amount, :usage_limit, 0, :valid_from, :valid_to, :is_active, NOW(), NOW())");
-
-                $stmt->execute([
-                    ':coupon_code'       => $form['code'],
-                    ':coupon_name'       => $form['coupon_name'], // Bind coupon_name
-                    ':discount_type'     => $discount_type_db,
-                    ':discount_value'    => (float) $form['discount_value'],
-                    ':min_order_amount'  => ($form['min_order_amount'] === '' ? 0 : (float) $form['min_order_amount']),
-                    ':max_discount_amount'=> ($form['max_discount_amount'] === '' ? null : (float) $form['max_discount_amount']),
-                    ':usage_limit'       => ($form['usage_limit'] === '' ? null : (int) $form['usage_limit']),
-                    ':valid_from'        => $form['valid_from'],
-                    ':valid_to'          => $form['valid_to'],
-                    ':is_active'         => $form['active'],
-                ]);
-            } else { // Original fallback for very old schema without user_usage_limit / start_date and no coupon_name
-                $stmt = $db->prepare("INSERT INTO coupons 
-                    (coupon_code, discount_type, discount_value, min_order_amount, max_discount_amount, usage_limit, used_count, valid_from, valid_to, is_active, created_at, updated_at)
-                    VALUES (:coupon_code, :discount_type, :discount_value, :min_order_amount, :max_discount_amount, :usage_limit, 0, :valid_from, :valid_to, :is_active, NOW(), NOW())");
-
-                $stmt->execute([
-                    ':coupon_code'       => $form['code'],
-                    ':discount_type'     => $discount_type_db,
-                    ':discount_value'    => (float) $form['discount_value'],
-                    ':min_order_amount'  => ($form['min_order_amount'] === '' ? 0 : (float) $form['min_order_amount']),
-                    ':max_discount_amount'=> ($form['max_discount_amount'] === '' ? null : (float) $form['max_discount_amount']),
-                    ':usage_limit'       => ($form['usage_limit'] === '' ? null : (int) $form['usage_limit']),
-                    ':valid_from'        => $form['valid_from'],
-                    ':valid_to'          => $form['valid_to'],
-                    ':is_active'         => $form['active'],
-                ]);
+            $values = [
+                'coupon_code' => $form['code'],
+                'coupon_name' => $form['coupon_name'],
+                'discount_type' => $discount_type_db,
+                'discount_value' => (float)$form['discount_value'],
+                'min_order_amount' => ($form['min_order_amount'] === '' ? 0 : (float)$form['min_order_amount']),
+                'max_discount_amount' => ($form['max_discount_amount'] === '' ? null : (float)$form['max_discount_amount']),
+                'usage_limit' => ($form['usage_limit'] === '' ? null : (int)$form['usage_limit']),
+                'user_usage_limit' => ($form['user_usage_limit'] === '' ? null : (int)$form['user_usage_limit']),
+                'used_count' => 0,
+                'start_date' => $form['valid_from'],
+                'end_date' => $form['valid_to'],
+                'valid_from' => $form['valid_from'],
+                'valid_to' => $form['valid_to'],
+                'is_active' => $form['active'],
+                'created_by' => $_SESSION['user_id'] ?? null,
+            ];
+            $insert_values = array_intersect_key($values, array_flip($columns));
+            $fields = array_keys($insert_values);
+            $placeholders = array_map(static function ($field) { return ':' . $field; }, $fields);
+            $stmt = $db->prepare('INSERT INTO coupons (`' . implode('`,`', $fields) . '`) VALUES (' . implode(',', $placeholders) . ')');
+            $params = [];
+            foreach ($insert_values as $field => $value) {
+                $params[':' . $field] = $value;
             }
+            $stmt->execute($params);
 
             $success_message = 'تم إضافة الكوبون بنجاح';
             // Reset form after success

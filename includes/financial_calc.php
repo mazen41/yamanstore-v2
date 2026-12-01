@@ -17,7 +17,16 @@ const PL_BASKET_EXCLUDED_STATUSES = ['cancelled', 'rejected'];
 /** Paid amount of all orders in the period (owner rule: revenue = paid, any status). */
 function calcOrdersRevenue(PDO $db, string $from, string $to): float
 {
-    $stmt = $db->prepare("SELECT COALESCE(SUM(paid_amount), 0) FROM customer_orders WHERE order_date BETWEEN ? AND ?");
+    $stmt = $db->prepare("SELECT COALESCE(SUM(CASE
+        WHEN a.type = 'revenue' AND jei.type = 'credit' THEN jei.amount
+        WHEN a.type = 'revenue' AND jei.type = 'debit' THEN -jei.amount
+        WHEN a.type = 'contra_revenue' AND jei.type = 'debit' THEN -jei.amount
+        WHEN a.type = 'contra_revenue' AND jei.type = 'credit' THEN jei.amount
+        ELSE 0 END), 0)
+        FROM journal_entry_items jei
+        JOIN journal_entries je ON je.id = jei.entry_id
+        JOIN accounts a ON a.id = jei.account_id
+        WHERE a.type IN ('revenue', 'contra_revenue') AND COALESCE(je.source_module, '') <> 'year_close' AND je.entry_date BETWEEN ? AND ?");
     $stmt->execute([$from, $to]);
     return (float)$stmt->fetchColumn();
 }
@@ -57,7 +66,11 @@ function calcShippingRevenue(PDO $db, string $from, string $to): float
 /** Approved expenses in the period. Same total as the "معتمد" card on modules/expenses/index.php. */
 function calcApprovedExpenses(PDO $db, string $from, string $to): float
 {
-    $stmt = $db->prepare("SELECT COALESCE(SUM(amount), 0) FROM expenses WHERE expense_date BETWEEN ? AND ? AND status = 'approved'");
+    $stmt = $db->prepare("SELECT COALESCE(SUM(CASE WHEN jei.type = 'debit' THEN jei.amount ELSE -jei.amount END), 0)
+        FROM journal_entry_items jei
+        JOIN journal_entries je ON je.id = jei.entry_id
+        JOIN accounts a ON a.id = jei.account_id
+        WHERE a.type = 'expense' AND COALESCE(je.source_module, '') <> 'year_close' AND je.entry_date BETWEEN ? AND ?");
     $stmt->execute([$from, $to]);
     return (float)$stmt->fetchColumn();
 }

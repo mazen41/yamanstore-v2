@@ -1,126 +1,56 @@
 <?php
 session_start();
-// Ensure UTF-8 encoding
-header('Content-Type: text/html; charset=utf-8');
-
-// 1. Security: Redirect if not logged in
-if (!isset($_SESSION['user_id'])) {
-    header('Location: ../../login.php');
-    exit();
-}
-
-// 2. Include Database Config
+if (!isset($_SESSION['user_id'])) { header('Location: ../../login.php'); exit(); }
 require_once '../../config/database.php';
-
-// 3. Validation: Check if request is valid
-if ($_SERVER['REQUEST_METHOD'] !== 'POST' || empty($_POST['expense_id'])) {
-    $_SESSION['error_message'] = 'طلب غير صالح.';
-    header('Location: index.php');
-    exit();
+require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+require_once '../../includes/accounting_functions.php';
+yaman_csrf_require_post();
+if (!hasPermission($_SESSION['user_id'], 'expenses', 'delete')) {
+    http_response_code(403);
+    exit('ليس لديك صلاحية إلغاء المصروفات.');
 }
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') { http_response_code(405); exit('طريقة الطلب غير مسموحة.'); }
 
-$expense_id = intval($_POST['expense_id']);
-
+$id = filter_input(INPUT_POST, 'expense_id', FILTER_VALIDATE_INT);
 try {
-    // Start Transaction
+    if (!$id) throw new RuntimeException('رقم المصروف غير صالح.');
     $db->beginTransaction();
-
-    // --- Step 1: Fetch the full expense details BEFORE deleting ---
-    // We need this to know how much money to return and to which account
-    $stmt = $db->prepare("
-        SELECT * FROM expenses 
-        WHERE id = ?
-    ");
-    $stmt->execute([$expense_id]);
+    $stmt = $db->prepare('SELECT * FROM expenses WHERE id = ? FOR UPDATE');
+    $stmt->execute([$id]);
     $expense = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$expense) throw new RuntimeException('المصروف غير موجود.');
+    if (!empty($expense['customer_id'])) throw new RuntimeException('لا يمكن إلغاء مصروف مرتبط بتسوية عميل من هذه الشاشة. استخدم إجراء رد المبلغ المخصص.');
 
-    if (!$expense) {
-        throw new Exception('لم يتم العثور على المصروف المحدد/تم حذفه مسبقاً.');
-    }
-
-    // Only reverse financial transactions if the expense was actually 'approved'
-    // (If it was 'pending' or 'rejected', money likely wasn't taken out yet)
-    if ($expense['status'] === 'approved') {
-
-        $amount_to_refund = floatval($expense['amount']);
-        $payment_method = $expense['payment_method'];
-        $bank_account_id = $expense['bank_account_id'];
-        $customer_id = $expense['customer_id'];
-
-        // --- Step 2: Return Money to the Source (Bank or Cash) ---
-        
-        if ($payment_method === 'bank_transfer' && !empty($bank_account_id)) {
-            // OPTION A: Bank Transfer -> Return money to the specific Bank Account
-            // Logic: current_balance + amount
-            $update_bank = $db->prepare("
-                UPDATE bank_accounts 
-                SET current_balance = current_balance + ? 
-                WHERE id = ?
-            ");
-            $update_bank->execute([$amount_to_refund, $bank_account_id]);
-
-        } elseif ($payment_method === 'cash') {
-            // OPTION B: Cash -> Return money to the 'الصندوق' (Cash Box)
-            // Logic: current_balance + amount
-            // Note: This matches the logic used in your 'add' page
-            $update_cash = $db->prepare("
-                UPDATE bank_accounts 
-                SET current_balance = current_balance + ? 
-                WHERE bank_name = 'الصندوق'
-            ");
-            $update_cash->execute([$amount_to_refund]);
+    if ($expense['status'] === 'approved' || $expense['status'] === 'paid') {
+        reverse_latest_journal_entry_by_source($db, 'expenses', (int)$id, date('Y-m-d'), 'عكس مصروف ' . $expense['expense_number'], (int)$_SESSION['user_id']);
+        $amount = (float)$expense['amount'];
+        if ($expense['payment_method'] === 'bank_transfer' && !empty($expense['bank_account_id'])) {
+            $bank = $db->prepare('SELECT current_balance FROM bank_accounts WHERE id = ? FOR UPDATE');
+            $bank->execute([(int)$expense['bank_account_id']]);
+            $before = $bank->fetchColumn();
+            if ($before === false) throw new RuntimeException('الحساب البنكي المرتبط بالمصروف غير موجود.');
+            $after = (float)$before + $amount;
+            $db->prepare('UPDATE bank_accounts SET current_balance = ? WHERE id = ?')->execute([$after, (int)$expense['bank_account_id']]);
+            $db->prepare("INSERT INTO bank_account_transactions (account_id, transaction_type, amount, balance_before, balance_after, description, created_by) VALUES (?, 'deposit', ?, ?, ?, ?, ?)")
+                ->execute([(int)$expense['bank_account_id'], $amount, $before, $after, 'عكس مصروف ' . $expense['expense_number'], $_SESSION['user_id']]);
+        } elseif ($expense['payment_method'] === 'cash') {
+            $cash = $db->prepare("SELECT id, current_balance FROM bank_accounts WHERE bank_name = 'الصندوق' AND is_active = 1 ORDER BY id LIMIT 1 FOR UPDATE");
+            $cash->execute();
+            $row = $cash->fetch(PDO::FETCH_ASSOC);
+            if ($row) {
+                $after = (float)$row['current_balance'] + $amount;
+                $db->prepare('UPDATE bank_accounts SET current_balance = ? WHERE id = ?')->execute([$after, $row['id']]);
+            }
         }
-
-        // --- Step 3: Reverse Customer Refund (If applicable) ---
-        // If this expense was a "Refund to Customer", we reduced their Paid Amount previously.
-        // Now that we are deleting the refund, we must ADD that amount back to their Paid Amount
-        // (meaning: we claim they still paid it).
-        if (!empty($customer_id)) {
-            // We verify if this expense was actually linked to a customer
-            // We try to update the most recent order or a specific order if we had the ID.
-            // Since expenses table usually doesn't store 'order_id' directly in some versions,
-            // we target the customer's orders broadly or the latest one.
-            
-            // Logic: paid_amount + amount (Restoring the payment value)
-            $update_order = $db->prepare("
-                UPDATE customer_orders 
-                SET paid_amount = paid_amount + ? 
-                WHERE customer_id = ? 
-                AND status NOT IN ('cancelled', 'returned')
-                ORDER BY id DESC 
-                LIMIT 1
-            ");
-            $update_order->execute([$amount_to_refund, $customer_id]);
-        }
-
-        // --- Step 4: Delete the Accounting Journal Entry ---
-        // This removes the debit/credit records from the ledger
-        $delete_journal = $db->prepare("
-            DELETE FROM journal_entries 
-            WHERE source_module = 'expenses' AND source_id = ?
-        ");
-        $delete_journal->execute([$expense_id]);
     }
-
-    // --- Step 5: Finally, Delete the Expense Record ---
-    $delete_stmt = $db->prepare("DELETE FROM expenses WHERE id = ?");
-    $delete_stmt->execute([$expense_id]);
-
-    // Commit changes
+    $db->prepare("UPDATE expenses SET status = 'rejected', updated_at = NOW() WHERE id = ?")->execute([$id]);
     $db->commit();
-
-    $_SESSION['success_message'] = 'تم حذف المصروف وإرجاع المبلغ للحساب بنجاح.';
-
-} catch (Exception $e) {
-    // Rollback if error
-    if ($db->inTransaction()) {
-        $db->rollBack();
-    }
-    error_log("Expense Delete Error: " . $e->getMessage());
-    $_SESSION['error_message'] = 'حدث خطأ أثناء الحذف: ' . $e->getMessage();
+    $_SESSION['success_message'] = 'تم إلغاء المصروف مع حفظ سجل العملية وعكس القيد المالي.';
+} catch (Throwable $e) {
+    if ($db->inTransaction()) $db->rollBack();
+    error_log('expense cancellation failed: ' . $e->getMessage());
+    $_SESSION['error_message'] = $e instanceof RuntimeException ? $e->getMessage() : 'تعذر إلغاء المصروف. راجع سجل الأخطاء.';
 }
-
-// Redirect back
 header('Location: index.php');
 exit();
-?>

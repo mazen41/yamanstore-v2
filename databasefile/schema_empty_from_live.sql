@@ -30,6 +30,23 @@ CREATE TABLE `accounting_settings` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
+-- Table structure for table `accounting_period_closures`
+--
+
+DROP TABLE IF EXISTS `accounting_period_closures`;
+CREATE TABLE `accounting_period_closures` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `fiscal_year` int(11) NOT NULL,
+  `close_date` date NOT NULL,
+  `closed_by` int(11) NOT NULL,
+  `closed_at` timestamp NOT NULL DEFAULT current_timestamp(),
+  `journal_entry_id` int(11) DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `fiscal_year` (`fiscal_year`),
+  KEY `idx_accounting_period_close_date` (`close_date`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+--
 -- Table structure for table `accounts`
 --
 
@@ -720,8 +737,10 @@ CREATE TABLE `customer_orders` (
   `purchase_group_id` int(11) DEFAULT NULL,
   `automatic_discount_percentage` decimal(5,2) DEFAULT 0.00 COMMENT 'Automatic discount percentage applied',
   `automatic_discount_amount` decimal(10,2) DEFAULT 0.00 COMMENT 'Automatic discount amount',
+  `shop_order_id` int(11) DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `order_number` (`order_number`),
+  UNIQUE KEY `uq_customer_orders_shop_order_id` (`shop_order_id`),
   KEY `customer_id` (`customer_id`),
   KEY `created_by` (`created_by`),
   KEY `idx_basket_id` (`basket_id`),
@@ -772,7 +791,7 @@ CREATE TABLE `customer_payments` (
   `invoice_id` int(11) DEFAULT NULL,
   `amount` decimal(15,2) NOT NULL DEFAULT 0.00,
   `currency` varchar(10) NOT NULL DEFAULT 'SAR',
-  `payment_method` enum('cash','transfer','credit_card','check','other') NOT NULL DEFAULT 'cash',
+  `payment_method` enum('cash','transfer','credit_card','customer_card','check','other') NOT NULL DEFAULT 'cash',
   `bank_account_id` int(11) DEFAULT NULL,
   `customer_card_id` int(11) DEFAULT NULL,
   `payment_date` date NOT NULL,
@@ -1211,7 +1230,7 @@ CREATE TABLE `expenses` (
   `item_id` int(11) DEFAULT NULL,
   `description` text NOT NULL,
   `amount` decimal(10,3) NOT NULL,
-  `currency` enum('YER','SAR') NOT NULL DEFAULT 'YER',
+  `currency` enum('YER','SAR','USD') NOT NULL DEFAULT 'YER',
   `quantity` decimal(10,3) DEFAULT 1.000,
   `unit_price` decimal(10,3) DEFAULT NULL,
   `payment_method` enum('cash','bank_transfer','check','credit_card','other') DEFAULT 'cash',
@@ -3568,6 +3587,7 @@ CREATE TABLE `shop_orders` (
   `subtotal` decimal(15,3) NOT NULL DEFAULT 0.000,
   `shipping_cost` decimal(15,3) NOT NULL DEFAULT 0.000,
   `discount_amount` decimal(15,3) NOT NULL DEFAULT 0.000,
+  `tax_amount` decimal(15,3) NOT NULL DEFAULT 0.000,
   `coupon_id` int(11) DEFAULT NULL,
   `coupon_code` varchar(50) DEFAULT NULL,
   `total_amount` decimal(15,3) NOT NULL DEFAULT 0.000,

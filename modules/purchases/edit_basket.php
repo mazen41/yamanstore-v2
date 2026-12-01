@@ -16,8 +16,15 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once '../../config/database.php';
+require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
 require_once '../../includes/phone_utils.php';
 require_once '../../includes/accounting_functions.php';
+yaman_csrf_require_post();
+if (!hasPermission($_SESSION['user_id'], 'baskets', 'edit')) {
+    http_response_code(403);
+    exit('ليس لديك صلاحية تعديل سلة الشراء.');
+}
 
 $basket_id = isset($_GET['id']) ? intval($_GET['id']) : 0;
 
@@ -45,7 +52,7 @@ function refundToSource(PDO $db, $source_type, $source_id, $amount, $basket_id, 
 
     try {
         if ($source_type == 'purchase_card') {
-            $stmt = $db->prepare("SELECT balance, purchase_amount FROM purchase_cards WHERE id = ? FOR UPDATE"); 
+            $stmt = $db->prepare("SELECT balance, purchase_amount FROM purchase_cards WHERE id = ? FOR UPDATE");
             $stmt->execute([$source_id]);
             $card = $stmt->fetch(PDO::FETCH_ASSOC);
             if (!$card) throw new Exception('بطاقة الشراء الأصلية غير موجودة.');
@@ -66,14 +73,17 @@ function refundToSource(PDO $db, $source_type, $source_id, $amount, $basket_id, 
             $txn_stmt->execute([$source_id, $amount, $balance_before, $new_balance, $basket_id, $description, $user_id]);
 
         } elseif ($source_type == 'bank_account') {
-            $stmt = $db->prepare("SELECT current_balance FROM bank_accounts WHERE id = ? FOR UPDATE"); 
+            $stmt = $db->prepare("SELECT current_balance, currency FROM bank_accounts WHERE id = ? AND is_active = 1 FOR UPDATE");
             $stmt->execute([$source_id]);
             $account = $stmt->fetch(PDO::FETCH_ASSOC);
             if (!$account) throw new Exception('الحساب البنكي الأصلي غير موجود.');
+            if (strtoupper((string)$account['currency']) !== 'YER') throw new Exception('تعذر رد المبلغ إلى حساب بعملة غير الريال اليمني.');
 
             $new_balance = $account['current_balance'] + $amount;
             $update_stmt = $db->prepare("UPDATE bank_accounts SET current_balance = ? WHERE id = ?");
             $update_stmt->execute([$new_balance, $source_id]);
+            $db->prepare("INSERT INTO bank_account_transactions (account_id, transaction_type, amount, balance_before, balance_after, description, created_by) VALUES (?, 'deposit', ?, ?, ?, ?, ?)")
+                ->execute([$source_id, $amount, $account['current_balance'], $new_balance, 'رد مبلغ بسبب تعديل سلة الشراء #' . $basket_id, $user_id]);
         }
     } catch (Exception $e) {
         throw $e;
@@ -91,7 +101,7 @@ function deductFromSource(PDO $db, $source_type, $source_id, $amount, $basket_id
 
     try {
         if ($source_type == 'purchase_card') {
-            $stmt = $db->prepare("SELECT balance, purchase_amount FROM purchase_cards WHERE id = ? FOR UPDATE"); 
+            $stmt = $db->prepare("SELECT balance, purchase_amount FROM purchase_cards WHERE id = ? FOR UPDATE");
             $stmt->execute([$source_id]);
             $card = $stmt->fetch(PDO::FETCH_ASSOC);
             if (!$card) throw new Exception('بطاقة الشراء المحددة غير صالحة.');
@@ -113,47 +123,22 @@ function deductFromSource(PDO $db, $source_type, $source_id, $amount, $basket_id
             $txn_stmt->execute([$source_id, $amount, $balance_before, $new_balance, $basket_id, $description, $user_id]);
 
         } elseif ($source_type == 'bank_account') {
-            $stmt = $db->prepare("SELECT current_balance FROM bank_accounts WHERE id = ? FOR UPDATE"); 
+            $stmt = $db->prepare("SELECT current_balance, currency FROM bank_accounts WHERE id = ? AND is_active = 1 FOR UPDATE");
             $stmt->execute([$source_id]);
             $account = $stmt->fetch(PDO::FETCH_ASSOC);
             if (!$account) throw new Exception('الحساب البنكي المحدد غير صالح.');
+            if (strtoupper((string)$account['currency']) !== 'YER') throw new Exception('سلال الشراء تُسجل بالريال اليمني. اختر حساباً بنكياً بالريال اليمني.');
             if ($account['current_balance'] < $amount) throw new Exception('الرصيد في الحساب البنكي غير كافٍ. الرصيد الحالي: ' . number_format($account['current_balance'], 2) . ' YER');
 
             $new_balance = $account['current_balance'] - $amount;
             $update_stmt = $db->prepare("UPDATE bank_accounts SET current_balance = ? WHERE id = ?");
             $update_stmt->execute([$new_balance, $source_id]);
+            $db->prepare("INSERT INTO bank_account_transactions (account_id, transaction_type, amount, balance_before, balance_after, description, created_by) VALUES (?, 'withdrawal', ?, ?, ?, ?, ?)")
+                ->execute([$source_id, $amount, $account['current_balance'], $new_balance, 'شراء سلة (تعديل): ' . $basket_name, $user_id]);
         }
     } catch (Exception $e) {
         throw $e;
     }
-}
-
-// Ensure YER/SAR editable columns exist BEFORE we read the basket,
-// so the edit form always has these columns available on first load
-// (previously this only ran inside the POST handler, which caused all
-// SAR/YER fields to show 0/empty the first time an older basket was opened).
-try {
-    $yerColumnsToEnsureOnLoad = [
-        'sar_amount' => "DECIMAL(15,2) NULL",
-        'yer_exchange_rate' => "DECIMAL(10,4) NULL",
-        'subtotal_amount_yer' => "DECIMAL(15,2) NULL",
-        'shipping_cost_yer' => "DECIMAL(15,2) NULL",
-        'tax_amount_yer' => "DECIMAL(15,2) NULL",
-        'manual_discount_yer' => "DECIMAL(15,2) NULL",
-        'points_discount_yer' => "DECIMAL(15,2) NULL",
-        'club_discount_yer' => "DECIMAL(15,2) NULL",
-        'total_discount_yer' => "DECIMAL(15,2) NULL",
-        'grand_total_yer' => "DECIMAL(15,2) NULL"
-    ];
-    foreach ($yerColumnsToEnsureOnLoad as $columnName => $columnType) {
-        $checkColStmt = $db->prepare("SHOW COLUMNS FROM purchase_baskets LIKE ?");
-        $checkColStmt->execute([$columnName]);
-        if (!$checkColStmt->fetch()) {
-            $db->exec("ALTER TABLE purchase_baskets ADD COLUMN `{$columnName}` {$columnType}");
-        }
-    }
-} catch (Exception $e) {
-    // Non-fatal: form will still fall back to base columns below.
 }
 
 // Load existing basket data
@@ -239,13 +224,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
 
         // Financial values from manual inputs
         $subtotal_amount = $sanitize_decimal($_POST['subtotal_amount'] ?? 0);
-        
+
         // ** FIX START: Capture each discount individually **
         $manual_discount_amount = $sanitize_decimal($_POST['manual_discount_amount'] ?? 0);
         $points_discount = $sanitize_decimal($_POST['points_discount'] ?? 0);
         $club_discount = $sanitize_decimal($_POST['club_discount'] ?? 0);
         // This is the total discount amount which will be used for calculations
-        $total_discount_for_calculation = $manual_discount_amount + $points_discount + $club_discount; 
+        $total_discount_for_calculation = $manual_discount_amount + $points_discount + $club_discount;
         // ** FIX END **
 
         $final_price_override = isset($_POST['final_price_override']) && $_POST['final_price_override'] !== '' ? $sanitize_decimal($_POST['final_price_override']) : null;
@@ -377,27 +362,6 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
 
         // Ensure final_amount matches grand_total_yer (source of truth)
         $final_total = $grand_total_yer;
-
-        // Ensure YER editable columns exist (backward compatible safe extension)
-        $yerColumnsToEnsure = [
-            'sar_amount' => "DECIMAL(15,2) NULL",
-            'yer_exchange_rate' => "DECIMAL(10,4) NULL",
-            'subtotal_amount_yer' => "DECIMAL(15,2) NULL",
-            'shipping_cost_yer' => "DECIMAL(15,2) NULL",
-            'tax_amount_yer' => "DECIMAL(15,2) NULL",
-            'manual_discount_yer' => "DECIMAL(15,2) NULL",
-            'points_discount_yer' => "DECIMAL(15,2) NULL",
-            'club_discount_yer' => "DECIMAL(15,2) NULL",
-            'total_discount_yer' => "DECIMAL(15,2) NULL",
-            'grand_total_yer' => "DECIMAL(15,2) NULL"
-        ];
-        foreach ($yerColumnsToEnsure as $columnName => $columnType) {
-            $checkColStmt = $db->prepare("SHOW COLUMNS FROM purchase_baskets LIKE ?");
-            $checkColStmt->execute([$columnName]);
-            if (!$checkColStmt->fetch()) {
-                $db->exec("ALTER TABLE purchase_baskets ADD COLUMN `{$columnName}` {$columnType}");
-            }
-        }
 
         // Update basket record
         // Merge new attachment paths with existing ones
@@ -539,6 +503,66 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
         // ===================================================================
         // END: PAYMENT ADJUSTMENT LOGIC
         // ===================================================================
+
+        // Keep the posted basket journal in sync with edited totals and payment
+        // source. Draft baskets have not yet been posted, so leave their ledger
+        // untouched until the completion workflow records them.
+        if (($original_basket['status'] ?? '') !== 'draft') {
+            $posted_entry_stmt = $db->prepare("SELECT id FROM journal_entries WHERE source_module = 'baskets' AND source_id = ? ORDER BY id DESC LIMIT 1 FOR UPDATE");
+            $posted_entry_stmt->execute([$basket_id]);
+            $has_posted_entry = (bool)$posted_entry_stmt->fetchColumn();
+            if ($has_posted_entry) {
+                reverse_latest_journal_entry_by_source(
+                    $db,
+                    'baskets',
+                    $basket_id,
+                    date('Y-m-d'),
+                    'عكس قيد السلة السابق لتعديل السلة ' . $basket_code,
+                    (int)$_SESSION['user_id']
+                );
+            }
+
+            $purchases_account_id = (int)(get_accounting_setting($db, 'default_purchases_account_id') ?: 0);
+            $payable_account_id = (int)(get_accounting_setting($db, 'default_accounts_payable_id') ?: 0);
+            $shipping_expense_id = (int)(get_accounting_setting($db, 'default_purchase_shipping_expense_id') ?: get_accounting_setting($db, 'default_shipping_expense_account_id') ?: 0);
+            $purchase_card_asset_id = (int)(get_accounting_setting($db, 'default_purchase_card_asset_id') ?: 0);
+            $credit_account_id = $payable_account_id;
+            if ($payment_source_type === 'purchase_card') {
+                $credit_account_id = $purchase_card_asset_id;
+            } elseif ($payment_source_type === 'bank_account' && $payment_source_id) {
+                $bank_gl_stmt = $db->prepare('SELECT account_id, currency FROM bank_accounts WHERE id = ? AND is_active = 1');
+                $bank_gl_stmt->execute([$payment_source_id]);
+                $bank_gl = $bank_gl_stmt->fetch(PDO::FETCH_ASSOC);
+                if (!$bank_gl || strtoupper((string)$bank_gl['currency']) !== 'YER') {
+                    throw new Exception('سلال الشراء تتطلب حساباً بنكياً بالريال اليمني.');
+                }
+                $credit_account_id = (int)$bank_gl['account_id'];
+            }
+
+            $net_subtotal_yer = max(0, $subtotal_amount_yer - $total_discount_yer);
+            $tax_inventory_cost_yer = $tax_included ? 0 : $tax_amount_yer;
+            $purchase_cost_yer = $net_subtotal_yer + $tax_inventory_cost_yer;
+            $basket_journal_total = $purchase_cost_yer + $shipping_cost_yer;
+            if ($purchases_account_id <= 0 || $credit_account_id <= 0 || ($shipping_cost_yer > 0 && $shipping_expense_id <= 0)) {
+                throw new Exception('إعدادات حسابات المشتريات والشحن ومصدر الدفع غير مكتملة.');
+            }
+            $basket_entry_items = [
+                ['account_id' => $purchases_account_id, 'type' => 'debit', 'amount' => $purchase_cost_yer],
+                ['account_id' => $credit_account_id, 'type' => 'credit', 'amount' => $basket_journal_total],
+            ];
+            if ($shipping_cost_yer > 0) {
+                $basket_entry_items[] = ['account_id' => $shipping_expense_id, 'type' => 'debit', 'amount' => $shipping_cost_yer];
+            }
+            create_journal_entry(
+                $db,
+                $purchase_date,
+                'تعديل قيد مشتريات السلة رقم ' . ($basket_code ?: $basket_id),
+                $basket_entry_items,
+                'baskets',
+                $basket_id,
+                (int)$_SESSION['user_id']
+            );
+        }
 
         $db->commit();
         $_SESSION['success_message'] = "تم تعديل السلة بنجاح: $basket_code";
@@ -1008,6 +1032,7 @@ include '../../includes/header.php';
             <?php endif; ?>
 
             <form method="POST" id="basketForm" enctype="multipart/form-data" data-mode="edit" data-basket-id="<?php echo (int) $basket_id; ?>">
+                <?php echo yaman_csrf_field(); ?>
                 <input type="hidden" name="action" value="update_basket">
                 <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
 

@@ -7,6 +7,8 @@ if (!isset($_SESSION['user_id'])) {
 
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
 
 // Check permission
 if (!hasPermission($_SESSION['user_id'], 'purchase_cards', 'edit')) {
@@ -126,7 +128,8 @@ include '../../includes/header.php';
         </div>
         <?php endif; ?>
 
-        <form method="POST" class="space-y-6">
+            <form method="POST" class="space-y-6">
+                <?php echo yaman_csrf_field(); ?>
             <!-- Card Number -->
             <div>
                 <label class="block text-sm font-medium text-gray-700 mb-2">رقم البطاقة <span class="text-red-500">*</span></label>

@@ -18,6 +18,13 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once '../../config/database.php';
+require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
+if (!hasPermission($_SESSION['user_id'], 'customers', 'edit')) {
+    http_response_code(403);
+    exit('ليس لديك صلاحية لتعديل بطاقات العملاء.');
+}
 
 $page_title = 'تعديل بطاقة العميل';
 $card = null;
@@ -160,6 +167,7 @@ include '../../includes/header.php';
             </div>
 
             <form method="POST" class="p-6">
+                <?php echo yaman_csrf_field(); ?>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
                     <!-- Customer Selection -->
                     <div>

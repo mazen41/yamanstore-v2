@@ -7,6 +7,8 @@ if (!isset($_SESSION['user_id'])) {
 
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
 
 // Check permission
 if (!hasPermission($_SESSION['user_id'], 'customer_invoices', 'add')) {
@@ -44,6 +46,7 @@ include '../../includes/header.php';
         <?php endif; ?>
         
         <form method="POST" class="space-y-6">
+            <?php echo yaman_csrf_field(); ?>
             <!-- Add your form fields here -->
             
             <?php if (1): ?>

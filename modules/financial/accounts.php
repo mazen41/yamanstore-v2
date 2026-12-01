@@ -9,7 +9,18 @@ if (!isset($_SESSION['user_id'])) {
 
 require_once '../../config/database.php';
 require_once '../../includes/account_helpers.php';
-// require_once '../../includes/check_permissions.php'; // Uncomment if you have this file
+require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
+
+if (!hasPermission($_SESSION['user_id'], 'accounting_settings', 'view')) {
+    http_response_code(403);
+    exit('ليس لديك صلاحية للوصول إلى دليل الحسابات.');
+}
+if (($_SERVER['REQUEST_METHOD'] === 'POST' || isset($_GET['delete'])) && !hasPermission($_SESSION['user_id'], 'accounting_settings', 'edit')) {
+    http_response_code(403);
+    exit('ليس لديك صلاحية لتعديل دليل الحسابات.');
+}
 
 $page_title = 'دليل الحسابات';
 $success_message = '';
@@ -226,6 +237,7 @@ include '../../includes/header.php';
                 <span class="hidden sm:inline-block sm:align-middle sm:h-screen" aria-hidden="true">&#8203;</span>
                 <div x-show="isModalOpen" x-transition:enter="ease-out duration-300" x-transition:enter-start="opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95" x-transition:enter-end="opacity-100 translate-y-0 sm:scale-100" x-transition:leave="ease-in duration-200" x-transition:leave-start="opacity-100 translate-y-0 sm:scale-100" x-transition:leave-end="opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95" class="inline-block align-bottom bg-white rounded-lg text-right overflow-hidden shadow-xl transform transition-all sm:my-8 sm:align-middle sm:max-w-lg sm:w-full">
                     <form method="POST">
+                        <?php echo yaman_csrf_field(); ?>
                         <div class="bg-white px-4 pt-5 pb-4 sm:p-6 sm:pb-4">
                             <h3 class="text-lg leading-6 font-bold text-gray-900 mb-4" id="modal-title" x-text="modalTitle"></h3>
                             <input type="hidden" name="action" :value="formAction">

@@ -1,7 +1,7 @@
 <?php
 // modules/orders/view_approval.php
-ini_set('display_errors', 1);
-ini_set('display_startup_errors', 1);
+ini_set('display_errors', 0);
+ini_set('display_startup_errors', 0);
 error_reporting(E_ALL);
 session_start();
 if (!isset($_SESSION['user_id'])) {
@@ -11,6 +11,7 @@ if (!isset($_SESSION['user_id'])) {
 
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
 require_once '../../includes/accounting_functions.php';
 require_once '../../includes/auto_generate_helpers.php';
 require_once '../../includes/status_helpers.php'; // Added for getOrderStatusBadge
@@ -63,12 +64,21 @@ $approval_images = $images_stmt->fetchAll(PDO::FETCH_ASSOC);
 
 
 // --- Data Prep ---
-$customer_currency = $approval['currency'] ?? 'USD';
+$customer_currency = in_array(strtoupper((string)($approval['currency'] ?? 'YER')), ['YER', 'SAR'], true)
+    ? strtoupper((string)($approval['currency'] ?? 'YER'))
+    : 'YER';
 $customer_type_name = $approval['customer_type_name_from_db'] ?? 'عام';
 $customer_type_id_for_discount = $approval['customer_type_id_for_discount'] ?? null;
 $customer_name = $approval['customer_name_from_customer_table'] ?? $approval['customer_name'];
 $customer_code = $approval['customer_code'] ?? 'N/A';
 $payment_proof_path = $approval['payment_proof_path'] ?? ''; 
+$configured_tax_rate = 0.0;
+try {
+    $tax_rate_stmt = $db->query("SELECT setting_value FROM system_settings WHERE setting_key = 'tax_rate' LIMIT 1");
+    $configured_tax_rate = max(0.0, min(100.0, (float)$tax_rate_stmt->fetchColumn()));
+} catch (PDOException $taxSettingError) {
+    error_log('Could not load tax rate for approval preview: ' . $taxSettingError->getMessage());
+}
 
 // --- Fetch Active Bank Accounts for selection ---
 try {
@@ -159,6 +169,7 @@ include '../../includes/header.php';
         <?php endif; ?>
 
         <form method="POST" action="api/approve_order.php" id="approvalForm" enctype="multipart/form-data">
+            <?php echo yaman_csrf_field(); ?>
             <input type="hidden" name="approval_id" value="<?php echo $approval_id; ?>">
             <input type="hidden" name="deleted_images" id="deletedImages" value="">
 
@@ -294,6 +305,7 @@ include '../../includes/header.php';
                         <div class="space-y-4">
                              <div><label>تاريخ التسليم المتوقع</label><input type="date" name="expected_delivery_date" value="<?php echo htmlspecialchars($approval['expected_delivery_date']); ?>" class="modern-input"></div>
                             <div><label>الشحن</label><input type="number" name="shipping_cost" id="shipping_cost_admin" value="<?php echo $approval['shipping_cost']; ?>" class="modern-input" oninput="updateTotals()"></div>
+                            <div><label>ضريبة القيمة المضافة (<?php echo number_format($configured_tax_rate, 2); ?>%)</label><div class="modern-input bg-gray-50" id="taxAmountDisplay">0.00</div></div>
                             <div class="grid grid-cols-2 gap-3">
                                 <div><label>خصم تلقائي (%)</label>
                                 <input type="number" name="automatic_discount_percentage" id="automatic_discount_percentage" value="<?php echo $approval['automatic_discount_percentage']; ?>" class="modern-input non-editable-field" readonly></div>
@@ -416,6 +428,7 @@ include '../../includes/header.php';
     <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md m-4" id="modalContent">
         <h5 class="text-red-700 font-bold p-4 border-b">رفض الطلب</h5>
         <form action="api/reject_order.php" method="POST">
+            <?php echo yaman_csrf_field(); ?>
             <input type="hidden" name="whatsapp_contacts_form" value="1">
             <input type="hidden" name="approval_id" value="<?php echo $approval_id; ?>">
             <div class="p-6">
@@ -580,12 +593,16 @@ include '../../includes/header.php';
         document.getElementById('automatic_discount_amount').value = autoDiscountAmt.toFixed(2);
 
         let totalDiscount = autoDiscountAmt + couponDiscountAmt;
-        let finalAmount = Math.max(0, subtotal - totalDiscount + shippingCost);
+        const taxableAmount = Math.max(0, subtotal - totalDiscount + shippingCost);
+        const taxRate = <?php echo json_encode($configured_tax_rate); ?>;
+        const taxAmount = Math.round(taxableAmount * taxRate) / 100;
+        let finalAmount = taxableAmount + taxAmount;
         let finalAmountAfterPaid = finalAmount - paidAmount;
 
         document.getElementById('subtotalDisplay').textContent = subtotal.toFixed(2);
         document.getElementById('totalDiscountDisplay').textContent = totalDiscount.toFixed(2);
         document.getElementById('shippingDisplay').textContent = shippingCost.toFixed(2);
+        document.getElementById('taxAmountDisplay').textContent = taxAmount.toFixed(2);
         document.getElementById('paidAmountDisplay').textContent = paidAmount.toFixed(2);
         document.getElementById('finalTotalDisplay').textContent = finalAmountAfterPaid.toFixed(2);
     }

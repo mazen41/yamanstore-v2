@@ -8,6 +8,8 @@ require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
 // ADD THIS LINE
 require_once '../../includes/accounting_functions.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
 
 // Permission guard
 if (!hasPermission($_SESSION['user_id'], 'shipping', 'edit')) {
@@ -57,11 +59,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         ]);
         
         // ===================================================================
-        // START: NEW ACCOUNTING LOGIC (DELETE AND RECREATE)
+        // START: accounting audit trail (reverse then post)
         // ===================================================================
         try {
-            // 1. Delete the old journal entry associated with this shipment.
-            delete_journal_entry_by_source($db, 'shipping', $shipment_id);
+            reverse_latest_journal_entry_by_source(
+                $db, 'shipping', $shipment_id, date('Y-m-d'),
+                'عكس القيد السابق لتعديل الشحنة ' . $shipment['shipment_number'], (int)$_SESSION['user_id']
+            );
 
             // 2. Create a new journal entry ONLY if the new shipping cost is greater than zero.
             if ($shipping_cost > 0) {
@@ -86,8 +90,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 );
             }
         } catch (Exception $acc_e) {
-            // Log the accounting error but do not stop the shipment update.
+            // Keep the shipment edit atomic with its accounting entry.
             error_log("Accounting update failed for Shipment ID $shipment_id: " . $acc_e->getMessage());
+            throw new Exception('تعذر حفظ التعديل المحاسبي للشحنة. لم يتم حفظ التغييرات.');
         }
         // ===================================================================
         // END: NEW ACCOUNTING LOGIC
@@ -141,6 +146,7 @@ include '../../includes/header.php';
             <?php if ($error_message): ?><div class="bg-red-100 text-red-700 p-4 rounded mb-4"><?php echo $error_message; ?></div><?php endif; ?>
 
             <form method="POST" class="space-y-4">
+                <?php echo yaman_csrf_field(); ?>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                         <label class="block text-sm font-bold mb-1">رقم التتبع</label>

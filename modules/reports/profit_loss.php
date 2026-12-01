@@ -6,6 +6,7 @@
  */
 
 session_start();
+require_once __DIR__ . '/../../includes/report_access.php';
 
 if (!isset($_SESSION['user_id'])) {
     header('Location: ../../login.php');
@@ -34,7 +35,7 @@ try {
     $basket_rows = getBasketProfitRows($db, $date_from, $date_to);
     $coupon_rows = getCouponRows($db, $date_from, $date_to);
 
-    // Approved expenses by category (same status rule as the expenses page)
+    // Category totals are supporting detail; the headline report is based on ledger postings.
     $cat_stmt = $db->prepare("
         SELECT ec.category_name, COALESCE(SUM(e.amount), 0) AS category_total
         FROM expenses e
@@ -106,14 +107,14 @@ include '../../includes/header.php';
         <!-- Main figures -->
         <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
             <div class="bg-white rounded-2xl shadow-md p-5 border-r-4 border-emerald-500">
-                <div class="text-sm font-semibold text-gray-600">إجمالي الإيرادات (المدفوع)</div>
+                <div class="text-sm font-semibold text-gray-600">إجمالي الإيرادات المسجلة محاسبياً</div>
                 <div class="text-2xl font-bold text-gray-900 mt-1"><?php echo fmt($pl['revenue']); ?> ر.ي</div>
-                <p class="text-xs text-gray-500 mt-2">مجموع المبالغ المدفوعة من كل الطلبات في الفترة، بأي حالة.</p>
+                <p class="text-xs text-gray-500 mt-2">صافي حركات حسابات الإيرادات والخصومات في دفتر اليومية خلال الفترة.</p>
             </div>
             <div class="bg-white rounded-2xl shadow-md p-5 border-r-4 border-red-500">
-                <div class="text-sm font-semibold text-gray-600">إجمالي المصروفات (المعتمدة)</div>
+                <div class="text-sm font-semibold text-gray-600">إجمالي المصروفات المسجلة محاسبياً</div>
                 <div class="text-2xl font-bold text-gray-900 mt-1"><?php echo fmt($pl['expenses']); ?> ر.ي</div>
-                <p class="text-xs text-gray-500 mt-2">المصروفات بحالة "معتمد" فقط.</p>
+                <p class="text-xs text-gray-500 mt-2">حركات حسابات المصروفات في دفتر اليومية خلال الفترة.</p>
             </div>
             <div class="bg-white rounded-2xl shadow-md p-5 border-r-4 border-blue-500">
                 <div class="text-sm font-semibold text-gray-600">صافي الربح / الخسارة</div>

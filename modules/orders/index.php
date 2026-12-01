@@ -30,10 +30,9 @@
  * - Additional Link
  */
 
-// DEBUG: Enable error reporting
-ini_set('display_errors', 1);
-ini_set('display_startup_errors', 1);
-error_reporting(E_ALL);
+// Log warnings/errors server-side; never print runtime details into the page.
+ini_set('display_errors', 0);
+ini_set('display_startup_errors', 0);
 
 session_start();
 
@@ -44,6 +43,7 @@ if (!isset($_SESSION['user_id'])) {
 
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
 require_once '../../includes/status_helpers.php';
 require_once '../../includes/shein_helpers.php';
 require_once '../../includes/sorting_status_helpers.php';
@@ -737,8 +737,8 @@ include '../../includes/header.php';
                                     }
                                     ?>
                                 </td>
-                                <td style="max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="<?php echo htmlspecialchars($order['manager_notes']); ?>">
-                                    <?php echo !empty($order['manager_notes']) ? htmlspecialchars($order['manager_notes']) : '<span style="color: #9ca3af;">-</span>'; ?>
+                                <td style="max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="<?php echo htmlspecialchars((string)($order['manager_notes'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>">
+                                    <?php echo !empty($order['manager_notes']) ? htmlspecialchars((string)$order['manager_notes'], ENT_QUOTES, 'UTF-8') : '<span style="color: #9ca3af;">-</span>'; ?>
                                 </td>
                                 <td><span style="background: #eff6ff; color: #1d4ed8; padding: 4px 10px; border-radius: 20px; font-size: 11px;"><?php echo htmlspecialchars($order['currency']); ?></span></td>
                                 <td style="color: #3b82f6;"><strong><?php echo number_format($order['subtotal_amount'], 0); ?></strong></td>
@@ -911,20 +911,21 @@ include '../../includes/header.php';
     </div>
 </div>
 
-<!-- Delete Modal -->
+<!-- Cancel order modal (preserves payment and accounting history) -->
 <div id="deleteModal" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 50; align-items: center; justify-content: center;">
     <div style="background: white; border-radius: 12px; padding: 30px; max-width: 400px; text-align: center;">
         <div style="width: 60px; height: 60px; background: #fee2e2; border-radius: 50%; display: flex; align-items: center; justify-content: center; margin: 0 auto 20px;"><i class="fas fa-exclamation-triangle" style="font-size: 30px; color: #ef4444;"></i></div>
-        <h3 style="font-size: 20px; margin-bottom: 10px;">تأكيد الحذف</h3>
-        <p style="color: #6b7280; margin-bottom: 5px;">هل أنت متأكد من حذف الطلب <strong id="orderNumberToDelete"></strong>؟</p>
-        <p style="color: #ef4444; font-size: 14px; margin-bottom: 20px;">لا يمكن التراجع عن هذا الإجراء!</p>
-        <div style="display: flex; gap: 10px; justify-content: center;"><button id="confirmDeleteBtn" class="btn" style="background: #ef4444; color: white;">حذف</button><button onclick="closeDeleteModal()" class="btn btn-secondary">إلغاء</button></div>
+        <h3 style="font-size: 20px; margin-bottom: 10px;">تأكيد إلغاء الطلب</h3>
+        <p style="color: #6b7280; margin-bottom: 5px;">هل تريد إلغاء الطلب <strong id="orderNumberToDelete"></strong>؟</p>
+        <p style="color: #ef4444; font-size: 14px; margin-bottom: 20px;">سيبقى سجل الطلب والدفعات محفوظاً.</p>
+        <div style="display: flex; gap: 10px; justify-content: center;"><button id="confirmDeleteBtn" class="btn" style="background: #ef4444; color: white;">إلغاء الطلب</button><button onclick="closeDeleteModal()" class="btn btn-secondary">رجوع</button></div>
     </div>
 </div>
 
 <!-- SCRIPTS -->
 <script src="js/label-printer.js?v=2"></script>
 <script>
+    const orderStatusCsrfToken = <?php echo json_encode(yaman_csrf_token()); ?>;
     document.addEventListener('DOMContentLoaded', function() {
         const tableBody = document.getElementById('orders-table-body');
         const filterSection = document.getElementById('filterSection');
@@ -968,7 +969,8 @@ include '../../includes/header.php';
                             const response = await fetch('api/update_order_status.php', {
                                 method: 'POST',
                                 headers: {
-                                    'Content-Type': 'application/json'
+                                    'Content-Type': 'application/json',
+                                    'X-CSRF-Token': orderStatusCsrfToken
                                 },
                                 body: JSON.stringify({
                                     order_id: orderId,
@@ -1082,9 +1084,10 @@ include '../../includes/header.php';
     document.getElementById('confirmDeleteBtn').addEventListener('click', function() {
         if (!orderIdToDelete) return;
         this.disabled = true;
-        fetch('delete.php', {
+        fetch('api/update_order_status.php', {
             method: 'POST',
-            body: new URLSearchParams('order_id=' + orderIdToDelete)
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': orderStatusCsrfToken },
+            body: JSON.stringify({ order_id: orderIdToDelete, status: 'cancelled' })
         }).then(res => res.json()).then(data => {
             if (data.success) {
                 window.location.href = 'index.php?success=deleted';

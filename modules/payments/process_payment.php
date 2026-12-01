@@ -1,4 +1,9 @@
 <?php
+// Legacy payment writer is no longer used by the application and can bypass
+// the current customer-payment ledger. Keep direct requests closed.
+http_response_code(410);
+exit('مسار الدفع القديم غير متاح. استخدم صفحة الدفعات المعتمدة.');
+
 session_start();
 if (!isset($_SESSION['user_id'])) {
     header('Location: ../../login.php');

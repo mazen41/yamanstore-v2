@@ -11,8 +11,12 @@ if (!isset($_SESSION['user_id'])) {
 try {
     require_once 'config/database.php';
 } catch (Exception $e) {
-    die('خطأ في الاتصال بقاعدة البيانات: ' . $e->getMessage());
+    error_log('profile database connection failed: ' . $e->getMessage());
+    http_response_code(500);
+    exit('تعذر تحميل الملف الشخصي.');
 }
+require_once 'includes/csrf.php';
+yaman_csrf_require_post();
 
 // Initialize variables for form data and errors
 $success_message = '';
@@ -82,8 +86,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $db->rollBack();
                     }
                     // Check password strength
-                    elseif (strlen($new_password) < 8) {
-                        $error_message = 'كلمة المرور الجديدة يجب أن تكون 8 أحرف على الأقل';
+                    elseif (strlen($new_password) < 12) {
+                        $error_message = 'كلمة المرور الجديدة يجب أن تكون 12 حرفاً على الأقل';
                         $db->rollBack();
                     } 
                     else {
@@ -109,7 +113,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             } catch (PDOException $e) {
                 $db->rollBack();
-                $error_message = 'حدث خطأ أثناء تحديث البيانات: ' . $e->getMessage();
+                error_log('profile update failed: ' . $e->getMessage());
+                $error_message = 'حدث خطأ أثناء تحديث البيانات. حاول مرة أخرى.';
             }
         }
     }
@@ -192,6 +197,7 @@ include 'includes/header.php';
                 </div>
                 <div class="p-6">
                     <form method="POST" action="profile.php">
+                        <?php echo yaman_csrf_field(); ?>
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
                             <div class="col-span-2">
                                 <label for="full_name" class="block text-sm font-medium text-gray-700 mb-1">الاسم الكامل</label>
@@ -312,6 +318,7 @@ include 'includes/header.php';
                 </div>
                 <div class="p-6">
                     <form method="POST" action="profile.php">
+                        <?php echo yaman_csrf_field(); ?>
                         <!-- Keep the existing fields but hidden -->
                         <input type="hidden" name="full_name" value="<?php echo htmlspecialchars($user['full_name']); ?>">
                         <input type="hidden" name="email" value="<?php echo htmlspecialchars($user['email']); ?>">

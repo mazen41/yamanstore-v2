@@ -9,6 +9,14 @@ if (!isset($_SESSION['user_id'])) {
 
 // Load database connection first
 require_once '../../config/database.php';
+require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
+
+if (!isUserAdmin($_SESSION['user_id'], $db)) {
+    http_response_code(403);
+    exit('ليس لديك صلاحية للوصول إلى النسخ الاحتياطي.');
+}
 
 // Optional: If you have helper functions for messages, you can include them
 // require_once '../../includes/functions.php';
@@ -21,6 +29,10 @@ $error_message = '';
 
 // Handle saving automatic backup schedule
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_settings'])) {
+    if (!isUserAdmin($_SESSION['user_id'], $db)) {
+        http_response_code(403);
+        exit('ليس لديك صلاحية لتغيير إعدادات النسخ الاحتياطي.');
+    }
     $allowed = ['disabled','daily','weekly','monthly'];
     $schedule = $_POST['schedule'] ?? 'disabled';
     if (!in_array($schedule, $allowed)) {
@@ -81,6 +93,7 @@ include '../../includes/header.php';
                     انقر على الزر أدناه لتنزيل نسخة احتياطية كاملة من قاعدة البيانات على الفور.
                 </p>
                 <form action="create_backup.php" method="POST">
+                    <?php echo yaman_csrf_field(); ?>
                     <button type="submit"
                         class="inline-flex items-center px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition duration-200">
                         <i class="fas fa-download ml-2"></i> تحميل نسخة احتياطية الآن
@@ -97,6 +110,7 @@ include '../../includes/header.php';
                     اختر التكرار الذي ترغب في إنشاء نسخة احتياطية تلقائية فيه.
                 </p>
                 <form method="POST">
+                    <?php echo yaman_csrf_field(); ?>
                     <div class="max-w-xs">
                         <label for="schedule" class="block text-sm font-medium text-gray-700 mb-1">
                             تكرار النسخ الاحتياطي

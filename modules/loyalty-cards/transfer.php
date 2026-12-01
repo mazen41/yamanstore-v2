@@ -7,6 +7,14 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once '../../config/database.php';
+require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+require_once '../../includes/accounting_functions.php';
+yaman_csrf_require_post();
+if (!hasPermission($_SESSION['user_id'], 'loyalty_cards', 'edit')) {
+    http_response_code(403);
+    exit('ليس لديك صلاحية لتحويل أرصدة البطاقات.');
+}
 
 $page_title = 'تحويل رصيد بين البطاقات';
 $error_message = '';
@@ -86,6 +94,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         );
         $description_to = "استلام رصيد من بطاقة {$from_card['card_number']}. ملاحظات: {$notes}";
         $log_to->execute([$to_card_id, $amount, $to_card_old_balance, $to_card_new_balance, $description_to, $_SESSION['user_id']]);
+
+        // Keep the total stored-card liability unchanged while preserving the
+        // transfer in the general ledger's audit trail.
+        $liability_account_id = (int)(get_accounting_setting($db, 'default_customer_deposit_liability_id') ?: 0);
+        if ($liability_account_id <= 0 || get_account_type($db, $liability_account_id) !== 'liability') {
+            throw new Exception('اربط حساب التزامات بطاقات العملاء قبل تنفيذ التحويل.');
+        }
+        $transfer_log_id = (int)$db->lastInsertId();
+        create_journal_entry($db, date('Y-m-d'), "تحويل رصيد بطاقة {$from_card['card_number']} إلى {$to_card['card_number']}", [
+            ['account_id' => $liability_account_id, 'type' => 'debit', 'amount' => $amount],
+            ['account_id' => $liability_account_id, 'type' => 'credit', 'amount' => $amount],
+        ], 'loyalty_card_transfer', $transfer_log_id, (int)$_SESSION['user_id']);
         
         // 8. Commit the transaction
         $db->commit();
@@ -158,6 +178,7 @@ include '../../includes/header.php';
         <!-- Transfer Form -->
         <div class="bg-white rounded-2xl shadow-lg p-8">
             <form method="POST" action="transfer.php" id="transferForm">
+                <?php echo yaman_csrf_field(); ?>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-8 items-start">
                     
                     <!-- From Card -->

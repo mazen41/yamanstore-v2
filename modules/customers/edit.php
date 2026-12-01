@@ -13,6 +13,8 @@ if (!isset($_SESSION['user_id'])) {
 
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
 
 // Permission guard
 if (!hasPermission($_SESSION['user_id'], 'customers', 'edit')) {
@@ -206,6 +208,7 @@ include '../../includes/header.php';
         <div class="form-card">
             <div class="form-card-header"><h2><i class="fas fa-user-edit"></i> تعديل بيانات العميل</h2></div>
             <form method="POST" class="form-card-body">
+                <?php echo yaman_csrf_field(); ?>
                 
                 <div class="section-divider"><div class="section-number">1</div><h3><i class="fas fa-user-circle"></i> المعلومات الأساسية</h3></div>
                 

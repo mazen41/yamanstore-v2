@@ -8,6 +8,7 @@ if (!isset($_SESSION['user_id'])) {
 
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
 
 // --- 1. PERMISSIONS ---
 $user_id = $_SESSION['user_id'] ?? 0;
@@ -428,6 +429,12 @@ include '../../includes/header.php';
         form.method = 'POST';
         form.action = url;
         form.style.display = 'none'; // Hide the form
+
+        const csrfInput = document.createElement('input');
+        csrfInput.type = 'hidden';
+        csrfInput.name = 'csrf_token';
+        csrfInput.value = <?php echo json_encode(yaman_csrf_token()); ?>;
+        form.appendChild(csrfInput);
 
         // Add approval_id
         const approvalIdInput = document.createElement('input');

@@ -7,6 +7,14 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once '../../config/database.php';
+require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+require_once '../../includes/accounting_functions.php';
+yaman_csrf_require_post();
+if (!hasPermission($_SESSION['user_id'], 'purchase_cards', 'edit')) {
+    http_response_code(403);
+    exit('ليس لديك صلاحية لتعديل بطاقات الشراء.');
+}
 
 $page_title = 'إضافة رصيد للبطاقة';
 $card_id = intval($_GET['id'] ?? 0);
@@ -45,7 +53,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $db->beginTransaction();
             
             // Update card balance
-            $new_balance = $card['balance'] + $amount;
+            $card_lock = $db->prepare("SELECT balance FROM purchase_cards WHERE id = ? FOR UPDATE");
+            $card_lock->execute([$card_id]);
+            $balance_before = (float)$card_lock->fetchColumn();
+            if ($balance_before < 0) throw new Exception('رصيد البطاقة غير صالح.');
+            $new_balance = $balance_before + $amount;
             $update_stmt = $db->prepare("
                 UPDATE purchase_cards 
                 SET balance = balance + ? 
@@ -66,6 +78,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $notes,
                 $_SESSION['user_id']
             ]);
+
+            $purchase_asset_id = get_accounting_setting($db, 'default_purchase_card_asset_id');
+            $cash_account_id = get_accounting_setting($db, 'default_cash_account_id');
+            if (empty($purchase_asset_id) || empty($cash_account_id)) {
+                throw new Exception('اربط حساب أصل بطاقات الشراء وحساب الصندوق في إعدادات المحاسبة.');
+            }
+            create_journal_entry($db, date('Y-m-d'), 'شحن بطاقة شراء #' . $card_id, [
+                ['account_id'=>(int)$purchase_asset_id, 'type'=>'debit', 'amount'=>$amount],
+                ['account_id'=>(int)$cash_account_id, 'type'=>'credit', 'amount'=>$amount],
+            ], 'purchase_card_funding', $card_id, (int)$_SESSION['user_id']);
             
             $db->commit();
             
@@ -73,9 +95,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             header('Location: view_transactions.php?id=' . $card_id);
             exit();
             
-        } catch (PDOException $e) {
-            $db->rollBack();
-            $error_message = 'حدث خطأ أثناء إضافة الرصيد: ' . $e->getMessage();
+        } catch (Throwable $e) {
+            if ($db->inTransaction()) $db->rollBack();
+            error_log('Purchase card funding failed: ' . $e->getMessage());
+            $error_message = 'تعذر إضافة الرصيد وتسجيل القيد المحاسبي. تحقق من إعدادات الحسابات ثم أعد المحاولة.';
         }
     }
 }
@@ -132,6 +155,7 @@ include '../../includes/header.php';
             </div>
             
             <form method="POST" class="p-6 space-y-6">
+                <?php echo yaman_csrf_field(); ?>
                 <div>
                     <label for="amount" class="block text-sm font-bold text-gray-700 mb-2">
                         <i class="fas fa-money-bill-wave text-amber-600 mr-1"></i>

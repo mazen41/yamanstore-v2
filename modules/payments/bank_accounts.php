@@ -8,6 +8,14 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once '../../config/database.php';
+require_once '../../includes/check_permissions.php';
+require_once '../../includes/account_helpers.php';
+require_once '../../includes/accounting_functions.php';
+
+if (!hasPermission($_SESSION['user_id'], 'bank_accounts', 'view')) {
+    http_response_code(403);
+    exit('ليس لديك صلاحية لعرض الحسابات البنكية.');
+}
 
 // Generate CSRF token
 if (empty($_SESSION['csrf_token'])) {
@@ -52,6 +60,11 @@ try {
 // Handle POST actions: add, update, deposit
 // =============================================
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
+    $required_permission = $_POST['action'] === 'add' ? 'add' : 'edit';
+    if (!hasPermission($_SESSION['user_id'], 'bank_accounts', $required_permission)) {
+        http_response_code(403);
+        exit('ليس لديك صلاحية لتعديل الحسابات البنكية.');
+    }
 
     // CSRF check for all POST actions
     $post_csrf = $_POST['csrf_token'] ?? '';
@@ -71,15 +84,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $iban                = trim($_POST['iban'] ?? '') ?: null;
             $initial_balance     = filter_input(INPUT_POST, 'initial_balance', FILTER_VALIDATE_FLOAT, ['options' => ['default' => 0]]);
             $show_in_checkout    = isset($_POST['show_in_checkout']) ? 1 : 0;
+            $currency             = in_array($_POST['currency'] ?? '', ['YER', 'SAR', 'USD'], true) ? $_POST['currency'] : 'YER';
+            $chart_account_id     = filter_var($_POST['account_id'] ?? '', FILTER_VALIDATE_INT);
 
             if (empty($bank_name) || empty($account_name) || empty($account_holder_name) || empty($account_number)) {
                 $error_message = 'يرجى تعبئة الحقول الإلزامية (البنك، اسم الحساب، صاحب الحساب، رقم الحساب).';
             } else {
+                $db->beginTransaction();
                 $stmt = $db->prepare(
-                    "INSERT INTO bank_accounts (account_id, bank_name, account_name, account_holder_name, account_number, iban, initial_balance, current_balance, is_active, show_in_checkout, created_by)
-                     VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)"
+                    "INSERT INTO bank_accounts (account_id, bank_name, account_name, account_holder_name, account_number, currency, iban, initial_balance, current_balance, is_active, show_in_checkout, created_by)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)"
                 );
-                $stmt->execute([$bank_name, $account_name, $account_holder_name, $account_number, $iban, $initial_balance, $initial_balance, $show_in_checkout, $_SESSION['user_id']]);
+                $stmt->execute([$chart_account_id ?: null, $bank_name, $account_name, $account_holder_name, $account_number, $currency, $iban, $initial_balance, $initial_balance, $show_in_checkout, $_SESSION['user_id']]);
+                $new_bank_id = (int)$db->lastInsertId();
+                if ($initial_balance > 0) {
+                    $equity_account_id = get_accounting_setting($db, 'default_owner_equity_id');
+                    if (empty($chart_account_id) || empty($equity_account_id)) {
+                        throw new Exception('اربط الحساب البنكي وحساب رأس المال قبل تسجيل رصيد افتتاحي.');
+                    }
+                    $opening_base = yamanBankBaseAmount($db, (float)$initial_balance, $currency);
+                    create_journal_entry($db, date('Y-m-d'), 'رصيد افتتاحي للحساب البنكي ' . $bank_name, [
+                        ['account_id'=>(int)$chart_account_id, 'type'=>'debit', 'amount'=>$opening_base],
+                        ['account_id'=>(int)$equity_account_id, 'type'=>'credit', 'amount'=>$opening_base],
+                    ], 'bank_opening_balance', $new_bank_id, (int)$_SESSION['user_id']);
+                }
+                $db->commit();
                 $_SESSION['success_message'] = "✓ تمت إضافة الحساب البنكي «{$bank_name}» بنجاح.";
                 header('Location: bank_accounts.php');
                 exit();
@@ -95,6 +124,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $account_number      = trim($_POST['account_number'] ?? '');
             $iban                = trim($_POST['iban'] ?? '') ?: null;
             $show_in_checkout    = isset($_POST['show_in_checkout']) ? 1 : 0;
+            $currency             = in_array($_POST['currency'] ?? '', ['YER', 'SAR', 'USD'], true) ? $_POST['currency'] : 'YER';
+            $chart_account_id     = filter_var($_POST['account_id'] ?? '', FILTER_VALIDATE_INT);
 
             if (empty($bank_name) || empty($account_name) || empty($account_holder_name) || empty($account_number)) {
                 $error_message = 'يرجى تعبئة الحقول الإلزامية.';
@@ -102,9 +133,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $account_to_edit = ['id' => $id, 'bank_name' => $bank_name];
             } else {
                 $stmt = $db->prepare(
-                    "UPDATE bank_accounts SET bank_name=?, account_name=?, account_holder_name=?, account_number=?, iban=?, show_in_checkout=?, updated_at=NOW() WHERE id=?"
+                    "UPDATE bank_accounts SET account_id=?, bank_name=?, account_name=?, account_holder_name=?, account_number=?, currency=?, iban=?, show_in_checkout=?, updated_at=NOW() WHERE id=?"
                 );
-                $stmt->execute([$bank_name, $account_name, $account_holder_name, $account_number, $iban, $show_in_checkout, $id]);
+                $stmt->execute([$chart_account_id ?: null, $bank_name, $account_name, $account_holder_name, $account_number, $currency, $iban, $show_in_checkout, $id]);
                 $_SESSION['success_message'] = "✓ تم تحديث بيانات الحساب البنكي بنجاح.";
                 header('Location: bank_accounts.php');
                 exit();
@@ -121,12 +152,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $_SESSION['error_message'] = 'مبلغ الإيداع غير صالح.';
             } else {
                 $db->beginTransaction();
-                $cur = $db->prepare("SELECT current_balance FROM bank_accounts WHERE id = ? FOR UPDATE");
+                $cur = $db->prepare("SELECT current_balance, currency, account_id FROM bank_accounts WHERE id = ? FOR UPDATE");
                 $cur->execute([$deposit_acc_id]);
-                $before = (float)$cur->fetchColumn();
+                $bank_row = $cur->fetch(PDO::FETCH_ASSOC);
+                if (!$bank_row || empty($bank_row['account_id'])) throw new Exception('اربط الحساب البنكي بحساب أصل في دليل الحسابات قبل تسجيل الحركة.');
+                $before = (float)$bank_row['current_balance'];
                 $after  = $before + $deposit_amount;
+                $cash_account_id = get_accounting_setting($db, 'default_cash_account_id');
+                if (empty($cash_account_id) || (int)$cash_account_id === (int)$bank_row['account_id']) throw new Exception('اربط حسابي البنك والصندوق بحسابين مختلفين في إعدادات المحاسبة.');
+                $base_amount = yamanBankBaseAmount($db, $deposit_amount, $bank_row['currency']);
                 $db->prepare("UPDATE bank_accounts SET current_balance = ?, updated_at=NOW() WHERE id = ?")->execute([$after, $deposit_acc_id]);
                 $db->prepare("INSERT INTO bank_account_transactions (account_id, transaction_type, amount, balance_before, balance_after, description, created_by) VALUES (?, 'deposit', ?, ?, ?, ?, ?)")->execute([$deposit_acc_id, $deposit_amount, $before, $after, $deposit_description, $_SESSION['user_id']]);
+                $transaction_id = (int)$db->lastInsertId();
+                create_journal_entry($db, date('Y-m-d'), $deposit_description, [
+                    ['account_id'=>(int)$bank_row['account_id'], 'type'=>'debit', 'amount'=>$base_amount],
+                    ['account_id'=>(int)$cash_account_id, 'type'=>'credit', 'amount'=>$base_amount],
+                ], 'bank_deposit', $transaction_id, (int)$_SESSION['user_id']);
                 $db->commit();
                 $_SESSION['success_message'] = "✓ تم إيداع مبلغ " . number_format($deposit_amount, 2) . " بنجاح.";
             }
@@ -144,17 +185,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $_SESSION['error_message'] = 'مبلغ السحب غير صالح.';
             } else {
                 $db->beginTransaction();
-                $cur = $db->prepare("SELECT current_balance FROM bank_accounts WHERE id = ? FOR UPDATE");
+                $cur = $db->prepare("SELECT current_balance, currency, account_id FROM bank_accounts WHERE id = ? FOR UPDATE");
                 $cur->execute([$withdraw_acc_id]);
-                $before = (float)$cur->fetchColumn();
+                $bank_row = $cur->fetch(PDO::FETCH_ASSOC);
+                if (!$bank_row || empty($bank_row['account_id'])) throw new Exception('اربط الحساب البنكي بحساب أصل في دليل الحسابات قبل تسجيل الحركة.');
+                $before = (float)$bank_row['current_balance'];
 
                 if ($withdraw_amount > $before) {
                     $db->rollBack();
                     $_SESSION['error_message'] = 'الرصيد غير كافٍ. الرصيد الحالي ' . number_format($before, 2) . ' والمبلغ المطلوب ' . number_format($withdraw_amount, 2) . '.';
                 } else {
                     $after = $before - $withdraw_amount;
+                    $cash_account_id = get_accounting_setting($db, 'default_cash_account_id');
+                    if (empty($cash_account_id) || (int)$cash_account_id === (int)$bank_row['account_id']) throw new Exception('اربط حسابي البنك والصندوق بحسابين مختلفين في إعدادات المحاسبة.');
+                    $base_amount = yamanBankBaseAmount($db, $withdraw_amount, $bank_row['currency']);
                     $db->prepare("UPDATE bank_accounts SET current_balance = ?, updated_at=NOW() WHERE id = ?")->execute([$after, $withdraw_acc_id]);
                     $db->prepare("INSERT INTO bank_account_transactions (account_id, transaction_type, amount, balance_before, balance_after, description, created_by) VALUES (?, 'withdrawal', ?, ?, ?, ?, ?)")->execute([$withdraw_acc_id, $withdraw_amount, $before, $after, $withdraw_description, $_SESSION['user_id']]);
+                    $transaction_id = (int)$db->lastInsertId();
+                    create_journal_entry($db, date('Y-m-d'), $withdraw_description, [
+                        ['account_id'=>(int)$cash_account_id, 'type'=>'debit', 'amount'=>$base_amount],
+                        ['account_id'=>(int)$bank_row['account_id'], 'type'=>'credit', 'amount'=>$base_amount],
+                    ], 'bank_withdrawal', $transaction_id, (int)$_SESSION['user_id']);
                     $db->commit();
                     $_SESSION['success_message'] = "✓ تم سحب مبلغ " . number_format($withdraw_amount, 2) . " بنجاح.";
                 }
@@ -162,10 +213,46 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             header('Location: bank_accounts.php');
             exit();
         }
+        elseif ($_POST['action'] === 'toggle_status' && isset($_POST['id'])) {
+            $id = (int)$_POST['id'];
+            $db->beginTransaction();
+            $status_stmt = $db->prepare("SELECT is_active FROM bank_accounts WHERE id = ? FOR UPDATE");
+            $status_stmt->execute([$id]);
+            $current_status = $status_stmt->fetchColumn();
+            if ($current_status === false) {
+                $db->rollBack();
+                $_SESSION['error_message'] = 'الحساب البنكي غير موجود.';
+                header('Location: bank_accounts.php');
+                exit();
+            }
+            $new_status = (int)$current_status === 1 ? 0 : 1;
+            $db->prepare("UPDATE bank_accounts SET is_active = ?, updated_at = NOW() WHERE id = ?")->execute([$new_status, $id]);
+            $db->commit();
+            $_SESSION['success_message'] = $new_status ? '✓ تم تفعيل الحساب.' : '✓ تم إلغاء تفعيل الحساب.';
+            header('Location: bank_accounts.php');
+            exit();
+        }
+        elseif ($_POST['action'] === 'delete' && isset($_POST['id'])) {
+            $id = (int)$_POST['id'];
+            $payment_ref = $db->prepare("SELECT COUNT(*) FROM customer_payments WHERE bank_account_id = ?");
+            $payment_ref->execute([$id]);
+            $transaction_ref = $db->prepare("SELECT COUNT(*) FROM bank_account_transactions WHERE account_id = ?");
+            $transaction_ref->execute([$id]);
+            $ref_count = (int)$payment_ref->fetchColumn() + (int)$transaction_ref->fetchColumn();
+            if ($ref_count > 0) {
+                $_SESSION['error_message'] = "لا يمكن حذف هذا الحساب لأنه مرتبط بـ {$ref_count} سجل. يمكنك إلغاء تفعيله بدلاً من الحذف.";
+            } else {
+                $db->prepare("DELETE FROM bank_accounts WHERE id = ?")->execute([$id]);
+                $_SESSION['success_message'] = '✓ تم حذف الحساب البنكي بنجاح.';
+            }
+            header('Location: bank_accounts.php');
+            exit();
+        }
 
-    } catch (PDOException $e) {
+    } catch (Throwable $e) {
         if (isset($db) && $db->inTransaction()) $db->rollBack();
-        $error_code = $e->errorInfo[1] ?? 0;
+        error_log('Bank account action failed: ' . $e->getMessage());
+        $error_code = ($e instanceof PDOException) ? ($e->errorInfo[1] ?? 0) : 0;
         if ($error_code == 1062 || strpos($e->getMessage(), '1062') !== false) {
             $error_message = 'رقم الحساب أو الآيبان مستخدم لحساب آخر مسبقاً.';
         } else {
@@ -174,8 +261,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     }
 }
 
+function yamanBankBaseAmount(PDO $db, float $amount, string $currency): float
+{
+    $currency = strtoupper(trim($currency));
+    if ($currency === 'YER') return round($amount, 2);
+    $setting_key = $currency === 'SAR' ? 'exchange_rate_sar_yer' : ($currency === 'USD' ? 'exchange_rate_usd_yer' : null);
+    if ($setting_key === null) throw new Exception('عملة الحساب البنكي غير مدعومة في القيود المحاسبية.');
+    $stmt = $db->prepare('SELECT setting_value FROM system_settings WHERE setting_key = ? LIMIT 1');
+    $stmt->execute([$setting_key]);
+    $rate = (float)$stmt->fetchColumn();
+    if ($rate <= 0) throw new Exception('سعر صرف ' . $currency . ' غير مضبوط في إعدادات النظام.');
+    return round($amount * $rate, 2);
+}
+
 // =============================================
-// Handle GET actions: edit, toggle_status, delete
+// Handle GET action: open an account for editing
 // =============================================
 if (isset($_GET['action'])) {
     $id = isset($_GET['id']) ? intval($_GET['id']) : 0;
@@ -195,40 +295,6 @@ if (isset($_GET['action'])) {
             }
         }
 
-        if ($_GET['action'] === 'toggle_status') {
-            try {
-                $status_stmt = $db->prepare("SELECT is_active FROM bank_accounts WHERE id = ?");
-                $status_stmt->execute([$id]);
-                $cur = $status_stmt->fetchColumn();
-                $new = $cur == 1 ? 0 : 1;
-                $db->prepare("UPDATE bank_accounts SET is_active=?, updated_at=NOW() WHERE id=?")->execute([$new, $id]);
-                $_SESSION['success_message'] = $new ? '✓ تم تفعيل الحساب.' : '✓ تم إلغاء تفعيل الحساب.';
-            } catch (PDOException $e) {
-                $_SESSION['error_message'] = 'فشل تغيير حالة الحساب.';
-            }
-            header('Location: bank_accounts.php');
-            exit();
-        }
-
-        if ($_GET['action'] === 'delete') {
-            try {
-                // Check if account is referenced in payments
-                $ref_stmt = $db->prepare("SELECT COUNT(*) FROM customer_payments WHERE bank_account_id = ?");
-                $ref_stmt->execute([$id]);
-                $ref_count = (int)$ref_stmt->fetchColumn();
-
-                if ($ref_count > 0) {
-                    $_SESSION['error_message'] = "لا يمكن حذف هذا الحساب لأنه مرتبط بـ {$ref_count} سجل دفع. يمكنك إلغاء تفعيله بدلاً من الحذف.";
-                } else {
-                    $db->prepare("DELETE FROM bank_accounts WHERE id = ?")->execute([$id]);
-                    $_SESSION['success_message'] = '✓ تم حذف الحساب البنكي بنجاح.';
-                }
-            } catch (PDOException $e) {
-                $_SESSION['error_message'] = 'فشل في حذف الحساب. قد يكون مرتبطاً بسجلات أخرى.';
-            }
-            header('Location: bank_accounts.php');
-            exit();
-        }
     }
 }
 
@@ -261,6 +327,9 @@ $val_iban                = $_POST['iban']                ?? ($account_to_edit['i
 $val_initial_balance     = $_POST['initial_balance']     ?? ($account_to_edit['initial_balance']     ?? '0.000');
 $val_show_in_checkout    = isset($_POST['show_in_checkout']) ? 1 : ($account_to_edit['show_in_checkout'] ?? 1);
 $val_id                  = $_POST['id']                  ?? ($account_to_edit['id']                  ?? 0);
+$chart_accounts = array_values(array_filter(getAccountsForSelect($db), static function ($account) {
+    return $account['type'] === 'asset';
+}));
 
 include '../../includes/header.php';
 ?>
@@ -1062,13 +1131,15 @@ include '../../includes/header.php';
                             <i class="fas fa-edit"></i>
                             <span>تعديل بيانات</span>
                         </button>
-                        <a href="bank_accounts.php?action=toggle_status&id=<?php echo $account['id']; ?>"
-                           class="btn-icon toggle-active"
-                           title="<?php echo $account['is_active'] ? 'إلغاء التفعيل' : 'تفعيل'; ?>"
-                           onclick="return confirm('<?php echo $account['is_active'] ? 'إلغاء تفعيل هذا الحساب؟' : 'تفعيل هذا الحساب؟'; ?>')">
-                            <i class="fas fa-<?php echo $account['is_active'] ? 'pause-circle' : 'play-circle'; ?>"></i>
-                            <span><?php echo $account['is_active'] ? 'إلغاء التفعيل' : 'تفعيل'; ?></span>
-                        </a>
+                        <form method="POST" style="display:inline" onsubmit="return confirm('<?php echo $account['is_active'] ? 'إلغاء تفعيل هذا الحساب؟' : 'تفعيل هذا الحساب؟'; ?>')">
+                            <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrf_token, ENT_QUOTES); ?>">
+                            <input type="hidden" name="action" value="toggle_status">
+                            <input type="hidden" name="id" value="<?php echo (int)$account['id']; ?>">
+                            <button type="submit" class="btn-icon toggle-active" title="<?php echo $account['is_active'] ? 'إلغاء التفعيل' : 'تفعيل'; ?>">
+                                <i class="fas fa-<?php echo $account['is_active'] ? 'pause-circle' : 'play-circle'; ?>"></i>
+                                <span><?php echo $account['is_active'] ? 'إلغاء التفعيل' : 'تفعيل'; ?></span>
+                            </button>
+                        </form>
                         <button class="btn-icon delete"
                                 onclick="openDeleteModal(<?php echo $account['id']; ?>, '<?php echo htmlspecialchars($account['bank_name'], ENT_QUOTES); ?>', '<?php echo htmlspecialchars($account['account_number'], ENT_QUOTES); ?>')"
                                 title="حذف">
@@ -1127,6 +1198,14 @@ include '../../includes/header.php';
                     <div class="form-group">
                         <label for="add_account_number"><span class="req">*</span> رقم الحساب</label>
                         <input type="text" id="add_account_number" name="account_number" class="form-control" placeholder="XXXX-XXXX-XXXX" required dir="ltr">
+                    </div>
+                    <div class="form-group">
+                        <label for="add_currency">عملة الحساب</label>
+                        <select id="add_currency" name="currency" class="form-control"><option value="YER">YER - ريال يمني</option><option value="SAR">SAR - ريال سعودي</option><option value="USD">USD - دولار أمريكي</option></select>
+                    </div>
+                    <div class="form-group">
+                        <label for="add_account_id">حساب دليل الحسابات المرتبط</label>
+                        <select id="add_account_id" name="account_id" class="form-control"><option value="">-- اختر حساباً --</option><?php foreach ($chart_accounts as $chart_account): ?><option value="<?php echo (int)$chart_account['id']; ?>">[<?php echo htmlspecialchars($chart_account['code']); ?>] <?php echo htmlspecialchars($chart_account['name']); ?></option><?php endforeach; ?></select>
                     </div>
                 </div>
                 <div class="form-row">
@@ -1194,6 +1273,14 @@ include '../../includes/header.php';
                     <div class="form-group">
                         <label for="edit_account_number"><span class="req">*</span> رقم الحساب</label>
                         <input type="text" id="edit_account_number" name="account_number" class="form-control" required dir="ltr">
+                    </div>
+                    <div class="form-group">
+                        <label for="edit_currency">عملة الحساب</label>
+                        <select id="edit_currency" name="currency" class="form-control"><option value="YER">YER - ريال يمني</option><option value="SAR">SAR - ريال سعودي</option><option value="USD">USD - دولار أمريكي</option></select>
+                    </div>
+                    <div class="form-group">
+                        <label for="edit_account_id">حساب دليل الحسابات المرتبط</label>
+                        <select id="edit_account_id" name="account_id" class="form-control"><option value="">-- اختر حساباً --</option><?php foreach ($chart_accounts as $chart_account): ?><option value="<?php echo (int)$chart_account['id']; ?>">[<?php echo htmlspecialchars($chart_account['code']); ?>] <?php echo htmlspecialchars($chart_account['name']); ?></option><?php endforeach; ?></select>
                     </div>
                 </div>
                 <div class="form-row">
@@ -1318,7 +1405,12 @@ include '../../includes/header.php';
         </div>
         <div class="modal-footer">
             <button type="button" class="btn btn-secondary" onclick="closeModal('modal-delete')">إلغاء</button>
-            <a href="#" id="delete-confirm-link" class="btn btn-danger"><i class="fas fa-trash"></i> حذف الحساب</a>
+            <form method="POST" id="delete-confirm-form">
+                <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrf_token, ENT_QUOTES); ?>">
+                <input type="hidden" name="action" value="delete">
+                <input type="hidden" name="id" id="delete-account-id" value="">
+                <button type="submit" class="btn btn-danger"><i class="fas fa-trash"></i> حذف الحساب</button>
+            </form>
         </div>
     </div>
 </div>
@@ -1373,6 +1465,8 @@ function openEditModal(account) {
     document.getElementById('edit_account_name').value = account.account_name || '';
     document.getElementById('edit_account_holder_name').value = account.account_holder_name || '';
     document.getElementById('edit_account_number').value = account.account_number || '';
+    document.getElementById('edit_currency').value = account.currency || 'YER';
+    document.getElementById('edit_account_id').value = account.account_id || '';
     document.getElementById('edit_iban').value = account.iban || '';
     document.getElementById('edit_current_balance').value = account.current_balance ? parseFloat(account.current_balance).toFixed(2) : '0.00';
     document.getElementById('edit_show_in_checkout').checked = account.show_in_checkout == 1;
@@ -1402,7 +1496,7 @@ function openWithdrawModal(accountId, accountName, currentBalance) {
 function openDeleteModal(id, bankName, accountNum) {
     document.getElementById('delete-bank-name').textContent = bankName;
     document.getElementById('delete-account-num').textContent = accountNum;
-    document.getElementById('delete-confirm-link').href = `bank_accounts.php?action=delete&id=${id}`;
+    document.getElementById('delete-account-id').value = id;
     openModal('modal-delete');
 }
 

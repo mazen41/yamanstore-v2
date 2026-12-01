@@ -6,12 +6,28 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once '../../config/database.php';
+require_once '../../includes/check_permissions.php';
 
 $report_type = $_GET['type'] ?? '';
 $format = $_GET['format'] ?? 'pdf';
 
 if (empty($report_type)) {
     die('نوع التقرير غير محدد');
+}
+
+$report_permissions = [
+    'orders' => ['orders', 'view'], 'purchase_groups' => ['purchase_groups', 'view'],
+    'detail_payments_reports' => ['payments', 'view'], 'financial_report_purchase_baskets' => ['baskets', 'view'],
+    'balance_sheet' => ['financial', 'view'], 'profit_loss' => ['financial', 'view'],
+    'expenses_category' => ['expenses', 'view'], 'revenue_income' => ['financial', 'view'],
+    'expenses' => ['expenses', 'view'], 'coupons' => ['coupons', 'view'],
+    'baskets' => ['baskets', 'view'], 'customer_accounts' => ['customer_accounts', 'view'],
+    'purchase_cards' => ['purchase_cards', 'view'], 'bank_accounts' => ['bank_accounts', 'view'],
+    'customer_cards' => ['customer_cards', 'view'],
+];
+if (!isset($report_permissions[$report_type]) || !hasPermission($_SESSION['user_id'], ...$report_permissions[$report_type])) {
+    http_response_code(403);
+    exit('ليس لديك صلاحية لتصدير هذا التقرير.');
 }
 
 // Get report data based on type
@@ -877,7 +893,13 @@ function exportToExcel($data, $title, $type) {
 //  PDF / HTML EXPORT  (unchanged)
 // ─────────────────────────────────────────────
 function exportToPDF($data, $title, $type) {
-    header('Content-Type: text/html; charset=utf-8');
+    $autoload = __DIR__ . '/../../vendor/autoload.php';
+    if (!is_file($autoload)) {
+        http_response_code(500);
+        exit('مكتبة إنشاء PDF غير مثبتة. شغّل composer install في مجلد المشروع.');
+    }
+    require_once $autoload;
+    ob_start();
     echo '<!DOCTYPE html><html dir="rtl"><head>';
     echo '<meta charset="UTF-8"><title>' . htmlspecialchars($title) . '</title>';
     echo '<style>
@@ -991,6 +1013,16 @@ function exportToPDF($data, $title, $type) {
         }
     }
     echo '</body></html>';
+    $html = ob_get_clean();
+    $temp_dir = __DIR__ . '/../../temp/mpdf';
+    if (!is_dir($temp_dir) && !mkdir($temp_dir, 0755, true) && !is_dir($temp_dir)) {
+        http_response_code(500);
+        exit('تعذر تجهيز مجلد إنشاء ملف PDF.');
+    }
+    $pdf = new \Mpdf\Mpdf(['mode' => 'utf-8', 'format' => 'A4', 'tempDir' => $temp_dir]);
+    $pdf->SetDirectionality('rtl');
+    $pdf->WriteHTML($html);
+    $pdf->Output(str_replace(' ', '_', $title) . '_' . date('Y-m-d') . '.pdf', \Mpdf\Output\Destination::DOWNLOAD);
     exit;
 }
 ?>

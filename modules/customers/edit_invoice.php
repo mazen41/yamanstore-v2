@@ -5,9 +5,8 @@
  */
 
 // --- 1. INITIALIZATION & SECURITY ---
-ini_set('display_errors', 1);
-ini_set('display_startup_errors', 1);
-error_reporting(E_ALL);
+ini_set('display_errors', 0);
+ini_set('display_startup_errors', 0);
 
 session_start();
 // Redirect to login if the user is not authenticated
@@ -18,6 +17,13 @@ if (!isset($_SESSION['user_id'])) {
 
 // --- 2. DATABASE & CONFIGURATION ---
 require_once '../../config/database.php';
+require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
+if (!hasPermission($_SESSION['user_id'], 'customer_invoices', 'edit')) {
+    http_response_code(403);
+    exit('ليس لديك صلاحية تعديل الفواتير.');
+}
 
 $page_title = 'تعديل الفاتورة'; // Default title
 $error_message = '';
@@ -169,6 +175,7 @@ include '../../includes/header.php';
 
         <?php if ($invoice): ?>
         <form method="POST" action="edit_invoice.php?id=<?php echo $invoice_id; ?>">
+            <?php echo yaman_csrf_field(); ?>
             <div class="row">
                 <!-- Customer -->
                 <div class="col-md-6 form-group">

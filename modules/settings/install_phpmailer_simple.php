@@ -1,10 +1,14 @@
 <?php
 session_start();
+require_once '../../config/database.php';
+require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
 
 // Only allow admin access
-if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'admin') {
-    header('Location: ../../login.php');
-    exit();
+if (!isset($_SESSION['user_id']) || !isUserAdmin($_SESSION['user_id'], $db)) {
+    http_response_code(403);
+    exit('ليس لديك صلاحية تثبيت مكتبات النظام.');
 }
 
 $page_title = 'تثبيت PHPMailer';
@@ -140,6 +144,7 @@ include '../../includes/header.php';
                     <p class="text-sm text-gray-600 mb-4">انقر على الزر أدناه لتثبيت PHPMailer مباشرة في المشروع.</p>
                     
                     <form method="POST">
+                        <?php echo yaman_csrf_field(); ?>
                         <button type="submit" name="install_phpmailer" value="1" class="w-full px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition duration-200">
                             <i class="fas fa-download ml-2"></i>
                             تثبيت PHPMailer

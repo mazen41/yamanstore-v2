@@ -2,8 +2,8 @@
 /**
  * Add New Customer Card
  */
-ini_set('display_errors', 1);
-ini_set('display_startup_errors', 1);
+ini_set('display_errors', 0);
+ini_set('display_startup_errors', 0);
 error_reporting(E_ALL);
 date_default_timezone_set('Asia/Aden');
 header("Cache-Control: no-store, no-cache, must-revalidate, max-age=0");
@@ -19,6 +19,13 @@ if (!isset($_SESSION['user_id'])) {
 
 require_once '../../config/database.php';
 require_once '../../includes/accounting_functions.php';
+require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
+if (!hasPermission($_SESSION['user_id'], 'customers', 'add')) {
+    http_response_code(403);
+    exit('ليس لديك صلاحية لإصدار بطاقات العملاء.');
+}
 
 $page_title = 'إضافة بطاقة عميل جديدة';
 $error_message = '';
@@ -36,8 +43,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     $customer_id    = intval($_POST['customer_id'] ?? 0);
     $card_number    = trim($_POST['card_number'] ?? '');
-    $initial_amount = abs(floatval($_POST['initial_amount'] ?? 0));
-    $purchase_amount= abs(floatval($_POST['purchase_amount'] ?? 0));
+    $initial_amount = isset($_POST['initial_amount']) && is_numeric($_POST['initial_amount']) ? (float)$_POST['initial_amount'] : -1;
+    $purchase_amount= isset($_POST['purchase_amount']) && is_numeric($_POST['purchase_amount']) ? (float)$_POST['purchase_amount'] : -1;
     $issue_date     = trim($_POST['issue_date'] ?? date('Y-m-d'));
     $expiry_date    = trim($_POST['expiry_date'] ?? '');
     $notes          = trim($_POST['notes'] ?? '');
@@ -46,6 +53,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error_message = 'يرجى اختيار العميل.';
     } elseif (!$card_number) {
         $error_message = 'رقم البطاقة مطلوب.';
+    } elseif ($initial_amount < 0 || $purchase_amount < 0) {
+        $error_message = 'المبالغ يجب أن تكون أرقاماً غير سالبة.';
     }
 
     if (!$error_message) {
@@ -76,7 +85,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($purchase_amount > 0 || $initial_amount > 0) {
                 try {
 
-                    $revenue_account_id = get_accounting_setting($db, 'default_sales_revenue_account_id');
+                    $revenue_account_id = get_accounting_setting($db, 'default_sales_revenue_id');
                     $liability_account_id = get_accounting_setting($db, 'default_customer_deposit_liability_id');
                     $cash_account_id = get_accounting_setting($db, 'default_cash_account_id');
 
@@ -127,7 +136,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     );
 
                 } catch (Exception $acc_e) {
-                    error_log($acc_e->getMessage());
+                    error_log('Customer card issue accounting failed: ' . $acc_e->getMessage());
+                    throw new Exception('تعذر تسجيل قيد إصدار البطاقة. تحقق من ربط حسابات الإيرادات والالتزامات والصندوق.');
                 }
             }
             // ===============================================
@@ -189,6 +199,7 @@ include '../../includes/header.php';
             </div>
 
             <form method="POST" class="p-6">
+                <?php echo yaman_csrf_field(); ?>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
                     <!-- Customer Selection -->
                     <div>

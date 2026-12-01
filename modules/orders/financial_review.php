@@ -1,6 +1,6 @@
 <?php
-error_reporting(E_ALL);
-ini_set('display_errors', 1);
+ini_set('display_errors', 0);
+ini_set('display_startup_errors', 0);
 
 session_start();
 if (!isset($_SESSION['user_id'])) {
@@ -9,6 +9,13 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once '../../config/database.php';
+require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
+if (!hasPermission($_SESSION['user_id'], 'financial_review', 'view') && !hasPermission($_SESSION['user_id'], 'financial', 'view')) {
+    http_response_code(403);
+    exit('ليس لديك صلاحية لعرض المراجعة المالية.');
+}
 require_once '../../includes/status_helpers.php';
 $page_title = 'المراجعة المالية';
 
@@ -63,6 +70,12 @@ function isModifiedHistoryRecord($transaction) {
 
 // معالجة طلب المراجعة عبر AJAX
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'review') {
+    if (!hasPermission($_SESSION['user_id'], 'financial_review', 'edit') && !hasPermission($_SESSION['user_id'], 'financial', 'edit')) {
+        http_response_code(403);
+        header('Content-Type: application/json');
+        echo json_encode(['success' => false, 'message' => 'ليس لديك صلاحية اعتماد المراجعة المالية']);
+        exit();
+    }
     $transaction_id = intval($_POST['transaction_id'] ?? 0);
     $transaction_type = $_POST['transaction_type'] ?? '';
     $review_note = trim($_POST['review_note'] ?? '');
@@ -315,6 +328,10 @@ try {
 
     // ── مراجعة الكل: mark EVERY pending row that matches the current filters (all pages, not just this one) ──
     if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'review_all') {
+        if (!hasPermission($_SESSION['user_id'], 'financial_review', 'edit') && !hasPermission($_SESSION['user_id'], 'financial', 'edit')) {
+            http_response_code(403);
+            exit('ليس لديك صلاحية اعتماد المراجعة المالية.');
+        }
         // Only the rows shown on the current page (sent as ids[] = "type:id" by the table rows)
         $pending_by_type = [];
         foreach ((array)($_POST['ids'] ?? []) as $pair) {
@@ -479,6 +496,7 @@ $pdf_url = 'financial_review_pdf.php' . ($pdf_params ? '?' . $pdf_params : '');
 
     <!-- مراجعة الكل (كل الصفحات حسب الفلاتر الحالية) -->
     <form method="post" id="review-all-form" action="?<?php echo htmlspecialchars(http_build_query($_GET)); ?>" class="mb-4" onsubmit="return confirm('سيتم تحديد العناصر قيد المراجعة في هذه الصفحة فقط كـ تمت المراجعة. هل تريد المتابعة؟');">
+        <?php echo yaman_csrf_field(); ?>
         <input type="hidden" name="action" value="review_all">
         <button type="submit" class="px-4 py-2 bg-green-600 text-white rounded-lg font-semibold hover:bg-green-700"><i class="fas fa-check-double"></i> مراجعة الكل</button>
     </form>
@@ -719,6 +737,7 @@ $pdf_url = 'financial_review_pdf.php' . ($pdf_params ? '?' . $pdf_params : '');
     <div class="modal-content">
         <h3 class="text-xl font-bold mb-4 text-emerald-600">تأكيد المراجعة المالية</h3>
         <form id="ajaxReviewForm">
+            <?php echo yaman_csrf_field(); ?>
             <input type="hidden" name="action" value="review">
             <input type="hidden" name="transaction_id" id="modal_id">
             <input type="hidden" name="transaction_type" id="modal_type">

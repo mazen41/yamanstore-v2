@@ -1,6 +1,20 @@
 <?php
 session_start();
 require_once '../../config/database.php';
+require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+require_once '../../includes/accounting_functions.php';
+require_once '../../includes/auto_generate_helpers.php';
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    http_response_code(405);
+    exit;
+}
+yaman_csrf_require_post();
+if (!hasPermission($_SESSION['user_id'], 'orders', 'edit')) {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'error' => 'ليس لديك صلاحية تعديل الطلبات']);
+    exit;
+}
 header('Content-Type: application/json; charset=utf-8');
 
 if (!isset($_SESSION['user_id'])) {
@@ -19,9 +33,11 @@ try {
 
     $db->beginTransaction();
     
-    $stmt = $db->prepare("SELECT customer_id FROM customer_orders WHERE id = ?");
+    $stmt = $db->prepare("SELECT * FROM customer_orders WHERE id = ? FOR UPDATE");
     $stmt->execute([$order_id]);
-    $customer_id = $stmt->fetchColumn();
+    $order_before = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$order_before) throw new Exception('الطلب غير موجود.');
+    $customer_id = (int)$order_before['customer_id'];
     
     if ($customer_id) {
         $stmt = $db->prepare("UPDATE customers SET name = ?, phone = ?, address = ? WHERE id = ?");
@@ -98,12 +114,55 @@ try {
 
     $damaged_discount = floatval($_POST['damaged_discount'] ?? 0);
     $additional_discount = floatval($_POST['additional_discount'] ?? 0);
-    $tax_amount = floatval($_POST['tax_amount'] ?? 0);
     $shipping_cost = floatval($_POST['shipping_cost'] ?? 0);
-    $final_amount = $subtotal - $damaged_discount - $additional_discount + $tax_amount + $shipping_cost;
+    if (!is_finite($damaged_discount) || !is_finite($additional_discount) || !is_finite($shipping_cost) || $damaged_discount < 0 || $additional_discount < 0 || $shipping_cost < 0 || $damaged_discount + $additional_discount > $subtotal) {
+        throw new Exception('قيمة الخصم أو الشحن غير صالحة.');
+    }
+    $tax_rate = 0.0;
+    try {
+        $tax_rate_stmt = $db->query("SELECT setting_value FROM system_settings WHERE setting_key = 'tax_rate' LIMIT 1");
+        $tax_rate = max(0.0, min(100.0, (float)$tax_rate_stmt->fetchColumn()));
+    } catch (PDOException $taxSettingError) {
+        error_log('Could not load tax rate in legacy order update: ' . $taxSettingError->getMessage());
+    }
+    $taxable_amount = max(0, $subtotal - $damaged_discount - $additional_discount + $shipping_cost);
+    $tax_amount = round($taxable_amount * ($tax_rate / 100), 2);
+    $final_amount = $taxable_amount + $tax_amount;
+    if ($final_amount + 0.009 < (float)($order_before['paid_amount'] ?? 0)) {
+        throw new Exception('لا يمكن خفض إجمالي الطلب عن المبلغ المدفوع.');
+    }
 
-    $stmt = $db->prepare("UPDATE customer_orders SET subtotal = ?, discount_amount = ?, additional_discount = ?, tax_amount = ?, shipping_cost = ?, final_amount = ?, total_amount = ?, notes = ?, updated_at = NOW() WHERE id = ?");
-    $stmt->execute([$subtotal, $damaged_discount, $additional_discount, $tax_amount, $shipping_cost, $final_amount, $final_amount, $_POST['notes'] ?? '', $order_id]);
+    $net_total = max(0, $subtotal - $damaged_discount - $additional_discount);
+    $stmt = $db->prepare("UPDATE customer_orders SET subtotal = ?, subtotal_amount = ?, discount_amount = ?, additional_discount = ?, tax_amount = ?, shipping_cost = ?, final_amount = ?, total_amount = ?, notes = ?, updated_at = NOW() WHERE id = ?");
+    $stmt->execute([$subtotal, $subtotal, $damaged_discount, $additional_discount, $tax_amount, $shipping_cost, $final_amount, $net_total, $_POST['notes'] ?? '', $order_id]);
+
+    reverse_latest_journal_entry_by_source($db, 'orders', $order_id, date('Y-m-d'), 'عكس القيد السابق لتعديل الطلب رقم ' . ($order_before['order_number'] ?? $order_id), (int)$_SESSION['user_id']);
+    $ar = get_accounting_setting($db, 'default_accounts_receivable_id');
+    $sales = get_accounting_setting($db, 'default_sales_revenue_id');
+    $discount = get_accounting_setting($db, 'default_sales_discount_id');
+    $shipping = get_accounting_setting($db, 'default_shipping_revenue_id');
+    $vat = get_accounting_setting($db, 'default_vat_payable_id');
+    if (empty($ar) || empty($sales) || ($damaged_discount + $additional_discount > 0 && empty($discount)) || ($shipping_cost > 0 && empty($shipping)) || ($tax_amount > 0 && empty($vat))) {
+        throw new Exception('إعدادات الحسابات غير مكتملة لتسجيل تعديل الطلب.');
+    }
+    $journal_items = [
+        ['account_id' => (int)$ar, 'type' => 'debit', 'amount' => $final_amount],
+        ['account_id' => (int)$sales, 'type' => 'credit', 'amount' => $subtotal],
+    ];
+    if ($damaged_discount + $additional_discount > 0) $journal_items[] = ['account_id' => (int)$discount, 'type' => 'debit', 'amount' => $damaged_discount + $additional_discount];
+    if ($shipping_cost > 0) $journal_items[] = ['account_id' => (int)$shipping, 'type' => 'credit', 'amount' => $shipping_cost];
+    if ($tax_amount > 0) $journal_items[] = ['account_id' => (int)$vat, 'type' => 'credit', 'amount' => $tax_amount];
+    create_journal_entry($db, date('Y-m-d'), 'تعديل إيراد الطلب رقم ' . ($order_before['order_number'] ?? $order_id), $journal_items, 'orders', $order_id, (int)$_SESSION['user_id']);
+
+    $invoice_base = $net_total + $shipping_cost;
+    $invoice_check = $db->prepare('SELECT id FROM customer_invoices WHERE order_id = ? LIMIT 1');
+    $invoice_check->execute([$order_id]);
+    if ($invoice_check->fetchColumn()) {
+        $db->prepare("UPDATE customer_invoices SET amount = ?, tax_amount = ?, total_amount = ?, updated_at = NOW() WHERE order_id = ?")
+           ->execute([$invoice_base, $tax_amount, $final_amount, $order_id]);
+    } elseif (!createInvoiceForOrder($db, $order_id, (int)$_SESSION['user_id'])) {
+        throw new Exception('تعذر تحديث فاتورة الطلب.');
+    }
 
     $db->commit();
     echo json_encode([

@@ -7,6 +7,8 @@ if (!isset($_SESSION['user_id'])) {
 
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
 
 // Check permission
 if (!hasPermission($_SESSION['user_id'], 'bank_accounts', 'view')) {
@@ -118,6 +120,7 @@ include '../../includes/header.php';
                             </td>
                             <td class="px-6 py-4 whitespace-nowrap text-center">
                                 <form method="POST" style="display:inline;">
+                                    <?php echo yaman_csrf_field(); ?>
                                     <input type="hidden" name="action" value="toggle_store">
                                     <input type="hidden" name="id" value="<?php echo $item['id']; ?>">
                                     <button type="submit" style="background:<?php echo ($item['show_in_store'] ?? 1) ? '#10b981' : '#6b7280'; ?>;color:white;border:none;padding:4px 14px;border-radius:20px;cursor:pointer;font-size:12px;font-weight:700;">

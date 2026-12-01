@@ -12,11 +12,19 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once '../../config/database.php';
+require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
 require_once '../../includes/auto_generate_helpers.php';
 
 header('Content-Type: application/json');
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    yaman_csrf_require_post();
+    if (!hasPermission($_SESSION['user_id'], 'orders', 'edit')) {
+        http_response_code(403);
+        echo json_encode(['success' => false, 'message' => 'ليس لديك صلاحية إنشاء فواتير الطلبات.'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
     $orderId = $_POST['order_id'] ?? null;
     
     if (!$orderId) {
@@ -41,9 +49,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         
     } catch (Exception $e) {
+        error_log('Automatic order invoice creation failed: ' . $e->getMessage());
+        http_response_code(500);
         echo json_encode([
             'success' => false,
-            'message' => 'حدث خطأ: ' . $e->getMessage()
+            'message' => 'تعذر إنشاء الفاتورة حالياً.'
         ]);
     }
 } else {

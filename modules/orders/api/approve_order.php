@@ -1,7 +1,7 @@
 <?php
 // modules/orders/api/approve_order.php
-ini_set('display_errors', 1);
-ini_set('display_startup_errors', 1);
+ini_set('display_errors', 0);
+ini_set('display_startup_errors', 0);
 error_reporting(E_ALL);
 session_start();
 
@@ -19,8 +19,10 @@ if (!isset($_SESSION['user_id']) || !isset($_POST['approval_id'])) {
 
 require_once '../../../config/database.php';
 require_once '../../../includes/check_permissions.php';
+require_once '../../../includes/csrf.php';
 require_once '../../../includes/accounting_functions.php';
 require_once '../../../includes/auto_generate_helpers.php'; // Ensure this is included for generateOrderNumber and createInvoiceForOrder
+yaman_csrf_require_post();
 
 if (!canApproveOrderApprovals($_SESSION['user_id'])) {
     $_SESSION['error_message'] = 'ليس لديك صلاحية لإجراء الموافقة.';
@@ -91,7 +93,14 @@ try {
     // --- 4. RECALCULATE FINAL AMOUNTS BASED ON POSTED DATA ---
     $subtotal_amount = 0;
     foreach ($final_data['items'] as $item) {
-        $subtotal_amount += floatval($item['total'] ?? 0);
+        if (!is_array($item) || !is_numeric($item['total'] ?? null) || !is_finite((float)$item['total']) || (float)$item['total'] < 0) {
+            throw new Exception('قيمة أحد المنتجات غير صالحة.');
+        }
+        $subtotal_amount += (float)$item['total'];
+    }
+    if (!is_finite($final_data['shipping_cost']) || $final_data['shipping_cost'] < 0
+        || !is_finite($final_data['paid_amount']) || $final_data['paid_amount'] < 0) {
+        throw new Exception('قيمة الشحن أو الدفعة غير صالحة.');
     }
 
     // A valid coupon cancels the customer-type automatic discount (they do not stack).
@@ -104,9 +113,21 @@ try {
     $total_amount_before_shipping = $subtotal_amount - $total_discount_amount;
     if ($total_amount_before_shipping < 0) $total_amount_before_shipping = 0;
     
-    $final_amount = $total_amount_before_shipping + $final_data['shipping_cost'];
+    $configured_tax_rate = 0.0;
+    try {
+        $tax_rate_stmt = $db->query("SELECT setting_value FROM system_settings WHERE setting_key = 'tax_rate' LIMIT 1");
+        $configured_tax_rate = max(0.0, min(100.0, (float)$tax_rate_stmt->fetchColumn()));
+    } catch (PDOException $taxSettingError) {
+        error_log('Could not load configured tax rate during approval: ' . $taxSettingError->getMessage());
+    }
+    $taxable_amount = max(0, $total_amount_before_shipping + $final_data['shipping_cost']);
+    $tax_amount = round($taxable_amount * ($configured_tax_rate / 100), 2);
+    $final_amount = $taxable_amount + $tax_amount;
 
     if ($final_amount < 0) $final_amount = 0;
+    if ($final_data['paid_amount'] > $final_amount + 0.009) {
+        throw new Exception('المبلغ المدفوع لا يمكن أن يتجاوز إجمالي الطلب.');
+    }
     
     if (empty($final_data['payment_method'])) {
         throw new Exception('يرجى اختيار طريقة الدفع قبل الموافقة.');
@@ -192,13 +213,13 @@ try {
     // --- 7. INSERT INTO customer_orders ---
     $order_stmt = $db->prepare("
         INSERT INTO customer_orders (
-            order_number, customer_id, subtotal_amount, total_amount, final_amount,
+            order_number, customer_id, subtotal_amount, total_amount, tax_amount, final_amount,
             discount_type, discount_value, discount_amount, paid_amount, status, shipping_cost, expected_delivery_date, 
             notes, created_by, customer_type_id, customer_type_name, 
             automatic_discount_percentage, automatic_discount_amount, coupon_code, coupon_discount_amount, currency,
             invoice_number -- ADDED invoice_number here
         ) VALUES (
-            :on, :cid, :sub_amt, :total_amt, :final, :disc_type, :disc_val, :disc_amt, :paid, 'new', :ship, :exp_date,
+            :on, :cid, :sub_amt, :total_amt, :tax_amt, :final, :disc_type, :disc_val, :disc_amt, :paid, 'new', :ship, :exp_date,
             :notes, :uid, :ctid, :ctn, :adp, :ada, :cc, :cda, :curr,
             :inv_num -- BINDING for invoice_number
         )
@@ -208,6 +229,7 @@ try {
         ':cid' => $approval['customer_id'], 
         ':sub_amt' => $subtotal_amount, 
         ':total_amt' => $total_amount_before_shipping, 
+        ':tax_amt' => $tax_amount,
         ':final' => $final_amount, 
         ':disc_type' => (!empty($final_data['coupon_code']) ? 'coupon' : 'automatic'), 
         ':disc_val' => (!empty($final_data['coupon_code']) ? $final_data['coupon_discount_amount'] : $final_data['automatic_discount_percentage']), 
@@ -426,8 +448,11 @@ try {
 
         // NEW: Update Customer Card Balance and Log Transaction
         if ($final_data['payment_method'] === 'customer_card' && !empty($customer_card_id)) {
-            $db->prepare("UPDATE customer_cards SET current_balance = current_balance - ? WHERE id = ?")
-               ->execute([$final_data['paid_amount'], $customer_card_id]);
+            $card_debit = $db->prepare("UPDATE customer_cards SET current_balance = current_balance - ? WHERE id = ? AND status = 'active' AND current_balance >= ?");
+            $card_debit->execute([$final_data['paid_amount'], $customer_card_id, $final_data['paid_amount']]);
+            if ($card_debit->rowCount() !== 1) {
+                throw new Exception('رصيد بطاقة العميل لم يعد كافياً لإتمام الموافقة.');
+            }
             
             $db->prepare("INSERT INTO customer_card_transactions (card_id, transaction_type, amount, description, reference_id, created_by) VALUES (?, 'spend', ?, ?, ?, ?)")
                ->execute([$customer_card_id, $final_data['paid_amount'], 'استخدام للدفعة رقم ' . $payment_number . ' (لطلب رقم ' . $order_number . ')', $payment_id, $user_id]);
@@ -469,10 +494,16 @@ try {
     $sales_account_id = get_accounting_setting($db, 'default_sales_revenue_id');
     $shipping_account_id = get_accounting_setting($db, 'default_shipping_revenue_id');
     $discount_account_id = get_accounting_setting($db, 'default_sales_discount_id');
+    $tax_payable_id = get_accounting_setting($db, 'default_vat_payable_id');
     $cash_account_id = get_accounting_setting($db, 'default_cash_account_id');
     $customer_deposit_liability_id = get_accounting_setting($db, 'default_customer_deposit_liability_id'); // NEW
 
-    if ($ar_account_id && $sales_account_id) {
+    if (empty($ar_account_id) || empty($sales_account_id)
+        || ($total_discount_amount > 0 && empty($discount_account_id))
+        || ($final_data['shipping_cost'] > 0 && empty($shipping_account_id))) {
+        throw new Exception('إعدادات حسابات العملاء والمبيعات والخصومات والشحن غير مكتملة؛ لم تتم الموافقة على الطلب.');
+    }
+    {
         // Journal entry for the order itself (Revenue, AR, Discounts, Shipping)
         $order_entry_items = [
             ['account_id' => $ar_account_id, 'type' => 'debit', 'amount' => $final_amount], 
@@ -480,6 +511,12 @@ try {
         ];
         if ($total_discount_amount > 0 && $discount_account_id) { $order_entry_items[] = ['account_id' => $discount_account_id, 'type' => 'debit', 'amount' => $total_discount_amount]; }
         if ($final_data['shipping_cost'] > 0 && $shipping_account_id) { $order_entry_items[] = ['account_id' => $shipping_account_id, 'type' => 'credit', 'amount' => $final_data['shipping_cost']]; }
+        if ($tax_amount > 0) {
+            if (empty($tax_payable_id) || get_account_type($db, (int)$tax_payable_id) !== 'liability') {
+                throw new Exception('اربط حساب ضريبة المبيعات قبل الموافقة على طلب خاضع للضريبة.');
+            }
+            $order_entry_items[] = ['account_id' => (int)$tax_payable_id, 'type' => 'credit', 'amount' => $tax_amount];
+        }
         
         create_journal_entry($db, date('Y-m-d'), "إيراد الطلب رقم " . $order_number, $order_entry_items, 'orders', $order_id, $user_id);
         
@@ -515,7 +552,7 @@ try {
                 }
                 create_journal_entry($db, date('Y-m-d'), "تحصيل دفعة للطلب رقم " . $order_number . " (بطريقة " . $final_data['payment_method'] . ")", $payment_entry_items, 'payments', $payment_id, $user_id);
             } else {
-                error_log("Accounting entry for payment failed: Payment receiving account not found for method " . $final_data['payment_method']);
+                throw new Exception('تعذر تحديد حساب استلام الدفعة؛ لم تتم الموافقة على الطلب.');
             }
         }
     }
@@ -579,7 +616,9 @@ try {
     if ($db->inTransaction()) { $db->commit(); }
 
     // Build WhatsApp message and redirect with WA send option (matching rejection flow)
-    $currency_symbol = $approval['currency'] ?? 'USD';
+    $currency_symbol = in_array(strtoupper((string)($approval['currency'] ?? 'YER')), ['YER', 'SAR'], true)
+        ? strtoupper((string)($approval['currency'] ?? 'YER'))
+        : 'YER';
     $wa_message = 'عزيزي ' . ($customer['name'] ?? 'العميل') . '،' . "\n"
         . 'تمت الموافقة على طلبك بنجاح واعتماده برقم: ' . $order_number . "\n"
         . 'إجمالي المبلغ: ' . number_format($final_amount, 2) . ' ' . $currency_symbol . "\n";

@@ -7,6 +7,14 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once '../../config/database.php';
+require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+require_once '../../includes/accounting_functions.php';
+yaman_csrf_require_post();
+if (!hasPermission($_SESSION['user_id'], 'loyalty_cards', 'add')) {
+    http_response_code(403);
+    exit('ليس لديك صلاحية لإصدار بطاقات العملاء.');
+}
 
 $page_title = 'إضافة بطاقة هدية جديدة';
 $error_message = '';
@@ -84,6 +92,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         // Hash password
         $hashed_password = password_hash($card_password, PASSWORD_DEFAULT);
 
+        $db->beginTransaction();
+
         // Insert card
         $stmt = $db->prepare("
             INSERT INTO loyalty_cards 
@@ -139,12 +149,32 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
               ->execute([$promo['id']]);
         }
 
+        // A gift-card sale creates a customer liability. Any complimentary
+        // balance is expensed as a promotion so the entry remains balanced.
+        if ($initial_balance > 0 || $bonus_balance > 0) {
+            $cash_account_id = get_accounting_setting($db, 'default_cash_account_id');
+            $liability_account_id = get_accounting_setting($db, 'default_customer_deposit_liability_id');
+            $bonus_expense_id = get_accounting_setting($db, 'default_sales_discount_id');
+            if (empty($cash_account_id) || empty($liability_account_id) || ($bonus_balance > 0 && empty($bonus_expense_id))) {
+                throw new Exception('اربط حساب الصندوق والتزام أرصدة البطاقات وحساب الخصومات قبل إصدار بطاقة برصيد.');
+            }
+            $items = [];
+            if ($initial_balance > 0) $items[] = ['account_id'=>(int)$cash_account_id, 'type'=>'debit', 'amount'=>$initial_balance];
+            if ($bonus_balance > 0) $items[] = ['account_id'=>(int)$bonus_expense_id, 'type'=>'debit', 'amount'=>$bonus_balance];
+            $items[] = ['account_id'=>(int)$liability_account_id, 'type'=>'credit', 'amount'=>$current_balance];
+            create_journal_entry($db, date('Y-m-d'), 'إصدار بطاقة هدية ' . $card_number, $items, 'loyalty_card_sale', (int)$card_id, (int)$_SESSION['user_id']);
+        }
+
+        $db->commit();
+
         $success_message = 'تم إضافة البطاقة بنجاح!';
         
         // Redirect after 2 seconds
         header("refresh:2;url=view.php?id=$card_id");
 
-    } catch (Exception $e) {
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) $db->rollBack();
+        error_log('Loyalty card creation failed: ' . $e->getMessage());
         $error_message = $e->getMessage();
     }
 }
@@ -198,6 +228,7 @@ include '../../includes/header.php';
 
         <!-- Form -->
         <form method="POST" class="bg-white rounded-xl shadow-lg p-8 space-y-6">
+            <?php echo yaman_csrf_field(); ?>
             
             <!-- Card Information -->
             <div class="border-b border-gray-200 pb-6">

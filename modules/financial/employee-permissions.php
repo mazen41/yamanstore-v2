@@ -13,6 +13,8 @@ require_once $root . '/config/database.php';
 
 // Include permission check functions
 require_once $root . '/includes/check_permissions.php';
+require_once $root . '/includes/csrf.php';
+yaman_csrf_require_post();
 
 // Initial check for overall access to this page
 // User must have 'manage_permissions' on the 'employees' module to access this page.
@@ -304,6 +306,7 @@ include $root . '/includes/header.php';
                     </div>
                     
                     <form method="POST" id="permForm" class="p-4 sm:p-6">
+                        <?= yaman_csrf_field() ?>
                         <input type="hidden" name="action" value="update_permissions">
                         <input type="hidden" name="user_id" value="<?= $selected_user_id ?>">
                         

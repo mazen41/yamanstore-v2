@@ -29,6 +29,13 @@ if (!isset($_SESSION['user_id'])) {
 
 require_once '../../config/database.php';
 require_once '../../includes/accounting_functions.php';
+require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
+if (!hasPermission($_SESSION['user_id'], 'payments', 'add')) {
+    http_response_code(403);
+    exit('ليس لديك صلاحية لإضافة الدفعات.');
+}
 
 $page_title = 'إضافة دفعة جديدة';
 $error_message = '';
@@ -182,7 +189,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $payment_customer_id = $customer_id; // Use the already determined customer ID
 
     $payment_invoice_id = isset($_POST['invoice_id']) ? intval($_POST['invoice_id']) : 0;
-    $amount = isset($_POST['amount']) ? abs(floatval($_POST['amount'])) : 0; // Ensure amount is positive
+    $amount = isset($_POST['amount']) && is_numeric($_POST['amount']) ? (float)$_POST['amount'] : 0;
     $currency = 'YER'; // Hardcoded currency for now
     $payment_method = trim($_POST['payment_method'] ?? 'cash');
     $bank_account_id = ($payment_method === 'transfer' && isset($_POST['bank_account_id'])) ? intval($_POST['bank_account_id']) : null;
@@ -232,6 +239,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         */
         elseif ($amount > $card_data['current_balance']) {
             $error_message = 'المبلغ المدفوع ('. number_format($amount, 2) .') يتجاوز الرصيد المتاح في البطاقة ('. number_format($card_data['current_balance'], 2) .').';
+        } elseif ((int)$card_data['customer_id'] !== $payment_customer_id) {
+            $error_message = 'بطاقة العميل لا تخص العميل المحدد للدفعة.';
         } else {
             // Card found and valid, store its ID for the payment record
             $customer_card_id = $card_data['id'];
@@ -248,6 +257,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $error_message = 'الفاتورة المحددة غير موجودة.';
         } elseif ($chk_inv['customer_id'] != $payment_customer_id) {
              $error_message = 'هذه الدفعة لا تتطابق مع العميل المحدد للفاتورة.';
+        } elseif ($chk_inv['status'] === 'cancelled') {
+            $error_message = 'لا يمكن تسجيل دفعة على فاتورة ملغاة.';
         } else {
             $real_total = (float)($chk_inv['total_amount'] ?? 0);
             $pd_stmt = $db->prepare("SELECT SUM(amount) FROM customer_payments WHERE invoice_id = ?");
@@ -255,7 +266,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $real_paid = (float)($pd_stmt->fetchColumn() ?? 0);
             $current_remaining = $real_total - $real_paid;
 
-            // No strict overpayment check for now as per previous instructions.
+            if ($current_remaining <= 0 || $amount - $current_remaining > 0.009) {
+                $error_message = 'مبلغ الدفعة يتجاوز المبلغ المتبقي على الفاتورة (' . number_format(max(0, $current_remaining), 2) . ').';
+            }
         }
     }
 
@@ -263,6 +276,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (empty($error_message)) {
         try {
             $db->beginTransaction();
+
+            // Recheck invoice balance while holding its row lock so simultaneous
+            // payment requests cannot both collect the same remaining amount.
+            if ($payment_invoice_id > 0) {
+                $locked_invoice_stmt = $db->prepare("SELECT total_amount, customer_id, status FROM customer_invoices WHERE id = ? FOR UPDATE");
+                $locked_invoice_stmt->execute([$payment_invoice_id]);
+                $locked_invoice = $locked_invoice_stmt->fetch(PDO::FETCH_ASSOC);
+                if (!$locked_invoice || (int)$locked_invoice['customer_id'] !== $payment_customer_id || $locked_invoice['status'] === 'cancelled') {
+                    throw new Exception('الفاتورة المحددة غير موجودة أو لا تخص هذا العميل.');
+                }
+                $locked_paid_stmt = $db->prepare("SELECT COALESCE(SUM(amount), 0) FROM customer_payments WHERE invoice_id = ?");
+                $locked_paid_stmt->execute([$payment_invoice_id]);
+                $locked_remaining = (float)$locked_invoice['total_amount'] - (float)$locked_paid_stmt->fetchColumn();
+                if ($locked_remaining <= 0 || $amount - $locked_remaining > 0.009) {
+                    throw new Exception('مبلغ الدفعة يتجاوز المبلغ المتبقي على الفاتورة (' . number_format(max(0, $locked_remaining), 2) . ').');
+                }
+            }
 
             // Handle Receipt Image Upload
             $receipt_path_for_db = null;
@@ -319,8 +349,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             // NEW: Update Customer Card Balance and Log Transaction
             if ($payment_method === 'customer_card' && !empty($customer_card_id)) {
                 // DECREASE CARD BALANCE HERE!
-                $db->prepare("UPDATE customer_cards SET current_balance = current_balance - ? WHERE id = ?")
-                   ->execute([$amount, $customer_card_id]);
+                $card_debit = $db->prepare("UPDATE customer_cards SET current_balance = current_balance - ? WHERE id = ? AND status = 'active' AND current_balance >= ?");
+                $card_debit->execute([$amount, $customer_card_id, $amount]);
+                if ($card_debit->rowCount() !== 1) {
+                    throw new Exception('رصيد بطاقة العميل لم يعد كافياً لإتمام الدفعة.');
+                }
                 
                 // Log card transaction
                 $db->prepare("INSERT INTO customer_card_transactions (card_id, transaction_type, amount, description, reference_id, created_by) VALUES (?, 'spend', ?, ?, ?, ?)")
@@ -381,11 +414,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             // Update Bank/Cash Account Balance
             if ($payment_method === 'transfer' && !empty($bank_account_id)) {
-                $db->prepare("UPDATE bank_accounts SET current_balance = COALESCE(current_balance, 0) + ? WHERE id = ?")
-                   ->execute([$amount, $bank_account_id]);
+                $bank_lock = $db->prepare('SELECT current_balance, currency FROM bank_accounts WHERE id = ? AND is_active = 1 FOR UPDATE');
+                $bank_lock->execute([$bank_account_id]);
+                $bank_before = $bank_lock->fetch(PDO::FETCH_ASSOC);
+                if (!$bank_before || strtoupper((string)$bank_before['currency']) !== $currency) throw new Exception('عملة الدفعة لا تطابق عملة الحساب البنكي.');
+                $bank_after = (float)$bank_before['current_balance'] + $amount;
+                $db->prepare('UPDATE bank_accounts SET current_balance = ? WHERE id = ?')->execute([$bank_after, $bank_account_id]);
+                $db->prepare("INSERT INTO bank_account_transactions (account_id, transaction_type, amount, balance_before, balance_after, description, created_by) VALUES (?, 'deposit', ?, ?, ?, ?, ?)")
+                    ->execute([$bank_account_id, $amount, $bank_before['current_balance'], $bank_after, 'تحصيل دفعة ' . $payment_number, $_SESSION['user_id']]);
             } elseif ($payment_method === 'cash') {
-                $db->prepare("UPDATE bank_accounts SET current_balance = COALESCE(current_balance, 0) + ? WHERE bank_name = 'الصندوق'")
-                   ->execute([$amount]);
+                $cash_lock = $db->prepare("SELECT id FROM bank_accounts WHERE bank_name = 'الصندوق' AND is_active = 1 ORDER BY id LIMIT 1 FOR UPDATE");
+                $cash_lock->execute();
+                $cash_id = (int)$cash_lock->fetchColumn();
+                if ($cash_id > 0) $db->prepare('UPDATE bank_accounts SET current_balance = COALESCE(current_balance, 0) + ? WHERE id = ?')->execute([$amount, $cash_id]);
+                $db->prepare("INSERT INTO cash_transactions (amount, type, description, created_by) VALUES (?, 'in', ?, ?)")
+                    ->execute([$amount, 'تحصيل دفعة ' . $payment_number, $_SESSION['user_id']]);
             }
             
             // ===================================================================
@@ -452,6 +495,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             } catch (Exception $acc_e) {
                 error_log("Accounting entry failed for Payment ID $new_payment_id: " . $acc_e->getMessage());
+                throw new Exception('تعذر تسجيل القيد المحاسبي للدفعة. راجع إعدادات الحسابات ثم أعد المحاولة.');
             }
             // ===================================================================
             // END: ACCOUNTING LOGIC
@@ -517,6 +561,7 @@ include '../../includes/header.php';
             </div>
 
             <form method="POST" class="p-6" enctype="multipart/form-data">
+                <?php echo yaman_csrf_field(); ?>
                 <!-- Hidden fields for IDs -->
                 <input type="hidden" name="customer_id" value="<?php echo $customer_id; ?>">
                 
@@ -611,7 +656,7 @@ include '../../includes/header.php';
                     <label for="customer_card_number" class="block text-sm font-bold text-gray-700 mb-2">رقم بطاقة العميل <span class="text-red-500">*</span></label>
                     <input type="text" id="customer_card_number" name="customer_card_number" 
                            class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" 
-                           placeholder="أدخل رقم البطاقة هنا" pattern="[0-9]*" inputmode="numeric">
+                           placeholder="أدخل رقم البطاقة هنا" pattern="[A-Za-z0-9-]+" autocomplete="off">
                     <p id="cardBalanceInfo" class="text-sm text-gray-600 mt-2" style="display: none;">الرصيد المتاح: <span class="font-bold text-blue-700"></span></p>
                 </div>
 

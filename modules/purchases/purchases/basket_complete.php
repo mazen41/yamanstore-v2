@@ -169,27 +169,6 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
             $final_total = $base_for_tax + $tax_amount + $shipping_cost;
         }
 
-        // Ensure YER editable columns exist (backward compatible safe extension)
-        $yerColumnsToEnsure = [
-            'sar_amount' => "DECIMAL(15,2) NULL",
-            'yer_exchange_rate' => "DECIMAL(10,4) NULL",
-            'subtotal_amount_yer' => "DECIMAL(15,2) NULL",
-            'shipping_cost_yer' => "DECIMAL(15,2) NULL",
-            'tax_amount_yer' => "DECIMAL(15,2) NULL",
-            'manual_discount_yer' => "DECIMAL(15,2) NULL",
-            'points_discount_yer' => "DECIMAL(15,2) NULL",
-            'club_discount_yer' => "DECIMAL(15,2) NULL",
-            'total_discount_yer' => "DECIMAL(15,2) NULL",
-            'grand_total_yer' => "DECIMAL(15,2) NULL"
-        ];
-        foreach ($yerColumnsToEnsure as $columnName => $columnType) {
-            $checkColStmt = $db->prepare("SHOW COLUMNS FROM purchase_baskets LIKE ?");
-            $checkColStmt->execute([$columnName]);
-            if (!$checkColStmt->fetch()) {
-                $db->exec("ALTER TABLE purchase_baskets ADD COLUMN `{$columnName}` {$columnType}");
-            }
-        }
-
         // Insert basket record - Status is now always 'ordered'
         $status = 'ordered';
         
@@ -256,7 +235,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
             // Get the account IDs from settings
             $purchases_account_id    = get_accounting_setting($db, 'default_purchases_account_id');
             $payable_account_id      = get_accounting_setting($db, 'default_accounts_payable_id');
-            $shipping_expense_id     = get_accounting_setting($db, 'default_purchase_shipping_expense_id');
+            $shipping_expense_id     = get_accounting_setting($db, 'default_purchase_shipping_expense_id') ?: get_accounting_setting($db, 'default_shipping_expense_account_id');
             $purchase_card_asset_id  = get_accounting_setting($db, 'default_purchase_card_asset_id');
 
             // The total value we are liable for or have paid
@@ -277,9 +256,12 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
             
             $entry_items = [
                 ['account_id' => $purchases_account_id, 'type' => 'debit', 'amount' => $subtotal_amount],
-                ['account_id' => $shipping_expense_id, 'type' => 'debit', 'amount' => $shipping_cost],
                 ['account_id' => $credit_account_id, 'type' => 'credit', 'amount' => $total_liability],
             ];
+            if ($shipping_cost > 0) {
+                if (empty($shipping_expense_id)) throw new Exception('اربط حساب مصروف شحن المشتريات قبل حفظ السلة.');
+                $entry_items[] = ['account_id' => $shipping_expense_id, 'type' => 'debit', 'amount' => $shipping_cost];
+            }
 
             create_journal_entry(
                 $db,

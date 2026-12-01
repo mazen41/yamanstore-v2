@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/../../includes/report_access.php';
 /**
  * Reusable Filter Component for All Reports
  * Include this file in any report to add filtering functionality

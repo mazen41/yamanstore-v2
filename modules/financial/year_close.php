@@ -12,6 +12,9 @@ if (!isset($_SESSION['user_id'])) {
 
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+require_once '../../includes/accounting_functions.php';
+require_once '../../includes/financial_calc.php';
 
 $user_id = $_SESSION['user_id'];
 
@@ -35,6 +38,72 @@ $usd_to_yer_rate = 535;
 $sar_to_yer_rate = 142;
 $base_currency   = 'YER';
 
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'close_year') {
+    yaman_csrf_require_post();
+    if (!hasPermission($user_id, 'financial', 'edit')) {
+        http_response_code(403);
+        exit('ليس لديك صلاحية إقفال السنة المالية.');
+    }
+    $post_year = (int)($_POST['year'] ?? 0);
+    try {
+        if ($post_year < 2000 || $post_year >= $current_year) {
+            throw new RuntimeException('يمكن إقفال السنوات السابقة المكتملة فقط.');
+        }
+        $db->beginTransaction();
+        $locked = $db->prepare('SELECT id FROM accounting_period_closures WHERE fiscal_year = ? FOR UPDATE');
+        $locked->execute([$post_year]);
+        if ($locked->fetchColumn()) {
+            throw new RuntimeException('هذه السنة مقفلة بالفعل.');
+        }
+        $retainedId = (int)(get_accounting_setting($db, 'default_retained_earnings_id') ?: 0);
+        if ($retainedId <= 0) {
+            throw new RuntimeException('حدد حساب الأرباح المرحلة من إعدادات الربط المحاسبي أولاً.');
+        }
+        $accountCheck = $db->prepare("SELECT id FROM accounts WHERE id = ? AND is_active = 1 AND type = 'equity'");
+        $accountCheck->execute([$retainedId]);
+        if (!$accountCheck->fetchColumn()) {
+            throw new RuntimeException('حساب الأرباح المرحلة المحدد غير صالح أو ليس حساب حقوق ملكية.');
+        }
+        $from = sprintf('%04d-01-01', $post_year);
+        $to = sprintf('%04d-01-01', $post_year + 1);
+        $balances = $db->prepare("SELECT a.id, a.type, SUM(CASE WHEN jei.type = 'debit' THEN jei.amount ELSE -jei.amount END) AS debit_balance
+            FROM accounts a JOIN journal_entry_items jei ON jei.account_id = a.id JOIN journal_entries je ON je.id = jei.entry_id
+            WHERE a.type IN ('revenue','contra_revenue','expense') AND je.entry_date >= ? AND je.entry_date < ? AND COALESCE(je.source_module,'') <> 'year_close'
+            GROUP BY a.id, a.type HAVING ABS(debit_balance) > 0.005");
+        $balances->execute([$from, $to]);
+        $items = [];
+        $netDebit = 0.0;
+        foreach ($balances->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $balance = (float)$row['debit_balance'];
+            // Clear each account with the opposite side of its actual ledger balance.
+            $amount = abs($balance);
+            if ($amount < 0.005) continue;
+            $closingType = $balance > 0 ? 'credit' : 'debit';
+            $items[] = ['account_id' => (int)$row['id'], 'type' => $closingType, 'amount' => $amount];
+            $netDebit += $closingType === 'debit' ? $amount : -$amount;
+        }
+        if (!$items) {
+            throw new RuntimeException('لا توجد أرصدة إيرادات أو مصروفات لإقفالها في هذه السنة.');
+        }
+        $items[] = ['account_id' => $retainedId, 'type' => $netDebit >= 0 ? 'credit' : 'debit', 'amount' => abs($netDebit)];
+        $entryId = create_journal_entry($db, $post_year . '-12-31', 'إقفال السنة المالية ' . $post_year, $items, 'year_close', $post_year, (int)$user_id);
+        $lockInsert = $db->prepare('INSERT INTO accounting_period_closures (fiscal_year, close_date, closed_by, journal_entry_id) VALUES (?, ?, ?, ?)');
+        $lockInsert->execute([$post_year, $post_year . '-12-31', $user_id, $entryId]);
+        $summary = fy_summary($db, $post_year, $usd_to_yer_rate, $sar_to_yer_rate, $base_currency);
+        $fy = $db->prepare("INSERT INTO fiscal_years (year,is_closed,closed_by,closed_at,total_orders,total_revenue,total_collected,total_expenses,net_profit,carry_customers,carry_amount)
+            VALUES (?,1,?,NOW(),?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE is_closed=1,closed_by=VALUES(closed_by),closed_at=NOW(),total_orders=VALUES(total_orders),total_revenue=VALUES(total_revenue),total_collected=VALUES(total_collected),total_expenses=VALUES(total_expenses),net_profit=VALUES(net_profit),carry_customers=VALUES(carry_customers),carry_amount=VALUES(carry_amount)");
+        $fy->execute([$post_year,$user_id,$summary['total_orders'],$summary['total_revenue'],$summary['collected'],$summary['expenses'],$summary['net_profit'],$summary['carry_customers'],$summary['carry_amount']]);
+        $db->commit();
+        header('Location: year_close.php?year=' . $post_year . '&closed=1');
+        exit;
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) $db->rollBack();
+        error_log('year_close close action: ' . $e->getMessage());
+        $message = ['type' => 'error', 'text' => $e instanceof RuntimeException ? $e->getMessage() : 'تعذر إقفال السنة. راجع سجل الأخطاء.'];
+    }
+}
+if (isset($_GET['closed'])) $message = ['type' => 'success', 'text' => 'تم إقفال السنة المالية وإنشاء قيد الإقفال.'];
+
 // Check if user is admin (for permissions/info display)
 $is_admin = false;
 try {
@@ -43,28 +112,6 @@ try {
     $is_admin = ((int)$admin_stmt->fetchColumn() === 1);
 } catch (PDOException $e) {
     error_log('year_close admin check: ' . $e->getMessage());
-}
-
-// Create the table BEFORE any transaction (DDL causes an implicit commit in MySQL)
-try {
-    $db->exec("CREATE TABLE IF NOT EXISTS fiscal_years (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        year INT NOT NULL UNIQUE,
-        is_closed TINYINT(1) DEFAULT 0,
-        closed_by INT NULL,
-        closed_at TIMESTAMP NULL DEFAULT NULL,
-        total_orders INT DEFAULT 0,
-        total_revenue DECIMAL(15,2) DEFAULT 0,
-        total_collected DECIMAL(15,2) DEFAULT 0,
-        total_expenses DECIMAL(15,2) DEFAULT 0,
-        net_profit DECIMAL(15,2) DEFAULT 0,
-        carry_customers INT DEFAULT 0,
-        carry_amount DECIMAL(15,2) DEFAULT 0,
-        notes TEXT NULL
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
-} catch (PDOException $e) {
-    error_log('year_close create table: ' . $e->getMessage());
-    $message = ['type' => 'error', 'text' => 'تعذر تجهيز جدول السنوات المالية.'];
 }
 
 /**
@@ -92,26 +139,9 @@ function fy_summary(PDO $db, int $year, float $usd_rate, float $sar_rate, string
     $p->execute([$from, $to]);
     $collected = (float)$p->fetchColumn();
 
-    $e = $db->prepare("
-        SELECT COALESCE(SUM(
-            CASE
-                WHEN currency = :base_currency THEN amount
-                WHEN currency = 'USD' THEN amount * :usd_rate
-                WHEN currency = 'SAR' THEN amount * :sar_rate
-                ELSE amount
-            END
-        ), 0)
-        FROM expenses
-        WHERE expense_date >= :from_date AND expense_date < :to_date AND status = 'approved'
-    ");
-    $e->execute([
-        ':base_currency' => $base_currency,
-        ':usd_rate'      => $usd_rate,
-        ':sar_rate'      => $sar_rate,
-        ':from_date'     => $from,
-        ':to_date'       => $to,
-    ]);
-    $expenses = (float)$e->fetchColumn();
+    $period_to = date('Y-m-d', strtotime($to . ' -1 day'));
+    $ledger_revenue = calcOrdersRevenue($db, $from, $period_to);
+    $ledger_expenses = calcApprovedExpenses($db, $from, $period_to);
 
     $b = $db->prepare("
         SELECT c.id, c.name, c.phone, SUM(co.final_amount - co.paid_amount) AS remaining
@@ -127,11 +157,11 @@ function fy_summary(PDO $db, int $year, float $usd_rate, float $sar_rate, string
 
     return [
         'total_orders'    => (int)$orders['total_orders'],
-        'total_revenue'   => (float)$orders['total_revenue'],
+        'total_revenue'   => $ledger_revenue,
         'total_remaining' => (float)$orders['total_remaining'],
         'collected'       => $collected,
-        'expenses'        => $expenses,
-        'net_profit'      => $collected - $expenses,
+        'expenses'        => $ledger_expenses,
+        'net_profit'      => $ledger_revenue - $ledger_expenses,
         'balances'        => $balances,
         'carry_customers' => count($balances),
         'carry_amount'    => (float)array_sum(array_column($balances, 'remaining')),
@@ -166,7 +196,7 @@ include '../../includes/header.php';
             <i class="fas fa-calendar-check"></i>
             <?php echo $page_title; ?>
         </h1>
-        <p class="text-purple-100 text-sm sm:text-base opacity-90">مراجعة تفاصيل وملخص السنة المالية (صفحة للعرض والمراجعة فقط)</p>
+    <p class="text-purple-100 text-sm sm:text-base opacity-90">مراجعة الملخص وإقفال سنة مالية مكتملة.</p>
     </div>
 
     <?php if ($message): ?>
@@ -269,11 +299,17 @@ include '../../includes/header.php';
     </div>
     <?php endif; ?>
 
-    <!-- Read-only Notice -->
-    <div class="bg-gray-50 border border-gray-200 rounded-xl p-4 text-center text-sm text-gray-600">
-        <i class="fas fa-info-circle ml-1 text-gray-500"></i>
-        هذه الصفحة مخصصة لعرض واستعراض تفاصيل وملخص السنة المالية والأرصدة المرحّلة للقراءة فقط.
-    </div>
+    <?php if (!$already_closed && $selected_year < $current_year && hasPermission($user_id, 'financial', 'edit')): ?>
+    <form method="POST" class="bg-red-50 border border-red-200 rounded-xl p-4 text-center" onsubmit="return confirm('سيتم إنشاء قيد إقفال وقفل جميع القيود حتى نهاية السنة. هل تريد المتابعة؟');">
+        <?php echo yaman_csrf_field(); ?>
+        <input type="hidden" name="action" value="close_year">
+        <input type="hidden" name="year" value="<?php echo $selected_year; ?>">
+        <button type="submit" class="bg-red-700 text-white rounded-lg px-5 py-2 font-bold"><i class="fas fa-lock ml-1"></i> إقفال السنة المالية <?php echo $selected_year; ?></button>
+        <p class="text-xs text-red-800 mt-2">الإقفال نهائي ويمنع إضافة قيود بتاريخ 31 ديسمبر أو قبله.</p>
+    </form>
+    <?php else: ?>
+    <div class="bg-gray-50 border border-gray-200 rounded-xl p-4 text-center text-sm text-gray-600"><i class="fas fa-info-circle ml-1"></i> لا يمكن إقفال السنة الحالية أو سنة سبق إقفالها.</div>
+    <?php endif; ?>
 </div>
 
 <?php include '../../includes/footer.php'; ?>

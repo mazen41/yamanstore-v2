@@ -1,13 +1,13 @@
 <?php
-error_reporting(E_ALL);
-ini_set('display_errors', 1);
-ini_set('display_startup_errors', 1);
+ini_set('display_errors', 0);
+ini_set('display_startup_errors', 0);
 
 session_start();
+require_once __DIR__ . '/../../includes/report_access.php';
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
 
-// ── Debug: ensure PDO throws visible exceptions ──
+// Keep database failures in the server log rather than exposing internals.
 $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
 
 $user_id = $_SESSION['user_id'] ?? 0;
@@ -351,7 +351,11 @@ include '../../includes/header.php';
     .cs-table-wrap, .cs-table-wrap > div { overflow: visible !important; }
     .cs-table { width:100%; table-layout:fixed; }
     .cs-table th, .cs-table td { padding:4px 3px !important; overflow-wrap:anywhere; }
-    .cs-table tr { break-inside: avoid; page-break-inside: avoid; }
+    .cs-table tr { break-inside: auto; page-break-inside: auto; }
+    .cs-table thead { display: table-header-group; }
+    .cs-table tfoot { display: table-footer-group; }
+    .cs-table, .cs-table-wrap { break-before: auto !important; page-break-before: auto !important; }
+    aside, .sidebar, #sidebar, #mainSidebar, .sidebar-container { display:none !important; }
 
     /* Force dark header colors to print */
     .cs-table thead tr.hd-row-1 th {

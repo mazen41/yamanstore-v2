@@ -7,6 +7,11 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once '../../config/database.php';
+require_once '../../includes/check_permissions.php';
+if (!hasPermission($_SESSION['user_id'], 'purchase_cards', 'view')) {
+    http_response_code(403);
+    exit('ليس لديك صلاحية لعرض حركات بطاقات الشراء.');
+}
 
 $page_title = 'تقارير البطاقة';
 $card_id = intval($_GET['id'] ?? 0);

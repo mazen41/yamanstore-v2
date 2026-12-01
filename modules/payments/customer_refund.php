@@ -6,6 +6,7 @@ if (!isset($_SESSION['user_id'])) {
     exit();
 }
 require_once '../../config/database.php';
+require_once '../../includes/check_permissions.php';
 require_once '../../includes/customer_refund_helpers.php';
 require_once '../../includes/customer_refund_save.php';
 
@@ -14,6 +15,7 @@ if (empty($_SESSION['csrf_token'])) {
 }
 $csrf_token = $_SESSION['csrf_token'];
 $user_id = (int)$_SESSION['user_id'];
+if (!hasPermission($user_id, 'payments', 'add')) { http_response_code(403); exit('ليس لديك صلاحية تسجيل رد المبالغ.'); }
 $error = '';
 
 // ---------- SAVE (POST only) ----------

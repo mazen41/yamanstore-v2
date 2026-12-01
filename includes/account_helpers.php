@@ -79,14 +79,22 @@ function getChartAccountBalance(PDO $db, int $account_id, string $type): float
  * True once the nullable bank_accounts.chart_account_id column exists (P3 migration run).
  * Until then the code behaves as if no bank is linked.
  */
+function bankChartLinkColumn(PDO $db): ?string
+{
+    static $column = null;
+    static $checked = false;
+    if (!$checked) {
+        $stmt = $db->query("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'bank_accounts' AND COLUMN_NAME IN ('chart_account_id', 'account_id') ORDER BY FIELD(COLUMN_NAME, 'chart_account_id', 'account_id') LIMIT 1");
+        $found = $stmt->fetchColumn();
+        $column = $found ? (string)$found : null;
+        $checked = true;
+    }
+    return $column;
+}
+
 function bankChartLinkColumnExists(PDO $db): bool
 {
-    static $exists = null;
-    if ($exists === null) {
-        $stmt = $db->query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'bank_accounts' AND COLUMN_NAME = 'chart_account_id'");
-        $exists = (int)$stmt->fetchColumn() > 0;
-    }
-    return $exists;
+    return bankChartLinkColumn($db) !== null;
 }
 
 /**
@@ -108,13 +116,17 @@ function fallbackBankChartAccountId(PDO $db): int
  */
 function resolveBankChartAccountId(PDO $db, int $bank_id): int
 {
-    if (bankChartLinkColumnExists($db)) {
-        $stmt = $db->prepare("SELECT chart_account_id FROM bank_accounts WHERE id = ?");
-        $stmt->execute([$bank_id]);
-        $linked = $stmt->fetchColumn();
-        if ($linked) {
-            return (int)$linked;
-        }
-    }
+    $linked = getLinkedBankChartAccountId($db, $bank_id);
+    if ($linked !== null) return $linked;
     return fallbackBankChartAccountId($db);
+}
+
+function getLinkedBankChartAccountId(PDO $db, int $bank_id): ?int
+{
+    $column = bankChartLinkColumn($db);
+    if ($column === null) return null;
+    $stmt = $db->prepare("SELECT `$column` FROM bank_accounts WHERE id = ?");
+    $stmt->execute([$bank_id]);
+    $linked = $stmt->fetchColumn();
+    return $linked ? (int)$linked : null;
 }

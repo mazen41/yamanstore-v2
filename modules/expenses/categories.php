@@ -7,14 +7,18 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once '../../config/database.php';
+require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
+if (!hasPermission($_SESSION['user_id'], 'expenses', 'edit')) { http_response_code(403); exit('ليس لديك صلاحية تعديل فئات المصروفات.'); }
 
 $page_title = 'إدارة فئات المصروفات';
 
 // Handle delete
-if (isset($_GET['action']) && $_GET['action'] == 'delete' && isset($_GET['id'])) {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['deactivate_id'])) {
     try {
         $stmt = $db->prepare("UPDATE expense_categories SET is_active = 0 WHERE id = ?");
-        $stmt->execute([$_GET['id']]);
+        $stmt->execute([(int)$_POST['deactivate_id']]);
         $success_message = 'تم حذف الفئة بنجاح';
     } catch (PDOException $e) {
         $error_message = 'حدث خطأ أثناء الحذف';
@@ -113,6 +117,7 @@ include '../../includes/header.php';
                     </h3>
                     
                     <form method="POST" class="space-y-4">
+                        <?php echo yaman_csrf_field(); ?>
                         <?php if ($edit_category): ?>
                             <input type="hidden" name="id" value="<?php echo $edit_category['id']; ?>">
                         <?php endif; ?>
@@ -212,12 +217,11 @@ include '../../includes/header.php';
                                         <i class="fas fa-edit ml-1"></i>
                                         تعديل
                                     </a>
-                                    <a href="?action=delete&id=<?php echo $cat['id']; ?>" 
-                                       onclick="return confirm('هل أنت متأكد من الحذف؟')"
-                                       class="flex-1 bg-red-500 text-white px-4 py-2 rounded-lg text-center hover:bg-red-600">
-                                        <i class="fas fa-trash ml-1"></i>
-                                        حذف
-                                    </a>
+                                    <form method="POST" class="flex-1" onsubmit="return confirm('هل تريد تعطيل هذه الفئة؟');">
+                                        <?php echo yaman_csrf_field(); ?>
+                                        <input type="hidden" name="deactivate_id" value="<?php echo (int)$cat['id']; ?>">
+                                        <button type="submit" class="w-full bg-red-500 text-white px-4 py-2 rounded-lg hover:bg-red-600"><i class="fas fa-ban ml-1"></i> تعطيل</button>
+                                    </form>
                                 </div>
                             </div>
                         <?php endforeach; ?>

@@ -6,13 +6,18 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once '../../config/database.php';
-// يمكنك إضافة التحقق من الصلاحيات هنا إذا أردت
-// require_once '../../includes/check_permissions.php';
+require_once '../../includes/check_permissions.php';
+if (!hasPermission($_SESSION['user_id'], 'financial', 'view')) {
+    http_response_code(403);
+    exit('ليس لديك صلاحية لعرض ميزان المراجعة.');
+}
 
 $page_title = 'ميزان المراجعة';
 
 // تحديد التاريخ. إذا لم يتم توفيره، استخدم تاريخ اليوم
 $report_date = $_GET['report_date'] ?? date('Y-m-d');
+$parsed_report_date = DateTime::createFromFormat('!Y-m-d', $report_date);
+if (!$parsed_report_date || $parsed_report_date->format('Y-m-d') !== $report_date) $report_date = date('Y-m-d');
 
 $accounts_balances = [];
 $total_debit = 0;
@@ -26,14 +31,12 @@ try {
         SELECT 
             a.code,
             a.name,
-            COALESCE(SUM(CASE WHEN jei.type = 'debit' THEN jei.amount ELSE 0 END), 0) as total_debit,
-            COALESCE(SUM(CASE WHEN jei.type = 'credit' THEN jei.amount ELSE 0 END), 0) as total_credit
+            COALESCE(SUM(CASE WHEN je.id IS NOT NULL AND jei.type = 'debit' THEN jei.amount ELSE 0 END), 0) as total_debit,
+            COALESCE(SUM(CASE WHEN je.id IS NOT NULL AND jei.type = 'credit' THEN jei.amount ELSE 0 END), 0) as total_credit
         FROM 
             accounts a
-        LEFT JOIN 
-            journal_entry_items jei ON a.id = jei.account_id
-        LEFT JOIN
-            journal_entries je ON jei.entry_id = je.id AND je.entry_date <= :report_date
+        LEFT JOIN journal_entry_items jei ON a.id = jei.account_id
+        LEFT JOIN journal_entries je ON jei.entry_id = je.id AND je.entry_date <= :report_date
         WHERE a.is_active = 1
         GROUP BY 
             a.id, a.code, a.name

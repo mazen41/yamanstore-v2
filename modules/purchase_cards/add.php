@@ -7,6 +7,9 @@ if (!isset($_SESSION['user_id'])) {
 
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+require_once '../../includes/accounting_functions.php';
+yaman_csrf_require_post();
 
 // Check permission
 if (!hasPermission($_SESSION['user_id'], 'purchase_cards', 'add')) {
@@ -68,6 +71,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             // - initial_balance     = الرصيد المتاح للشراء
             // - purchase_amount     = 0 (يتم تحديثه عند استخدام البطاقة في الشراء)
             // - balance             = initial_balance (الرصيد الحالي، يتناقص مع كل عملية شراء)
+            $db->beginTransaction();
             $stmt = $db->prepare("INSERT INTO purchase_cards (card_number, card_name, card_purchase_amount, initial_balance, purchase_amount, balance, created_at) VALUES (?, ?, ?, ?, 0, ?, NOW())");
             $stmt->execute([
                 $card_number,
@@ -76,6 +80,31 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 $initial_balance_value,
                 $initial_balance_value
             ]);
+            $card_id = (int)$db->lastInsertId();
+
+            $asset_id = (int)(get_accounting_setting($db, 'default_purchase_card_asset_id') ?: 0);
+            $cash_id = (int)(get_accounting_setting($db, 'default_cash_account_id') ?: 0);
+            if (!$asset_id || get_account_type($db, $asset_id) !== 'asset' || !$cash_id || get_account_type($db, $cash_id) !== 'asset') {
+                throw new Exception('اربط حساب أصل بطاقات الشراء وحساب الصندوق قبل إنشاء البطاقة.');
+            }
+            $lines = [];
+            if ($initial_balance_value > 0) {
+                $lines[] = ['account_id' => $asset_id, 'type' => 'debit', 'amount' => $initial_balance_value];
+            }
+            if ($initial_balance_value > $card_purchase_amount_value) {
+                $rebate = $db->query("SELECT id FROM accounts WHERE code = '4900' AND type = 'revenue' AND is_active = 1 LIMIT 1")->fetchColumn();
+                if (!$rebate) throw new Exception('حساب رصيد المكافأة 4900 غير موجود. طبّق ترحيل الحسابات الافتراضية.');
+                $lines[] = ['account_id' => (int)$rebate, 'type' => 'credit', 'amount' => $initial_balance_value - $card_purchase_amount_value];
+            } elseif ($card_purchase_amount_value > $initial_balance_value) {
+                $fee = $db->query("SELECT id FROM accounts WHERE code = '5300' AND type = 'expense' AND is_active = 1 LIMIT 1")->fetchColumn();
+                if (!$fee) throw new Exception('حساب رسوم بطاقات الشراء 5300 غير موجود. طبّق ترحيل الحسابات الافتراضية.');
+                $lines[] = ['account_id' => (int)$fee, 'type' => 'debit', 'amount' => $card_purchase_amount_value - $initial_balance_value];
+            }
+            if ($card_purchase_amount_value > 0) {
+                $lines[] = ['account_id' => $cash_id, 'type' => 'credit', 'amount' => $card_purchase_amount_value];
+            }
+            create_journal_entry($db, date('Y-m-d'), 'شراء بطاقة مشتريات ' . $card_number, $lines, 'purchase_card', $card_id, (int)$_SESSION['user_id']);
+            $db->commit();
 
             $success_message = 'تم إضافة البطاقة بنجاح';
 
@@ -85,7 +114,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             $card_purchase_amount = '';
             $initial_balance = '';
         } catch (PDOException $e) {
-            $error_message = 'حدث خطأ أثناء حفظ البطاقة: ' . $e->getMessage();
+            if ($db->inTransaction()) $db->rollBack();
+            error_log('Purchase card creation failed: ' . $e->getMessage());
+            $error_message = 'تعذر إنشاء البطاقة وتسجيل القيد المحاسبي.';
+        } catch (Throwable $e) {
+            if ($db->inTransaction()) $db->rollBack();
+            error_log('Purchase card creation failed: ' . $e->getMessage());
+            $error_message = $e instanceof Exception ? $e->getMessage() : 'تعذر إنشاء البطاقة.';
         }
     }
 }
@@ -110,6 +145,7 @@ include '../../includes/header.php';
         <?php endif; ?>
 
         <form method="POST" class="space-y-6">
+            <?php echo yaman_csrf_field(); ?>
             <!-- Card Number -->
             <div>
                 <label class="block text-sm font-medium text-gray-700 mb-2">رقم البطاقة <span class="text-red-500">*</span></label>

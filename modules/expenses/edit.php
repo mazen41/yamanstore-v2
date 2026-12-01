@@ -8,6 +8,8 @@ if (!isset($_SESSION['user_id'])) {
 
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
 
 // Permission guard
 if (!hasPermission($_SESSION['user_id'], 'expenses', 'edit')) {
@@ -145,6 +147,7 @@ include '../../includes/header.php';
         <div class="bg-white rounded-2xl shadow-lg overflow-hidden">
             <div class="p-6 sm:p-8">
                 <form method="POST" action="" class="space-y-6">
+                    <?php echo yaman_csrf_field(); ?>
                     <!-- Date & Category -->
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
                         <div>

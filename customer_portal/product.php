@@ -46,7 +46,7 @@ try {
     $images = $img_stmt->fetchAll(PDO::FETCH_ASSOC);
 
     // Fetch Attributes & Colors (Specific to this product's variants)
-    $stmt_colors = $db->prepare("SELECT DISTINCT c.id, c.name, c.hex_code 
+    $stmt_colors = $db->prepare("SELECT DISTINCT c.id, c.name, c.hex_code, c.display_order
                                  FROM product_variants pv 
                                  JOIN colors c ON pv.color_id = c.id 
                                  WHERE pv.product_id = ? AND pv.is_active = 1 

@@ -6,13 +6,16 @@ if (!isset($_SESSION['user_id'])) {
     exit();
 }
 
-// Check if user is admin
-if ($_SESSION['role'] !== 'admin') {
-    header('Location: ../../index.php');
-    exit();
-}
-
 require_once '../../config/database.php';
+require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
+
+// Settings are restricted to database administrators, not a session role label.
+if (!isUserAdmin($_SESSION['user_id'], $db)) {
+    http_response_code(403);
+    exit('إعدادات النظام متاحة لمدير النظام فقط.');
+}
 
 $page_title = 'إعدادات النظام';
 
@@ -23,6 +26,8 @@ $error_message = '';
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     try {
         $settings = $_POST['settings'] ?? [];
+        unset($settings['base_currency']);
+        $settings['currency'] = 'ريال يمني';
         
         foreach ($settings as $key => $value) {
             $stmt = $db->prepare("
@@ -32,6 +37,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             ");
             $stmt->execute([$key, $value]);
         }
+        $base_stmt = $db->prepare("INSERT INTO system_settings (setting_key, setting_value) VALUES ('base_currency', 'YER') ON DUPLICATE KEY UPDATE setting_value = 'YER'");
+        $base_stmt->execute();
         
         $success_message = 'تم حفظ الإعدادات بنجاح';
     } catch (PDOException $e) {
@@ -86,6 +93,7 @@ include '../../includes/header.php';
         <?php endif; ?>
 
         <form id="settingsForm" method="POST" class="space-y-6">
+            <?php echo yaman_csrf_field(); ?>
             
             <!-- Company Information -->
             <div class="bg-white shadow rounded-lg">
@@ -168,16 +176,7 @@ include '../../includes/header.php';
                     <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
                         <div>
                             <label class="block text-sm font-medium text-gray-700 mb-2">العملة الأساسية</label>
-                            <select 
-                                name="settings[currency]" 
-                                class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-gray-500 focus:border-transparent"
-                            >
-                                <option value="ريال سعودي" <?php echo ($current_settings['currency'] ?? '') == 'ريال سعودي' ? 'selected' : ''; ?>>ريال سعودي</option>
-                                <option value="ريال يمني" <?php echo ($current_settings['currency'] ?? '') == 'ريال يمني' ? 'selected' : ''; ?>>ريال يمني</option>
-                                <option value="درهم إماراتي" <?php echo ($current_settings['currency'] ?? '') == 'درهم إماراتي' ? 'selected' : ''; ?>>درهم إماراتي</option>
-                                <option value="دينار كويتي" <?php echo ($current_settings['currency'] ?? '') == 'دينار كويتي' ? 'selected' : ''; ?>>دينار كويتي</option>
-                                <option value="دولار أمريكي" <?php echo ($current_settings['currency'] ?? '') == 'دولار أمريكي' ? 'selected' : ''; ?>>دولار أمريكي</option>
-                            </select>
+                            <div class="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-50 font-semibold">ريال يمني (YER)</div>
                         </div>
                         
                         <div>
@@ -239,6 +238,7 @@ include '../../includes/header.php';
                                 name="settings[timezone]" 
                                 class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-gray-500 focus:border-transparent"
                             >
+                                <option value="Asia/Aden" <?php echo ($current_settings['timezone'] ?? '') == 'Asia/Aden' ? 'selected' : ''; ?>>عدن (UTC+3)</option>
                                 <option value="Asia/Riyadh" <?php echo ($current_settings['timezone'] ?? '') == 'Asia/Riyadh' ? 'selected' : ''; ?>>الرياض (UTC+3)</option>
                                 <option value="Asia/Dubai" <?php echo ($current_settings['timezone'] ?? '') == 'Asia/Dubai' ? 'selected' : ''; ?>>دبي (UTC+4)</option>
                                 <option value="Asia/Kuwait" <?php echo ($current_settings['timezone'] ?? '') == 'Asia/Kuwait' ? 'selected' : ''; ?>>الكويت (UTC+3)</option>

@@ -1,4 +1,9 @@
 <?php
+// Legacy endpoint writes to the retired payment path without current invoice,
+// permission, and journal controls. There are no in-app callers.
+http_response_code(410);
+exit('مسار الدفعات القديم غير متاح. استخدم صفحة الدفعات المعتمدة.');
+
 session_start();
 if (!isset($_SESSION['user_id'])) {
     header('Location: ../../login.php');

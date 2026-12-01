@@ -12,9 +12,8 @@
  * - FIX: Compares products using unique ID instead of product name string to prevent false additions/deletions.
  */
 
-ini_set('display_errors', 1);
-ini_set('display_startup_errors', 1);
-error_reporting(E_ALL);
+ini_set('display_errors', 0);
+ini_set('display_startup_errors', 0);
 
 session_start();
 
@@ -26,6 +25,16 @@ if (!isset($_SESSION['user_id'])) {
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/accounting_functions.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
+
+$configured_tax_rate = 0.0;
+try {
+    $tax_rate_stmt = $db->query("SELECT setting_value FROM system_settings WHERE setting_key = 'tax_rate' LIMIT 1");
+    $configured_tax_rate = max(0.0, min(100.0, (float)$tax_rate_stmt->fetchColumn()));
+} catch (PDOException $e) {
+    error_log('Could not load configured tax rate for order edit: ' . $e->getMessage());
+}
 
 header("Cache-Control: no-cache, must-revalidate");
 header("Pragma: no-cache");
@@ -85,7 +94,9 @@ try {
     $existing_images = $images_stmt->fetchAll(PDO::FETCH_ASSOC);
 
 } catch (PDOException $e) {
-    die('<div style="background:#fee2e2; color:#991b1b; padding:20px; text-align:center; direction:ltr;"><h3>Database Error</h3><p>' . $e->getMessage() . '</p></div>');
+    error_log('Unable to load order edit form: ' . $e->getMessage());
+    http_response_code(500);
+    exit('تعذر تحميل بيانات الطلب حالياً. حاول مرة أخرى أو تواصل مع مدير النظام.');
 }
 
 // ---------------------------------------------------------
@@ -129,18 +140,31 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                 abs($original_damaged_total_check - $posted_damaged_total_check) > 0.001
             );
 
-            $preserve_financial_values = !$manual_override &&
-                                         abs(floatval($order['shipping_cost']) - $shipping_cost) <= 0.001 &&
-                                         abs(floatval($order['additional_discount']) - $additional_discount) <= 0.001 &&
-                                         !$damaged_items_changed;
-
             // --- 1. Calculate New Totals (or preserve original values) ---
-            // Always preserve subtotal from DB - items are never used for calculations
-            $subtotal_amount = floatval($order['subtotal_amount']);
+            // Rebuild the subtotal from the submitted line amounts so edited/added/removed
+            // items cannot leave the order header out of sync with order_items.
+            $subtotal_amount = 0.0;
             $new_total_quantity = 0;
             foreach ($posted_items as $item) {
-                $new_total_quantity += intval($item['quantity'] ?? 0);
+                if (!is_array($item) || !is_numeric($item['quantity'] ?? null) || !is_numeric($item['total'] ?? null)) {
+                    throw new Exception('بيانات المنتج أو الكمية غير صالحة.');
+                }
+                $qty = (int)$item['quantity'];
+                $line_total = round((float)$item['total'], 2);
+                if ($qty < 1 || abs((float)$item['quantity'] - $qty) > 0.000001 || !is_finite($line_total) || $line_total < 0) {
+                    throw new Exception('يجب أن تكون كمية المنتج صحيحة وإجماليه غير سالب.');
+                }
+                $subtotal_amount += $line_total;
+                $new_total_quantity += $qty;
             }
+            $subtotal_amount = round($subtotal_amount, 2);
+            $expected_existing_tax = round(max(0, (float)$order['total_amount'] + (float)$order['shipping_cost']) * ($configured_tax_rate / 100), 2);
+            $preserve_financial_values = !$manual_override &&
+                                         abs($subtotal_amount - floatval($order['subtotal_amount'])) <= 0.001 &&
+                                         abs(floatval($order['shipping_cost']) - $shipping_cost) <= 0.001 &&
+                                         abs(floatval($order['additional_discount']) - $additional_discount) <= 0.001 &&
+                                         abs((float)($order['tax_amount'] ?? 0) - $expected_existing_tax) <= 0.001 &&
+                                         !$damaged_items_changed;
 
             // Calculate damaged total from posted damaged items
             $damaged_total = 0;
@@ -156,6 +180,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                 // Preserve original totals exactly from DB — do NOT recalculate
                 $total_amount = floatval($order['total_amount']);
                 $final_amount = floatval($order['final_amount']);
+                $tax_amount = (float)($order['tax_amount'] ?? 0);
                 $total_discount_for_journal = $calculated_discount + $additional_discount;
             } else {
                 // Recalculate discount and final totals when manual override or financial changes (shipping, additional discount, damaged items)
@@ -194,20 +219,39 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
 
                 // --- Final totals (with optional manual override) ---
                 if ($manual_override) {
-                    $subtotal_amount     = $manual_subtotal > 0 ? $manual_subtotal : $subtotal_amount;
+                    // Manual totals are supported, but the subtotal still reflects the
+                    // saved item rows; any adjustment is represented in the final total.
                     $calculated_discount = $manual_primary_discount;
                     $total_amount        = $manual_total_after_discount > 0
                         ? $manual_total_after_discount
                         : $subtotal_amount - $damaged_total - $calculated_discount - $additional_discount;
-                    $final_amount        = $manual_final_total > 0
-                        ? $manual_final_total
-                        : $total_amount + $shipping_cost;
                 } else {
                     $total_amount = $subtotal_amount - $damaged_total - $calculated_discount - $additional_discount;
-                    $final_amount = $total_amount + $shipping_cost;
+                }
+
+                $taxable_amount = max(0, $total_amount + $shipping_cost);
+                $tax_amount = round($taxable_amount * ($configured_tax_rate / 100), 2);
+                $final_amount = round($taxable_amount + $tax_amount, 2);
+                if ($manual_override && $manual_final_total > 0 && abs($manual_final_total - $final_amount) > 0.01) {
+                    throw new Exception('الإجمالي النهائي اليدوي لا يطابق الإجمالي بعد الضريبة.');
                 }
 
                 $total_discount_for_journal = $calculated_discount + $additional_discount;
+            }
+
+            if (!is_finite($shipping_cost) || $shipping_cost < 0 || !is_finite($additional_discount) || $additional_discount < 0 || $total_amount < -0.009 || $final_amount < -0.009) {
+                throw new Exception('لا يمكن أن تكون تكاليف الشحن أو الخصم سالبة.');
+            }
+            if ($manual_override) {
+                $expectedManualTotal = $subtotal_amount - $damaged_total - $calculated_discount - $additional_discount;
+                if (abs($manual_subtotal - $subtotal_amount) > 0.01 || abs($total_amount - $expectedManualTotal) > 0.01) {
+                    throw new Exception('إجمالي الطلب اليدوي لا يطابق مجموع المنتجات والخصومات والشحن. راجع القيم ثم أعد الحفظ.');
+                }
+            }
+
+            $paid_amount = (float)($order['paid_amount'] ?? 0);
+            if ($final_amount + 0.009 < $paid_amount) {
+                throw new Exception('لا يمكن خفض إجمالي الطلب إلى أقل من المبلغ المحصل. سجّل رد المبلغ الزائد أولاً.');
             }
 
             // --- 2. Update Main Order ---
@@ -215,7 +259,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                 UPDATE customer_orders SET
                     subtotal_amount = ?, automatic_discount_percentage = ?,
                     automatic_discount_amount = ?, discount_amount = ?,
-                    total_amount = ?, final_amount = ?, shipping_cost = ?,
+                    total_amount = ?, tax_amount = ?, final_amount = ?, shipping_cost = ?,
                     additional_discount = ?, notes = ?, status = ?,
                     order_link = ?, additional_link = ?, updated_at = NOW()
                 WHERE id = ?
@@ -226,6 +270,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                 $final_automatic_discount_amount,
                 $calculated_discount,
                 $total_amount,
+                $tax_amount,
                 $final_amount,
                 $shipping_cost,
                 $additional_discount,
@@ -238,9 +283,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
 
             // --- 3. Sync Invoice ---
             if (!$preserve_financial_values) {
-                $invoice_base_amount  = $total_amount;
-                $invoice_tax_amount   = $invoice_base_amount * 0.15;
-                $invoice_total_amount = $invoice_base_amount + $invoice_tax_amount;
+                $invoice_base_amount  = $total_amount + $shipping_cost;
+                $invoice_tax_amount   = $tax_amount;
+                $invoice_total_amount = $final_amount;
                 $db->prepare("UPDATE customer_invoices SET amount = ?, tax_amount = ?, total_amount = ?, updated_at = NOW() WHERE order_id = ?")
                    ->execute([$invoice_base_amount, $invoice_tax_amount, $invoice_total_amount, $order_id]);
             }
@@ -343,14 +388,22 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                 }
             }
 
-            // --- 8. Accounting (delete & recreate) ---
+            // --- 8. Accounting (reverse the prior entry, then post the replacement) ---
             if (!$preserve_financial_values) {
                 try {
-                    delete_journal_entry_by_source($db, 'orders', $order_id);
+                    reverse_latest_journal_entry_by_source(
+                        $db,
+                        'orders',
+                        $order_id,
+                        date('Y-m-d'),
+                        'عكس القيد السابق لتعديل الطلب رقم ' . $order['order_number'],
+                        (int)$_SESSION['user_id']
+                    );
                     $ar_account_id       = get_accounting_setting($db, 'default_accounts_receivable_id');
                     $sales_account_id    = get_accounting_setting($db, 'default_sales_revenue_id');
                     $shipping_account_id = get_accounting_setting($db, 'default_shipping_revenue_id');
                     $discount_account_id = get_accounting_setting($db, 'default_sales_discount_id');
+                    $tax_payable_id      = get_accounting_setting($db, 'default_vat_payable_id');
                     $description         = "تعديل إيراد الطلب رقم " . $order['order_number'];
                     $entry_items = [
                         ['account_id' => $ar_account_id,       'type' => 'debit',  'amount' => $final_amount],
@@ -358,9 +411,18 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                         ['account_id' => $sales_account_id,    'type' => 'credit', 'amount' => $subtotal_amount],
                         ['account_id' => $shipping_account_id, 'type' => 'credit', 'amount' => $shipping_cost],
                     ];
+                    if ($tax_amount > 0) {
+                        if (empty($tax_payable_id) || get_account_type($db, (int)$tax_payable_id) !== 'liability') {
+                            throw new Exception('اربط حساب ضريبة المبيعات قبل تعديل طلب خاضع للضريبة.');
+                        }
+                        $entry_items[] = ['account_id' => (int)$tax_payable_id, 'type' => 'credit', 'amount' => $tax_amount];
+                    }
                     create_journal_entry($db, date('Y-m-d'), $description, $entry_items, 'orders', $order_id, $_SESSION['user_id']);
                 } catch (Exception $acc_e) {
                     error_log("Accounting update failed for Order ID $order_id: " . $acc_e->getMessage());
+                    // Keep the order and its journal entry atomic: never commit
+                    // an edited order after removing its previous journal entry.
+                    throw new Exception('تعذر تحديث القيد المحاسبي للطلب. لم يتم حفظ التعديل.');
                 }
             }
 
@@ -536,6 +598,7 @@ include '../../includes/header.php';
         <?php endif; ?>
 
         <form method="POST" id="editOrderForm" enctype="multipart/form-data">
+            <?php echo yaman_csrf_field(); ?>
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
 
                 <!-- Right Column: Products & Damaged -->
@@ -726,6 +789,14 @@ include '../../includes/header.php';
                                     <div class="input-wrapper">
                                         <span class="currency">ريال</span>
                                         <input type="number" name="shipping_cost" id="shipping_cost_input" step="0.01" class="form-input" value="<?php echo number_format($val_shipping, 2, '.', ''); ?>">
+                                    </div>
+                                </div>
+
+                                <div class="money-input-group">
+                                    <label><span>ضريبة القيمة المضافة (<?php echo number_format($configured_tax_rate, 2); ?>%):</span></label>
+                                    <div class="input-wrapper">
+                                        <span class="currency">ريال</span>
+                                        <input type="number" id="tax_amount_display" readonly class="form-input bg-gray-50 summary-field" value="<?php echo number_format((float)($order['tax_amount'] ?? 0), 2, '.', ''); ?>">
                                     </div>
                                 </div>
 
@@ -979,9 +1050,13 @@ function updateAllTotals() {
     const additionalDiscount = parseFloat(document.getElementById('additional_discount_input').value) || 0;
     const shippingCost       = parseFloat(document.getElementById('shipping_cost_input').value) || 0;
     const totalAfterDeductions = netBase - calculatedDiscount - additionalDiscount;
-    const finalTotal           = totalAfterDeductions + shippingCost;
+    const taxRate = <?php echo json_encode($configured_tax_rate); ?>;
+    const taxableAmount = Math.max(0, totalAfterDeductions + shippingCost);
+    const taxAmount = Math.round(taxableAmount * taxRate) / 100;
+    const finalTotal = taxableAmount + taxAmount;
 
     document.getElementById('total_after_discount').value = totalAfterDeductions.toFixed(2);
+    document.getElementById('tax_amount_display').value = taxAmount.toFixed(2);
     document.getElementById('final_total_display').value  = finalTotal.toFixed(2);
 }
 

@@ -7,6 +7,13 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once '../../config/database.php';
+require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
+if (!hasPermission($_SESSION['user_id'], 'loyalty_cards', 'edit')) {
+    http_response_code(403);
+    exit('ليس لديك صلاحية لتعديل بطاقات العملاء.');
+}
 
 $page_title = 'تعديل بيانات البطاقة';
 $error_message = '';
@@ -122,6 +129,7 @@ include '../../includes/header.php';
         <!-- Edit Form -->
         <div class="bg-white rounded-2xl shadow-lg p-8">
             <form method="POST" action="edit.php?id=<?php echo $card_id; ?>">
+                <?php echo yaman_csrf_field(); ?>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
 
                     <!-- Card Information -->

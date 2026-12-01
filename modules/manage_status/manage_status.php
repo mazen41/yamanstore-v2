@@ -6,8 +6,8 @@
  */
 
 // --- 1. SETUP ---
-ini_set('display_errors', 1);
-ini_set('display_startup_errors', 1);
+ini_set('display_errors', 0);
+ini_set('display_startup_errors', 0);
 error_reporting(E_ALL);
 
 session_start();
@@ -19,6 +19,8 @@ if (!isset($_SESSION['user_id'])) {
 
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
 
 // --- 2. PERMISSIONS ---
 $user_id = $_SESSION['user_id'];
@@ -205,6 +207,7 @@ include '../../includes/header.php';
                                         <?php endif; ?>
                                         <?php if ($can_edit_status): ?>
                                             <form action="delete_status.php" method="POST" onsubmit="return confirm('هل أنت متأكد من حذف هذه الحالة؟ لا يمكن التراجع عن هذا الإجراء.');">
+                                                <?php echo yaman_csrf_field(); ?>
                                                 <input type="hidden" name="id" value="<?php echo $status['id']; ?>">
                                                 <input type="hidden" name="table" value="<?php echo urlencode($table_name); ?>">
                                                 <button type="submit" class="btn btn-danger action-btn"><i class="fas fa-trash-alt"></i> حذف</button>
@@ -244,6 +247,7 @@ include '../../includes/header.php';
                         <?php if ($can_delete_status): ?>
                         <td>
                             <form method="POST" onsubmit="return confirm('هل أنت متأكد من الحذف؟');" style="display:inline;">
+                                <?php echo yaman_csrf_field(); ?>
                                 <input type="hidden" name="shop_status_id" value="<?= $ss['id'] ?>">
                                 <button type="submit" name="delete_shop_status" class="btn btn-danger action-btn"><i class="fas fa-trash-alt"></i> حذف</button>
                             </form>
@@ -260,6 +264,7 @@ include '../../includes/header.php';
         <?php if ($can_add_status): ?>
         <div style="padding:16px;border-top:1px solid #e5e7eb;">
             <form method="POST" style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;">
+                <?php echo yaman_csrf_field(); ?>
                 <div><label style="font-size:12px;font-weight:600;">اسم الحالة</label><br>
                     <input type="text" name="shop_status_name" required class="form-control" style="width:160px;"></div>
                 <div><label style="font-size:12px;font-weight:600;">اللون</label><br>

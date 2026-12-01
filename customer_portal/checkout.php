@@ -1,5 +1,7 @@
 <?php
 session_start();
+require_once __DIR__ . '/../includes/csrf.php';
+yaman_csrf_require_post();
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/portal_helpers.php';
 
@@ -25,6 +27,13 @@ $currency = $customer['currency'] ?? 'YER';
 
 // 2. Fetch Shipping Cost
 $shipping_cost = 0.00;
+$configured_tax_rate = 0.0;
+try {
+    $tax_rate_stmt = $db->query("SELECT setting_value FROM system_settings WHERE setting_key = 'tax_rate' LIMIT 1");
+    $configured_tax_rate = max(0.0, min(100.0, (float)$tax_rate_stmt->fetchColumn()));
+} catch (PDOException $e) {
+    error_log('Could not load portal tax rate: ' . $e->getMessage());
+}
 if (!empty($customer_city)) {
     $ship_stmt = $db->prepare("SELECT shipping_cost FROM cities WHERE name = ? AND is_active = 1 LIMIT 1");
     $ship_stmt->execute([$customer_city]);
@@ -109,8 +118,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_order'])) {
             $total_combined_discount = $total_product_discount + $coupon_discount_amount;
             
             // Final total = (Original subtotal - all discounts + shipping)
-            $final_order_total = ($original_products_subtotal - $total_combined_discount + $shipping_cost);
-            if ($final_order_total < 0) $final_order_total = 0; // Ensure total doesn't go negative
+            $taxable_total = max(0, $original_products_subtotal - $total_combined_discount + $shipping_cost);
+            $tax_amount = round($taxable_total * ($configured_tax_rate / 100), 2);
+            $final_order_total = $taxable_total + $tax_amount;
 
             // Insert into Database (Transaction)
             $db->beginTransaction();
@@ -158,13 +168,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_order'])) {
             $last_order_number = $seq_stmt->fetchColumn();
             $order_number = (string)(((int)$last_order_number) + 1);
 
-            $insert_order = $db->prepare("INSERT INTO shop_orders (order_number, customer_id, subtotal, shipping_fee, discount_amount, total_amount, coupon_code, payment_evidence_url, order_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'طلب جديد')");
+            $insert_order = $db->prepare("INSERT INTO shop_orders (order_number, customer_id, subtotal, shipping_fee, discount_amount, tax_amount, total_amount, coupon_code, payment_evidence_url, order_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'طلب جديد')");
             $insert_order->execute([
                 $order_number, 
                 $customer_id, 
                 $original_products_subtotal, // Store original subtotal
                 $shipping_cost, 
                 $total_combined_discount,    // Store combined discounts
+                $tax_amount,
                 $final_order_total,          // Store final calculated total
                 $applied_coupon_code, 
                 $payment_url
@@ -172,7 +183,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_order'])) {
             
             $order_id = $db->lastInsertId();
 
-            $insert_item = $db->prepare("INSERT INTO shop_order_items (order_id, product_id, product_name, variant_text, quantity, unit_price, original_unit_price, total_price) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+            $insert_item = $db->prepare("INSERT INTO shop_order_items (order_id, product_id, product_name, variant_key, variant_text, quantity, unit_price, original_unit_price, total_price) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
             
             foreach ($cart_items as $item) {
                 $item_original_price = (float)($item['originalPrice'] ?? $item['price']);
@@ -184,6 +195,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_order'])) {
                     $order_id, 
                     $item['productId'], 
                     $item['name'], 
+                    $item['cartKey'] ?? null,
                     $item['variantText'] ?? '', 
                     $item_qty, 
                     $item_final_price,       // unit_price stores final price
@@ -282,6 +294,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_order'])) {
         <?php endif; ?>
 
         <form method="POST" enctype="multipart/form-data" id="checkout-form" class="flex flex-col lg:flex-row gap-8">
+            <?php echo yaman_csrf_field(); ?>
             
             <!-- Hidden inputs to send to backend -->
             <input type="hidden" name="cart_data" id="cart-data-input">
@@ -397,6 +410,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_order'])) {
                             <span>رسوم الشحن:</span>
                             <span><?php echo formatPrice($shipping_cost) . ' ' . $currency; ?></span>
                         </div>
+                        <div class="flex justify-between text-amber-700">
+                            <span>ضريبة القيمة المضافة (<?php echo number_format($configured_tax_rate, 2); ?>%):</span>
+                            <span id="summary-tax">0 <?php echo $currency; ?></span>
+                        </div>
                         
                         <!-- Coupon Discount -->
                         <div id="coupon-discount-row" class="flex justify-between text-red-500 hidden">
@@ -473,6 +490,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_order'])) {
         const CUSTOMER_ID = <?php echo $customer_id; ?>;
         const CURRENCY = "<?php echo $currency; ?>";
         const SHIPPING_COST = <?php echo $shipping_cost; ?>;
+        const TAX_RATE = <?php echo json_encode($configured_tax_rate); ?>;
 
         function formatPrice(value) {
             const number = Math.round(Number(value) || 0);
@@ -582,9 +600,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_order'])) {
 
         function updateTotal() {
             const totalCombinedDiscount = currentCouponDiscountAmount + totalProductDiscount;
-            let finalTotal = (originalSubtotal - totalCombinedDiscount + SHIPPING_COST);
-            
-            if(finalTotal < 0) finalTotal = 0;
+            let taxableTotal = Math.max(0, originalSubtotal - totalCombinedDiscount + SHIPPING_COST);
+            let taxAmount = Math.round(taxableTotal * TAX_RATE) / 100;
+            let finalTotal = taxableTotal + taxAmount;
+            document.getElementById('summary-tax').innerText = `${fmt(taxAmount)} ${CURRENCY}`;
             
             document.getElementById('summary-total').innerText = fmt(finalTotal);
             
