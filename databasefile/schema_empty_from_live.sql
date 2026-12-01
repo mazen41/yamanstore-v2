@@ -660,7 +660,7 @@ CREATE TABLE `customer_orders` (
   `customer_type_id` int(11) DEFAULT NULL,
   `customer_type_name` varchar(255) DEFAULT NULL,
   `customer_type_discount` decimal(10,2) DEFAULT 0.00,
-  `order_date` date NOT NULL DEFAULT curdate(),
+  `order_date` date NOT NULL DEFAULT (curdate()),
   `subtotal` decimal(15,2) DEFAULT 0.00,
   `tax_amount` decimal(15,2) DEFAULT 0.00,
   `total_amount` decimal(15,2) NOT NULL DEFAULT 0.00,
