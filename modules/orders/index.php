@@ -648,6 +648,7 @@ include '../../includes/header.php';
         </form>
 
         <!-- Vertical Table -->
+        <div id="orderStatusFeedback" hidden class="mb-3 rounded-lg px-4 py-2" role="status" aria-live="polite"></div>
         <div style="overflow-x: auto;">
             <table class="vertical-table">
                 <thead>
@@ -960,37 +961,38 @@ include '../../includes/header.php';
                 const orderId = dropdown.dataset.orderId;
                 const newStatusKey = dropdown.value;
                 const originalStatusKey = dropdown.dataset.originalStatus;
+                const statusFeedback = document.getElementById('orderStatusFeedback');
                 if (newStatusKey === 'custom_status') {
-                    alert('إضافة حالة جديدة يجب أن تتم من صفحة الإعدادات.');
+                    statusFeedback.textContent = 'إضافة حالة جديدة يجب أن تتم من صفحة الإعدادات.';
+                    statusFeedback.className = 'mb-3 rounded-lg bg-amber-100 px-4 py-2 text-amber-900';
+                    statusFeedback.hidden = false;
                     dropdown.value = originalStatusKey;
                 } else {
-                    if (confirm('هل أنت متأكد من تغيير حالة الطلب؟')) {
-                        try {
-                            const response = await fetch('api/update_order_status.php', {
-                                method: 'POST',
-                                headers: {
-                                    'Content-Type': 'application/json',
-                                    'X-CSRF-Token': orderStatusCsrfToken
-                                },
-                                body: JSON.stringify({
-                                    order_id: orderId,
-                                    status: newStatusKey
-                                })
-                            });
-                            const result = await response.json();
-                            if (result.success) {
-                                dropdown.dataset.originalStatus = newStatusKey;
-                            } else {
-                                alert('Failed to update status: ' + result.message);
-                                dropdown.value = originalStatusKey;
-                            }
-                        } catch (error) {
-                            alert('An error occurred while updating the status.');
+                    try {
+                        const response = await fetch('api/update_order_status.php', {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'X-CSRF-Token': orderStatusCsrfToken
+                            },
+                            body: JSON.stringify({ order_id: orderId, status: newStatusKey })
+                        });
+                        const result = await response.json();
+                        if (result.success) {
+                            dropdown.dataset.originalStatus = newStatusKey;
+                            statusFeedback.textContent = 'تم تحديث حالة الطلب بنجاح.';
+                            statusFeedback.className = 'mb-3 rounded-lg bg-green-100 px-4 py-2 text-green-900';
+                        } else {
+                            statusFeedback.textContent = 'تعذر تحديث حالة الطلب: ' + (result.message || 'حاول مرة أخرى.');
+                            statusFeedback.className = 'mb-3 rounded-lg bg-red-100 px-4 py-2 text-red-900';
                             dropdown.value = originalStatusKey;
                         }
-                    } else {
+                    } catch (error) {
+                        statusFeedback.textContent = 'حدث خطأ أثناء الاتصال بالخادم.';
+                        statusFeedback.className = 'mb-3 rounded-lg bg-red-100 px-4 py-2 text-red-900';
                         dropdown.value = originalStatusKey;
                     }
+                    statusFeedback.hidden = false;
                 }
             }
         });

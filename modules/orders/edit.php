@@ -25,6 +25,7 @@ if (!isset($_SESSION['user_id'])) {
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/accounting_functions.php';
+require_once '../../includes/order_edit_totals.php';
 require_once '../../includes/csrf.php';
 yaman_csrf_require_post();
 
@@ -155,7 +156,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
             // --- 1. Calculate New Totals (or preserve original values) ---
             // Rebuild the subtotal from the submitted line amounts so edited/added/removed
             // items cannot leave the order header out of sync with order_items.
-            $subtotal_amount = 0.0;
+            $posted_item_subtotal = 0.0;
+            $has_priced_posted_items = false;
             $new_total_quantity = 0;
             foreach ($posted_items as $item) {
                 if (!is_array($item) || !is_numeric($item['quantity'] ?? null) || !is_numeric($item['total'] ?? null)) {
@@ -166,13 +168,21 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                 if ($qty < 1 || abs((float)$item['quantity'] - $qty) > 0.000001 || !is_finite($line_total) || $line_total < 0) {
                     throw new Exception('يجب أن تكون كمية المنتج صحيحة وإجماليه غير سالب.');
                 }
-                $subtotal_amount += $line_total;
+                $posted_item_subtotal += $line_total;
+                $has_priced_posted_items = $has_priced_posted_items || $line_total > 0.009;
                 $new_total_quantity += $qty;
             }
-            $subtotal_amount = round($subtotal_amount, 2);
+            $posted_item_subtotal = round($posted_item_subtotal, 2);
+            $subtotal_amount = yaman_resolve_order_edit_subtotal(
+                $posted_item_subtotal,
+                (float)$order['subtotal_amount'],
+                $has_priced_posted_items,
+                $manual_override,
+                $manual_subtotal
+            );
             $expected_existing_tax = round(max(0, (float)$order['total_amount'] + (float)$order['shipping_cost']) * ($configured_tax_rate / 100), 2);
             $preserve_financial_values = !$manual_override &&
-                                         abs($subtotal_amount - floatval($order['subtotal_amount'])) <= 0.001 &&
+                                         (!$has_priced_posted_items || abs($subtotal_amount - floatval($order['subtotal_amount'])) <= 0.001) &&
                                          abs(floatval($order['shipping_cost']) - $shipping_cost) <= 0.001 &&
                                          abs(floatval($order['additional_discount']) - $additional_discount) <= 0.001 &&
                                          abs((float)($order['tax_amount'] ?? 0) - $expected_existing_tax) <= 0.001 &&

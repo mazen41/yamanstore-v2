@@ -5,6 +5,7 @@ if (!isset($_SESSION['user_id'])) {
     exit();
 }
 require_once '../../config/database.php';
+require_once '../../includes/formatting.php';
 require_once '../../includes/check_permissions.php';
 
 // --- Global Helper Data ---
@@ -54,16 +55,18 @@ if (!$shipment) {
 
 // 2. Fetch ALL associated orders for this shipment
 $orders_stmt = $db->prepare("
-    SELECT 
-        co.id,
-        co.order_number, 
-        co.final_amount, 
-        c.name as customer_name
+    SELECT
+        so.order_source,
+        COALESCE(co.id, sho.id) AS id,
+        COALESCE(co.order_number, CONCAT('SHOP-', sho.order_number)) AS order_number,
+        COALESCE(co.final_amount, sho.total_amount) AS final_amount,
+        c.name AS customer_name
     FROM shipment_orders so
-    JOIN customer_orders co ON so.order_id = co.id
-    LEFT JOIN customers c ON co.customer_id = c.id
+    LEFT JOIN customer_orders co ON so.order_source = 'customer' AND so.order_id = co.id
+    LEFT JOIN shop_orders sho ON so.order_source = 'shop' AND so.order_id = sho.id
+    LEFT JOIN customers c ON c.id = COALESCE(co.customer_id, sho.customer_id)
     WHERE so.shipment_id = ?
-    ORDER BY co.created_at DESC
+    ORDER BY COALESCE(co.created_at, sho.created_at) DESC
 ");
 $orders_stmt->execute([$shipment_id]);
 $orders_in_shipment = $orders_stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -128,7 +131,7 @@ include '../../includes/header.php';
                         </div>
                         <div class="info-item">
                             <label>تكلفة الشحن</label>
-                            <span class="font-bold text-lg text-green-600"><?php echo number_format($shipment['shipping_cost'], 0); ?> ريال</span>
+                            <span class="font-bold text-lg text-green-600"><?php echo yaman_format_amount($shipment['shipping_cost'], 2); ?> ريال</span>
                         </div>
                         <div class="info-item">
                             <label>تاريخ التوصيل المتوقع</label>
@@ -155,7 +158,7 @@ include '../../includes/header.php';
                                 </div>
                                 <div>
                                     <span class="text-sm text-gray-500">المبلغ</span>
-                                    <p class="font-bold text-green-600"><?php echo number_format($order['final_amount'], 0); ?> ريال</p>
+                                    <p class="font-bold text-green-600"><?php echo yaman_format_amount($order['final_amount'], 2); ?> ريال</p>
                                 </div>
                             </div>
                         <?php endforeach; ?>

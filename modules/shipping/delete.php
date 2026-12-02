@@ -24,10 +24,14 @@ try {
         if (!$reversal_id) throw new RuntimeException('لا يوجد قيد محاسبي سابق لعكسه؛ لم يتم إلغاء الشحنة.');
         $db->prepare("UPDATE shipments SET status = 'cancelled', updated_at = NOW() WHERE id = ?")->execute([$id]);
         $db->prepare("INSERT INTO shipment_tracking (shipment_id, status, description, occurred_at) VALUES (?, 'cancelled', 'تم إلغاء الشحنة مع الاحتفاظ بسجلها', NOW())")->execute([$id]);
-        $orders = $db->prepare('SELECT order_id FROM shipment_orders WHERE shipment_id = ?');
+        $orders = $db->prepare('SELECT order_id, order_source FROM shipment_orders WHERE shipment_id = ?');
         $orders->execute([$id]);
-        foreach ($orders->fetchAll(PDO::FETCH_COLUMN) as $orderId) {
-            $db->prepare("UPDATE customer_orders SET shipping_status = 'cancelled' WHERE id = ?")->execute([(int)$orderId]);
+        foreach ($orders->fetchAll(PDO::FETCH_ASSOC) as $linkedOrder) {
+            if ($linkedOrder['order_source'] === 'shop') {
+                $db->prepare("UPDATE shop_orders SET shipping_status = 'ملغي' WHERE id = ?")->execute([(int)$linkedOrder['order_id']]);
+            } else {
+                $db->prepare("UPDATE customer_orders SET shipping_status = 'cancelled' WHERE id = ?")->execute([(int)$linkedOrder['order_id']]);
+            }
         }
     }
     $db->commit();

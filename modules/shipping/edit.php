@@ -112,14 +112,14 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                ->execute([$shipment_id, $status]);
                
             // Update order status too (assuming shipment_orders link table)
-            $order_ids_stmt = $db->prepare("SELECT order_id FROM shipment_orders WHERE shipment_id = ?");
+            $order_ids_stmt = $db->prepare("SELECT order_id, order_source FROM shipment_orders WHERE shipment_id = ?");
             $order_ids_stmt->execute([$shipment_id]);
-            $linked_order_ids = $order_ids_stmt->fetchAll(PDO::FETCH_COLUMN);
-
-            if (!empty($linked_order_ids)) {
-                $update_order_status_stmt = $db->prepare("UPDATE customer_orders SET shipping_status = ? WHERE id = ?");
-                foreach($linked_order_ids as $order_id) {
-                    $update_order_status_stmt->execute([$status, $order_id]);
+            foreach ($order_ids_stmt->fetchAll(PDO::FETCH_ASSOC) as $linkedOrder) {
+                if ($linkedOrder['order_source'] === 'shop') {
+                    $shopStatus = ['preparing'=>'قيد التجهيز للشحن','picked_up'=>'تم الاستلام','in_transit'=>'في الطريق','out_for_delivery'=>'خرج للتوصيل','delivered'=>'تم التسليم','cancelled'=>'ملغي','returned'=>'مرتجع'][$status] ?? $status;
+                    $db->prepare('UPDATE shop_orders SET shipping_status = ? WHERE id = ?')->execute([$shopStatus, (int)$linkedOrder['order_id']]);
+                } else {
+                    $db->prepare('UPDATE customer_orders SET shipping_status = ? WHERE id = ?')->execute([$status, (int)$linkedOrder['order_id']]);
                 }
             }
         }

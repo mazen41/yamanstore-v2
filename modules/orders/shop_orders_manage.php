@@ -422,6 +422,7 @@ include '../../includes/header.php';
 
         <!-- Vertical Table -->
         <div style="overflow-x: auto;">
+            <div id="shopOrderStatusFeedback" hidden class="mb-3 rounded-lg px-4 py-2" role="status" aria-live="polite"></div>
             <table class="vertical-table">
                 <thead>
                     <tr>
@@ -623,30 +624,25 @@ include '../../includes/header.php';
                 const newStatus = dropdown.value;
                 const originalStatus = dropdown.dataset.originalStatus;
 
-                if (confirm('هل أنت متأكد من تغيير حالة الطلب؟')) {
-                    const formData = new FormData();
-                    formData.append('ajax_action', 'update_status');
-                    formData.append('order_id', orderId);
-                    formData.append('status', newStatus);
-
-                    try {
-                        const response = await fetch('', { method: 'POST', body: formData });
-                        const result = await response.json();
-                        if (result.success) {
-                            dropdown.dataset.originalStatus = newStatus;
-                            // تحديث اللون بناءً على الحالة
-                            dropdown.style.color = (newStatus === 'مرفوض') ? '#dc2626' : (newStatus === 'طلب معتمد' ? '#059669' : '#d97706');
-                        } else {
-                            alert('فشل التحديث: ' + result.message);
-                            dropdown.value = originalStatus;
-                        }
-                    } catch (error) {
-                        alert('حدث خطأ أثناء الاتصال بالخادم.');
-                        dropdown.value = originalStatus;
-                    }
-                } else {
+                const statusFeedback = document.getElementById('shopOrderStatusFeedback');
+                const formData = new FormData();
+                formData.append('ajax_action', 'update_status');
+                formData.append('order_id', orderId);
+                formData.append('status', newStatus);
+                try {
+                    const response = await fetch('', { method: 'POST', body: formData });
+                    const result = await response.json();
+                    if (!response.ok || !result.success) throw new Error(result.message || 'تعذر تحديث الحالة.');
+                    dropdown.dataset.originalStatus = newStatus;
+                    dropdown.style.color = (newStatus === 'مرفوض') ? '#dc2626' : (newStatus === 'طلب معتمد' ? '#059669' : '#d97706');
+                    statusFeedback.textContent = 'تم تحديث حالة الطلب بنجاح.';
+                    statusFeedback.className = 'mb-3 rounded-lg bg-green-100 px-4 py-2 text-green-900';
+                } catch (error) {
+                    statusFeedback.textContent = 'تعذر تحديث حالة الطلب: ' + error.message;
+                    statusFeedback.className = 'mb-3 rounded-lg bg-red-100 px-4 py-2 text-red-900';
                     dropdown.value = originalStatus;
                 }
+                statusFeedback.hidden = false;
             }
         });
     });

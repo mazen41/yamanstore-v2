@@ -28,6 +28,7 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once '../../config/database.php';
+require_once '../../includes/formatting.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/status_helpers.php';
 require_once '../../includes/shein_helpers.php';
@@ -322,8 +323,8 @@ include '../../includes/header.php';
                                         </td>
                                         <td class="text-sm"><?php echo htmlspecialchars($item['notes'] ?: '-'); ?></td>
                                         <td class="text-center font-bold bg-gray-50"><?php echo $item['quantity']; ?></td>
-                                        <td class="text-center dir-ltr text-gray-600"><?php echo number_format($item['unit_price'], 0, ',', '.'); ?></td>
-                                        <td class="text-center dir-ltr font-bold text-indigo-600"><?php echo number_format($item['total_price'], 0, ',', '.'); ?></td>
+                                        <td class="text-center dir-ltr text-gray-600"><?php echo yaman_format_amount($item['unit_price']); ?></td>
+                                        <td class="text-center dir-ltr font-bold text-indigo-600"><?php echo yaman_format_amount($item['total_price']); ?></td>
                                         <td class="text-center">
                                             <?php echo renderProductSortingBadge($item); ?>
                                             <?php if (!empty($item['sorted_by_name'])): ?>
@@ -355,7 +356,7 @@ include '../../includes/header.php';
                                         <?php foreach ($payments as $payment): ?>
                                             <tr>
                                                 <td class="text-sm text-gray-600"><?php echo htmlspecialchars($payment['reference_number'] ?: ('PAY-' . $payment['id'])); ?></td>
-                                                <td class="text-center font-bold text-green-600 dir-ltr"><?php echo number_format($payment['amount'], 0, ',', '.'); ?> ريال</td>
+                                        <td class="text-center font-bold text-green-600 dir-ltr"><?php echo yaman_format_amount($payment['amount']); ?> ريال</td>
                                                 <td class="text-sm">
                                                     <?php 
                                                         $pm_key = $payment['payment_method'];
@@ -497,29 +498,29 @@ include '../../includes/header.php';
                 <div class="card-box shadow-md border-t-4 border-t-green-500">
                     <div class="card-header"><h3 class="card-title text-green-700"><i class="fas fa-file-invoice-dollar"></i> الملخص المالي</h3></div>
                     <div class="card-body space-y-3">
-                        <div class="info-row"><span class="info-label">المجموع الفرعي</span><span class="info-value dir-ltr"><?php echo number_format((float)$order['subtotal_amount'], 2, '.', ','); ?> ريال يمني</span></div>
+                        <div class="info-row"><span class="info-label">المجموع الفرعي</span><span class="info-value dir-ltr"><?php echo yaman_format_amount((float)$order['subtotal_amount'], 2); ?> ريال يمني</span></div>
                         <?php if ($order['automatic_discount_amount'] > 0): ?>
-                            <div class="info-row text-amber-600"><span class="info-label text-amber-600">خصم تلقائي (<?php echo floatval($order['automatic_discount_percentage']); ?>%)</span><span class="info-value dir-ltr">-<?php echo number_format((float)$order['automatic_discount_amount'], 2, '.', ','); ?> ريال يمني</span></div>
+                            <div class="info-row text-amber-600"><span class="info-label text-amber-600">خصم تلقائي (<?php echo floatval($order['automatic_discount_percentage']); ?>%)</span><span class="info-value dir-ltr">-<?php echo yaman_format_amount((float)$order['automatic_discount_amount'], 2); ?> ريال يمني</span></div>
                         <?php endif; ?>
                         <?php $coupon_discount = $order['discount_amount'] - $order['automatic_discount_amount']; if ($coupon_discount > 0): ?>
                             <div class="info-row text-green-600">
                                 <span class="info-label text-green-600">خصم كوبون <?php if ($coupon_code): ?><span class="text-xs bg-green-100 px-2 py-0.5 rounded-full mr-1 border border-green-200 font-mono"><?php echo htmlspecialchars($coupon_code); ?></span><?php endif; ?></span>
-                                <span class="info-value dir-ltr">-<?php echo number_format((float)$coupon_discount, 2, '.', ','); ?> ريال يمني</span>
+                                <span class="info-value dir-ltr">-<?php echo yaman_format_amount((float)$coupon_discount, 2); ?> ريال يمني</span>
                             </div>
                         <?php endif; ?>
                         <?php $damaged_total = 0; foreach ($damaged_items as $d) $damaged_total += $d['price']; if ($damaged_total > 0): ?>
-                            <div class="info-row text-red-600"><span class="info-label text-red-600">خصم تالف/منتهي</span><span class="info-value dir-ltr">-<?php echo number_format((float)$damaged_total, 2, '.', ','); ?> ريال يمني</span></div>
+                            <div class="info-row text-red-600"><span class="info-label text-red-600">خصم تالف/منتهي</span><span class="info-value dir-ltr">-<?php echo yaman_format_amount((float)$damaged_total, 2); ?> ريال يمني</span></div>
                         <?php endif; ?>
                         <?php if ($order['additional_discount'] > 0): ?>
-                            <div class="info-row text-orange-600"><span class="info-label text-orange-600">خصم إضافي</span><span class="info-value dir-ltr">-<?php echo number_format((float)$order['additional_discount'], 2, '.', ','); ?> ريال يمني</span></div>
+                            <div class="info-row text-orange-600"><span class="info-label text-orange-600">خصم إضافي</span><span class="info-value dir-ltr">-<?php echo yaman_format_amount((float)$order['additional_discount'], 2); ?> ريال يمني</span></div>
                         <?php endif; ?>
                         <div class="border-t my-2"></div>
-                        <div class="info-row"><span class="info-label">تكلفة الشحن</span><span class="info-value dir-ltr"><?php echo number_format((float)$order['shipping_cost'], 2, '.', ','); ?> ريال يمني</span></div>
-                        <?php if ((float)($order['tax_amount'] ?? 0) > 0): ?><div class="info-row"><span class="info-label">ضريبة القيمة المضافة</span><span class="info-value dir-ltr"><?php echo number_format((float)$order['tax_amount'], 2, '.', ','); ?> ريال يمني</span></div><?php endif; ?>
+                        <div class="info-row"><span class="info-label">تكلفة الشحن</span><span class="info-value dir-ltr"><?php echo yaman_format_amount((float)$order['shipping_cost'], 2); ?> ريال يمني</span></div>
+                        <?php if ((float)($order['tax_amount'] ?? 0) > 0): ?><div class="info-row"><span class="info-label">ضريبة القيمة المضافة</span><span class="info-value dir-ltr"><?php echo yaman_format_amount((float)$order['tax_amount'], 2); ?> ريال يمني</span></div><?php endif; ?>
                         <div class="bg-gray-50 p-3 rounded-lg mt-2 border border-gray-200">
-                            <div class="flex justify-between items-center mb-2"><span class="text-gray-700 font-bold text-lg">الإجمالي النهائي</span><span class="text-indigo-600 font-bold text-xl dir-ltr"><?php echo number_format((float)$order['final_amount'], 2, '.', ','); ?> ريال يمني</span></div>
-                            <div class="flex justify-between items-center text-sm text-green-600"><span>المدفوع</span><span class="dir-ltr"><?php echo number_format((float)$order['paid_amount'], 2, '.', ','); ?> ريال يمني</span></div>
-                            <div class="flex justify-between items-center text-sm text-red-600 font-semibold mt-1"><span>المتبقي</span><span class="dir-ltr"><?php echo number_format((float)$order['final_amount'] - (float)$order['paid_amount'], 2, '.', ','); ?> ريال يمني</span></div>
+                            <div class="flex justify-between items-center mb-2"><span class="text-gray-700 font-bold text-lg">الإجمالي النهائي</span><span class="text-indigo-600 font-bold text-xl dir-ltr"><?php echo yaman_format_amount((float)$order['final_amount'], 2); ?> ريال يمني</span></div>
+                            <div class="flex justify-between items-center text-sm text-green-600"><span>المدفوع</span><span class="dir-ltr"><?php echo yaman_format_amount((float)$order['paid_amount'], 2); ?> ريال يمني</span></div>
+                            <div class="flex justify-between items-center text-sm text-red-600 font-semibold mt-1"><span>المتبقي</span><span class="dir-ltr"><?php echo yaman_format_amount((float)$order['final_amount'] - (float)$order['paid_amount'], 2); ?> ريال يمني</span></div>
                         </div>
                     </div>
                 </div>

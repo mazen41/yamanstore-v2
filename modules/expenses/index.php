@@ -248,6 +248,7 @@ include '../../includes/header.php';
         </div>
 
         <!-- Expenses Table -->
+        <div id="expenseStatusFeedback" hidden class="mb-3 rounded-lg px-4 py-2" role="status" aria-live="polite"></div>
         <div class="bg-white rounded-xl shadow-lg overflow-hidden">
             <div class="overflow-x-auto">
                 <table class="min-w-full divide-y divide-gray-200">
@@ -305,6 +306,7 @@ include '../../includes/header.php';
                                                 echo $status_classes[$expense['status']] ?? 'border-gray-300';
                                             ?>" 
                                             data-expense-id="<?php echo $expense['id']; ?>"
+                                            data-original-status="<?php echo htmlspecialchars($expense['status'], ENT_QUOTES, 'UTF-8'); ?>"
                                             <?php echo ($expense['status'] === 'approved' || !$canManageExpenseStatus) ? 'disabled' : ''; ?>
                                         >
                                             <option value="pending" <?php echo $expense['status'] == 'pending' ? 'selected' : ''; ?>>قيد الانتظار</option>
@@ -355,8 +357,8 @@ document.addEventListener('DOMContentLoaded', function () {
         select.addEventListener('change', function () {
             const expenseId = this.dataset.expenseId;
             const newStatus = this.value;
-            
-            // --- Send request to the server to update status ---
+            const originalStatus = this.dataset.originalStatus;
+            const feedback = document.getElementById('expenseStatusFeedback');
             fetch('update_status.php', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -370,18 +372,23 @@ document.addEventListener('DOMContentLoaded', function () {
             })
             .then(data => {
                 if (data.success) {
-                    // Reload to reflect changes in stats and UI state (e.g., disable select)
-                    location.reload();
+                    select.dataset.originalStatus = newStatus;
+                    feedback.textContent = 'تم تحديث حالة المصروف بنجاح.';
+                    feedback.className = 'mb-3 rounded-lg bg-green-100 px-4 py-2 text-green-900';
+                    if (newStatus === 'approved') select.disabled = true;
                 } else {
-                    // On failure, alert user and reload to revert the visual change
-                    alert('فشل تحديث الحالة: ' + data.message);
-                    location.reload(); 
+                    select.value = originalStatus;
+                    feedback.textContent = 'تعذر تحديث الحالة: ' + (data.message || 'حاول مرة أخرى.');
+                    feedback.className = 'mb-3 rounded-lg bg-red-100 px-4 py-2 text-red-900';
                 }
+                feedback.hidden = false;
             })
             .catch(error => {
                 console.error('Error:', error);
-                alert('حدث خطأ أثناء تحديث الحالة.');
-                location.reload();
+                select.value = originalStatus;
+                feedback.textContent = 'حدث خطأ أثناء تحديث الحالة.';
+                feedback.className = 'mb-3 rounded-lg bg-red-100 px-4 py-2 text-red-900';
+                feedback.hidden = false;
             });
         });
     });

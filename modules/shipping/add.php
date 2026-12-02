@@ -150,9 +150,14 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         $success_message = 'تم إضافة الشحنة بنجاح!';
         header("refresh:2;url=view.php?id=$shipment_id");
 
-    } catch (Exception $e) {
+    } catch (Throwable $e) {
         if ($db->inTransaction()) $db->rollBack();
-        $error_message = $e->getMessage();
+        if ($e instanceof RuntimeException) {
+            $error_message = $e->getMessage();
+        } else {
+            error_log('Shipment creation failed: ' . $e->getMessage());
+            $error_message = 'تعذر إنشاء الشحنة. تحقق من الطلبات المحددة والبيانات ثم أعد المحاولة.';
+        }
     }
 }
 
@@ -203,6 +208,10 @@ $shop_orders = $db->query("
     FROM shop_orders o
     LEFT JOIN customers c ON o.customer_id = c.id
     WHERE o.order_status NOT IN ('ملغى', 'ملغي', 'cancelled', 'مرفوض')
+      AND NOT EXISTS (
+          SELECT 1 FROM customer_orders converted
+          WHERE converted.shop_order_id = o.id
+      )
       AND NOT EXISTS (
           SELECT 1 FROM shipment_orders so 
           WHERE so.order_id = o.id AND so.order_source = 'shop'

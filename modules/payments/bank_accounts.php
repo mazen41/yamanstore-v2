@@ -8,6 +8,7 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once '../../config/database.php';
+require_once '../../includes/formatting.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/account_helpers.php';
 require_once '../../includes/accounting_functions.php';
@@ -170,7 +171,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     ['account_id'=>(int)$cash_account_id, 'type'=>'credit', 'amount'=>$base_amount],
                 ], 'bank_deposit', $transaction_id, (int)$_SESSION['user_id']);
                 $db->commit();
-                $_SESSION['success_message'] = "✓ تم إيداع مبلغ " . number_format($deposit_amount, 2) . " بنجاح.";
+                $_SESSION['success_message'] = "✓ تم إيداع مبلغ " . yaman_format_amount($deposit_amount) . " بنجاح.";
             }
             header('Location: bank_accounts.php');
             exit();
@@ -194,7 +195,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 
                 if ($withdraw_amount > $before) {
                     $db->rollBack();
-                    $_SESSION['error_message'] = 'الرصيد غير كافٍ. الرصيد الحالي ' . number_format($before, 2) . ' والمبلغ المطلوب ' . number_format($withdraw_amount, 2) . '.';
+                    $_SESSION['error_message'] = 'الرصيد غير كافٍ. الرصيد الحالي ' . yaman_format_amount($before) . ' والمبلغ المطلوب ' . yaman_format_amount($withdraw_amount) . '.';
                 } else {
                     $after = $before - $withdraw_amount;
                     $cash_account_id = get_accounting_setting($db, 'default_cash_account_id');
@@ -208,7 +209,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                         ['account_id'=>(int)$bank_row['account_id'], 'type'=>'credit', 'amount'=>$base_amount],
                     ], 'bank_withdrawal', $transaction_id, (int)$_SESSION['user_id']);
                     $db->commit();
-                    $_SESSION['success_message'] = "✓ تم سحب مبلغ " . number_format($withdraw_amount, 2) . " بنجاح.";
+                    $_SESSION['success_message'] = "✓ تم سحب مبلغ " . yaman_format_amount($withdraw_amount) . " بنجاح.";
                 }
             }
             header('Location: bank_accounts.php');
@@ -1083,7 +1084,7 @@ include '../../includes/header.php';
                         </span>
                         <span style="font-size:.75rem;color:var(--gray-400);font-weight:600;">
                             <i class="fas fa-wallet" style="margin-left:.3rem"></i>
-                            الرصيد: <?php echo number_format($account['current_balance'], 2); ?>
+                            الرصيد: <?php echo yaman_format_amount($account['current_balance']); ?>
                         </span>
                     </div>
                     <?php endif; ?>

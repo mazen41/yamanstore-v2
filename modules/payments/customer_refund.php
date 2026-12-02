@@ -6,6 +6,7 @@ if (!isset($_SESSION['user_id'])) {
     exit();
 }
 require_once '../../config/database.php';
+require_once '../../includes/formatting.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/customer_refund_helpers.php';
 require_once '../../includes/customer_refund_save.php';
@@ -84,9 +85,9 @@ if ($customer && $has_amount) {
         if ($amount <= 0) {
             $error = 'المبلغ يجب أن يكون أكبر من صفر.';
         } elseif ($amount > $total_owed + 0.0005) {
-            $error = 'المبلغ أكبر من المستحق للعميل (' . number_format($total_owed, 3) . ').';
+            $error = 'المبلغ أكبر من المستحق للعميل (' . yaman_format_amount($total_owed, 2) . ').';
         } elseif ($amount > (float)$bank['current_balance'] + 0.0005) {
-            $error = 'المبلغ أكبر من رصيد البنك (' . number_format((float)$bank['current_balance'], 3) . ').';
+            $error = 'المبلغ أكبر من رصيد البنك (' . yaman_format_amount((float)$bank['current_balance'], 2) . ').';
         }
     }
 }
@@ -134,7 +135,7 @@ include '../../includes/header.php';
                     <?php foreach ($banks as $b): ?>
                         <option value="<?php echo (int)$b['id']; ?>">
                             <?php echo htmlspecialchars($b['account_name'] ?: $b['bank_name']); ?>
-                            (رصيد: <?php echo number_format((float)$b['current_balance'], 3); ?>)
+                            (رصيد: <?php echo yaman_format_amount((float)$b['current_balance'], 2); ?>)
                         </option>
                     <?php endforeach; ?>
                 </select>
@@ -146,7 +147,7 @@ include '../../includes/header.php';
         <!-- STEP 2: choose customer (only customers we owe) -->
         <div class="card" style="padding:16px;border:1px solid #e5e7eb;border-radius:10px;">
             <p>الحساب: <strong><?php echo htmlspecialchars($bank['account_name'] ?: $bank['bank_name']); ?></strong>
-               — الرصيد: <strong dir="ltr"><?php echo number_format((float)$bank['current_balance'], 3); ?></strong></p>
+               — الرصيد: <strong dir="ltr"><?php echo yaman_format_amount((float)$bank['current_balance'], 2); ?></strong></p>
             <h3>الخطوة 2: اختر العميل (المستحق له مبالغ فقط)</h3>
             <?php if (!$customers_owed): ?>
                 <p>لا يوجد عملاء لهم مبالغ مستحقة.</p>
@@ -162,7 +163,7 @@ include '../../includes/header.php';
                         <tr style="border-top:1px solid #e5e7eb;">
                             <td style="padding:8px;"><?php echo htmlspecialchars($c['name'] ?? ('#' . $c['customer_id'])); ?></td>
                             <td style="padding:8px;"><?php echo (int)$c['orders']; ?></td>
-                            <td style="padding:8px;" dir="ltr"><?php echo number_format($c['total_owed'], 3); ?></td>
+                            <td style="padding:8px;" dir="ltr"><?php echo yaman_format_amount($c['total_owed'], 2); ?></td>
                             <td style="padding:8px;">
                                 <a class="btn btn-sm btn-primary" href="?bank_id=<?php echo $bank_id; ?>&customer_id=<?php echo (int)$c['customer_id']; ?>">اختيار</a>
                             </td>
@@ -177,7 +178,7 @@ include '../../includes/header.php';
         <!-- STEP 3: amount -->
         <div class="card" style="padding:16px;border:1px solid #e5e7eb;border-radius:10px;">
             <p>العميل: <strong><?php echo htmlspecialchars($customer['name']); ?></strong>
-               — إجمالي المستحق: <strong dir="ltr"><?php echo number_format($total_owed, 3); ?></strong></p>
+               — إجمالي المستحق: <strong dir="ltr"><?php echo yaman_format_amount($total_owed, 2); ?></strong></p>
             <table style="width:100%;border-collapse:collapse;margin-bottom:14px;">
                 <thead><tr style="background:#f3f4f6;">
                     <th style="padding:6px;text-align:right;">رقم الطلب</th>
@@ -190,9 +191,9 @@ include '../../includes/header.php';
                     <tr style="border-top:1px solid #e5e7eb;">
                         <td style="padding:6px;"><?php echo htmlspecialchars($o['order_number']); ?></td>
                         <td style="padding:6px;"><?php echo htmlspecialchars($o['order_date']); ?></td>
-                        <td style="padding:6px;" dir="ltr"><?php echo number_format((float)$o['final_amount'], 3); ?></td>
-                        <td style="padding:6px;" dir="ltr"><?php echo number_format((float)$o['paid_amount'], 3); ?></td>
-                        <td style="padding:6px;" dir="ltr"><?php echo number_format((float)$o['owed'], 3); ?></td>
+                        <td style="padding:6px;" dir="ltr"><?php echo yaman_format_amount((float)$o['final_amount'], 2); ?></td>
+                        <td style="padding:6px;" dir="ltr"><?php echo yaman_format_amount((float)$o['paid_amount'], 2); ?></td>
+                        <td style="padding:6px;" dir="ltr"><?php echo yaman_format_amount((float)$o['owed'], 2); ?></td>
                     </tr>
                 <?php endforeach; ?>
                 </tbody>
@@ -200,7 +201,7 @@ include '../../includes/header.php';
             <form method="get">
                 <input type="hidden" name="bank_id" value="<?php echo $bank_id; ?>">
                 <input type="hidden" name="customer_id" value="<?php echo $customer_id; ?>">
-                <label>المبلغ المراد دفعه (أقصى حد <span dir="ltr"><?php echo number_format(min($total_owed, (float)$bank['current_balance']), 3); ?></span>)</label>
+                <label>المبلغ المراد دفعه (أقصى حد <span dir="ltr"><?php echo yaman_format_amount(min($total_owed, (float)$bank['current_balance']), 2); ?></span>)</label>
                 <input type="number" name="amount" step="0.001" min="0.001" class="form-control" dir="ltr" required value="<?php echo htmlspecialchars($amount_raw); ?>">
                 <button class="btn btn-primary" type="submit" style="margin-top:10px;">مراجعة</button>
             </form>
@@ -217,10 +218,10 @@ include '../../includes/header.php';
             <table style="width:100%;border-collapse:collapse;">
                 <tr><td style="padding:6px;">العميل</td><td style="padding:6px;"><strong><?php echo htmlspecialchars($customer['name']); ?></strong></td></tr>
                 <tr><td style="padding:6px;">الحساب البنكي</td><td style="padding:6px;"><?php echo htmlspecialchars($bank['account_name'] ?: $bank['bank_name']); ?></td></tr>
-                <tr><td style="padding:6px;">المبلغ المدفوع</td><td style="padding:6px;" dir="ltr"><strong><?php echo number_format($amount, 3); ?></strong></td></tr>
-                <tr><td style="padding:6px;">المستحق قبل الدفع</td><td style="padding:6px;" dir="ltr"><?php echo number_format($total_owed, 3); ?></td></tr>
-                <tr><td style="padding:6px;">المستحق بعد الدفع</td><td style="padding:6px;" dir="ltr"><?php echo number_format($owed_after, 3); ?></td></tr>
-                <tr><td style="padding:6px;">رصيد البنك بعد الدفع</td><td style="padding:6px;" dir="ltr"><?php echo number_format($bank_after, 3); ?></td></tr>
+                <tr><td style="padding:6px;">المبلغ المدفوع</td><td style="padding:6px;" dir="ltr"><strong><?php echo yaman_format_amount($amount, 2); ?></strong></td></tr>
+                <tr><td style="padding:6px;">المستحق قبل الدفع</td><td style="padding:6px;" dir="ltr"><?php echo yaman_format_amount($total_owed, 2); ?></td></tr>
+                <tr><td style="padding:6px;">المستحق بعد الدفع</td><td style="padding:6px;" dir="ltr"><?php echo yaman_format_amount($owed_after, 2); ?></td></tr>
+                <tr><td style="padding:6px;">رصيد البنك بعد الدفع</td><td style="padding:6px;" dir="ltr"><?php echo yaman_format_amount($bank_after, 2); ?></td></tr>
             </table>
             <form method="post" style="margin-top:14px;">
                 <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrf_token); ?>">

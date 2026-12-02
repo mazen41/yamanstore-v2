@@ -37,6 +37,7 @@ $report_permission_map = [
     'groups_active.php' => ['purchase_groups', 'view'],
     'groups_summary.php' => ['purchase_groups', 'view'],
     'inventory-report.php' => ['inventory', 'view'],
+    'journal_entry_view.php' => ['financial', 'view'],
     'low-stock.php' => ['inventory', 'view'],
     'orders_by_customer.php' => ['orders', 'view'],
     'orders_by_status.php' => ['orders', 'view'],
@@ -65,6 +66,10 @@ $report_permission_map = [
 
 $has_report_access = isset($report_permission_map[$report_file])
     && hasPermission($_SESSION['user_id'], ...$report_permission_map[$report_file]);
+if ($report_file === 'journal_entry_view.php') {
+    $has_report_access = $has_report_access
+        || hasPermission($_SESSION['user_id'], 'journal', 'view');
+}
 if (in_array($report_file, ['index.php', 'filter_component.php'], true)) {
     foreach (['reports', 'orders', 'customers', 'customer_summary', 'customer_accounts', 'baskets', 'purchase_groups', 'payments', 'expenses', 'financial', 'bank_accounts', 'inventory', 'coupons'] as $module) {
         if (hasPermission($_SESSION['user_id'], $module, 'view')) {
