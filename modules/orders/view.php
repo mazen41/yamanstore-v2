@@ -33,6 +33,7 @@ require_once '../../includes/check_permissions.php';
 require_once '../../includes/status_helpers.php';
 require_once '../../includes/shein_helpers.php';
 require_once '../../includes/sorting_status_helpers.php';
+require_once '../../includes/shein_cart_item_view.php';
 
 sheinEnsureSchema($db);
 
@@ -89,6 +90,8 @@ try {
     ");
     $items_stmt->execute([$order_id]);
     $items = $items_stmt->fetchAll(PDO::FETCH_ASSOC);
+    $isSheinBasketOrder = ($order['shein_exchange_rate_sar_yer'] ?? null) !== null
+        || (bool)array_filter($items, static fn($item) => !empty($item['shein_sku']));
     $sorting_summary = getOrderSortingSummaryFromItems($items);
 
     // 3. Fetch Order Images
@@ -287,6 +290,23 @@ include '../../includes/header.php';
                         <span id="orderItemsToggleIcon" class="text-gray-400"><i class="fas fa-chevron-down"></i></span>
                     </div>
                     <div id="orderItemsBody" style="display:none">
+                    <?php if ($isSheinBasketOrder): ?>
+                        <div class="space-y-3 p-4">
+                            <?php foreach ($items as $item): ?>
+                                <?php if (!empty($item['shein_sku'])): ?>
+                                    <div class="space-y-2">
+                                        <?php echo yaman_shein_render_readonly_card($item); ?>
+                                        <div class="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-gray-600">
+                                            <div><?php echo renderProductSortingBadge($item); ?></div>
+                                            <?php if (!empty($item['sorted_by_name'])): ?>
+                                                <span><i class="fas fa-user-check ml-1"></i><?php echo htmlspecialchars($item['sorted_by_name']); ?></span>
+                                            <?php endif; ?>
+                                        </div>
+                                    </div>
+                                <?php endif; ?>
+                            <?php endforeach; ?>
+                        </div>
+                    <?php else: ?>
                     <div class="overflow-x-auto">
                         <table class="w-full table-custom">
                             <thead>
@@ -339,6 +359,7 @@ include '../../includes/header.php';
                             </tbody>
                         </table>
                     </div>
+                    <?php endif; ?>
                     </div>
                 </div>
 
