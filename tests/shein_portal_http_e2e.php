@@ -59,7 +59,8 @@ curl_close($fetch);
 $cart = json_decode((string)$fetchBody, true);
 if ($fetchStatus !== 200 || !is_array($cart) || empty($cart['success']) || empty($cart['import_token'])) {
     @unlink($cookieJar); @unlink($proofPath);
-    e2e_fail('Portal basket fetch failed: HTTP ' . $fetchStatus . ($fetchError ? ' transport error' : ''), 4);
+    $fetchMessage = is_array($cart) ? (string)($cart['message'] ?? '') : '';
+    e2e_fail('Portal basket fetch failed: HTTP ' . $fetchStatus . ($fetchError ? ' transport error' : '') . ($fetchMessage !== '' ? '; ' . $fetchMessage : ''), 4);
 }
 
 $rows = [];
