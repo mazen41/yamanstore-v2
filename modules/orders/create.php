@@ -42,6 +42,44 @@ $error_message = '';
 $success_message = '';
 $creator_name = $_SESSION['username'] ?? 'المستخدم الحالي';
 
+function sheinSaveCartImage(PDO $db, int $orderId, array $product, int $displayOrder, int $userId): bool
+{
+    $url = (string)($product['image_url'] ?? '');
+    $host = strtolower((string)parse_url($url, PHP_URL_HOST));
+    if (parse_url($url, PHP_URL_SCHEME) !== 'https' || !in_array($host, ['img.ltwebstatic.com', 'img.shein.com'], true)) return false;
+
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_FOLLOWLOCATION => false,
+        CURLOPT_CONNECTTIMEOUT => 8,
+        CURLOPT_TIMEOUT => 20,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
+        CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
+        CURLOPT_MAXFILESIZE => 8 * 1024 * 1024,
+        CURLOPT_USERAGENT => 'YamanOrderCartImporter/1.0',
+    ]);
+    $body = curl_exec($ch);
+    $status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+    $mime = strtolower((string)curl_getinfo($ch, CURLINFO_CONTENT_TYPE));
+    curl_close($ch);
+    if (!is_string($body) || $status !== 200 || strlen($body) > 8 * 1024 * 1024 || !str_starts_with($mime, 'image/')) return false;
+
+    $imageInfo = @getimagesizefromstring($body);
+    $extension = [IMAGETYPE_JPEG => 'jpg', IMAGETYPE_PNG => 'png', IMAGETYPE_GIF => 'gif', IMAGETYPE_WEBP => 'webp'][$imageInfo[2] ?? 0] ?? null;
+    if ($extension === null) return false;
+
+    $directory = dirname(__DIR__, 2) . '/uploads/orders/images/';
+    if (!is_dir($directory) && !mkdir($directory, 0755, true) && !is_dir($directory)) return false;
+    $fileName = 'order_' . $orderId . '_shein_' . bin2hex(random_bytes(8)) . '.' . $extension;
+    if (file_put_contents($directory . $fileName, $body, LOCK_EX) === false) return false;
+    $label = trim((string)($product['goods_sn'] ?? 'SHEIN product'));
+    $db->prepare("INSERT INTO order_images (order_id, image_path, image_name, image_type, image_size, display_order, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        ->execute([$orderId, 'uploads/orders/images/' . $fileName, $label, 'image/' . ($extension === 'jpg' ? 'jpeg' : $extension), strlen($body), $displayOrder, $userId]);
+    return true;
+}
+
 // Get discount rules
 $discount_rules = getAllDiscountRules($db);
 
@@ -80,6 +118,10 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     $notification_method = $_POST['notification_method'] ?? [];
     $coupon_code = trim($_POST['coupon_code'] ?? '');
     $shein_items = $_POST['shein_items'] ?? [];
+    $cart_import_token = trim((string)($_POST['shein_cart_import_token'] ?? ''));
+    $cart_import_entry = $cart_import_token !== '' ? ($_SESSION['shein_cart_imports'][$cart_import_token] ?? null) : null;
+    $cart_import = is_array($cart_import_entry['cart'] ?? null) ? $cart_import_entry['cart'] : null;
+    $submittedCartItems = is_array($items) && isset($items[0]) && is_array($items[0]) ? $items[0] : [];
     
     // START: New field for editable discount
     $automatic_discount_percentage = floatval($_POST['automatic_discount_percentage'] ?? 0);
@@ -87,6 +129,31 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
     // 1. CLEAN UP ITEMS: Remove empty items to prevent "Product #1" ghost values
     $errors = [];
+    if ($cart_import_token !== '' && (!$cart_import || (int)($cart_import_entry['created_at'] ?? 0) < time() - 3600)) {
+        $errors[] = 'بيانات استيراد سلة SHEIN انتهت؛ أعد جلب السلة قبل حفظ الطلب';
+        $cart_import = null;
+    }
+    if ($cart_import) {
+        $items = [[
+            'product_link' => trim((string)($submittedCartItems['product_link'] ?? '')),
+            'item_count' => (int)$cart_import['item_count'],
+            'total' => (float)$cart_import['cart_total_yer'],
+            'price' => (float)$cart_import['cart_total_yer'] / max(1, (int)$cart_import['item_count']),
+            'notes' => trim((string)($submittedCartItems['notes'] ?? '')),
+        ]];
+        $shein_items = array_map(static function (array $item): array {
+            return [
+                'sku' => (string)$item['goods_sn'],
+                'goods_sn' => (string)$item['goods_sn'],
+                'sku_code' => (string)$item['sku_code'],
+                'name' => (string)$item['title'],
+                'image' => (string)($item['image_url'] ?? ''),
+                'link' => (string)$item['product_url'],
+                'quantity' => (int)$item['quantity'],
+                'price' => (float)$item['unit_price_yer'],
+            ];
+        }, $cart_import['items']);
+    }
     $clean_items = [];
     foreach ($items as $itm) {
         if (!is_array($itm)) {
@@ -139,7 +206,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     $clean_shein_items = [];
     if (is_array($shein_items)) {
         foreach ($shein_items as $index => $shein_item) {
-            $shein_sku   = sheinNormalizeSku($shein_item['sku'] ?? '');
+            $shein_sku   = $cart_import ? trim((string)($shein_item['goods_sn'] ?? '')) : sheinNormalizeSku($shein_item['sku'] ?? '');
             $shein_name  = trim($shein_item['name']  ?? '');
             $shein_image = trim($shein_item['image'] ?? '');
 
@@ -148,8 +215,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             // filled in from the SKU entry page.
             $clean_shein_items[] = [
                 'sku'   => $shein_sku,
+                'goods_sn' => $cart_import ? $shein_sku : null,
+                'sku_code' => $cart_import ? trim((string)($shein_item['sku_code'] ?? '')) : null,
                 'name'  => $shein_name,
                 'image' => $shein_image,
+                'link' => $cart_import ? trim((string)($shein_item['link'] ?? '')) : '',
+                'quantity' => $cart_import ? max(1, (int)($shein_item['quantity'] ?? 1)) : 1,
+                'price' => $cart_import ? max(0, (float)($shein_item['price'] ?? 0)) : 0,
             ];
         }
     }
@@ -376,7 +448,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 $automatic_discount_amount ?? 0,
                 $coupon_id ?: null,
                 $coupon_code ?: null,
-                $customer['currency'] ?? 'YER',
+                    $cart_import ? 'YER' : ($customer['currency'] ?? 'YER'),
                 $final_invoice_number // Insert the final invoice number right away
             ]);
 
@@ -395,11 +467,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 $shein_item_stmt = $db->prepare("
                     INSERT INTO order_items (
                         order_id, product_name, shein_product_id, shein_sku, status, quantity, unit_price, total_price, notes, product_link, product_status
-                    ) VALUES (?, ?, ?, ?, 'pending', 1, 0, 0, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)
                 ");
 
                 foreach ($shein_items as $index => $shein_item) {
-                    $sku = sheinNormalizeSku($shein_item['sku'] ?? '');
+                    $sku = $cart_import
+                        ? trim((string)($shein_item['goods_sn'] ?? ''))
+                        : sheinNormalizeSku($shein_item['sku'] ?? '');
                     $fallback_name = 'منتج SHEIN #' . ($index + 1);
 
                     if ($sku === '') {
@@ -408,6 +482,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                             $fallback_name,
                             null,
                             null,
+                            1,
+                            0,
+                            0,
                             $notes,
                             null,
                             'available',
@@ -416,6 +493,11 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                     }
 
                     $product_data = sheinExtractProductDataBySku($sku);
+                    if ($cart_import) {
+                        $product_data['shein_sku'] = $sku;
+                        $product_data['price'] = (string)$shein_item['price'];
+                        $product_data['link'] = (string)$shein_item['link'];
+                    }
 
                     if (trim($shein_item['name'] ?? '') !== '') {
                         $product_data['name'] = trim($shein_item['name']);
@@ -424,16 +506,22 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                         $product_data['image'] = trim($shein_item['image']);
                     }
 
-                    $shein_product_id = sheinFindOrCreateProduct($db, $product_data);
+                    $shein_product_id = sheinFindOrCreateProduct($db, $product_data, (bool)$cart_import);
                     $product_name = $product_data['name'] !== '' ? $product_data['name'] : 'SHEIN SKU ' . $product_data['shein_sku'];
+                    $product_name = mb_substr($product_name, 0, 255, 'UTF-8');
+                    $itemQuantity = max(1, (int)($shein_item['quantity'] ?? 1));
+                    $itemUnitPrice = $cart_import ? round((float)$shein_item['price'], 2) : 0.0;
 
                     $shein_item_stmt->execute([
                         $order_id,
                         $product_name,
                         $shein_product_id,
                         $product_data['shein_sku'],
+                        $itemQuantity,
+                        $itemUnitPrice,
+                        round($itemQuantity * $itemUnitPrice, 2),
                         $notes,
-                        $product_data['link'],
+                        $product_data['link'] ?: null,
                         'available',
                     ]);
                 }
@@ -484,6 +572,18 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             // ===================================================================
             // Image Upload
             // ===================================================================
+            $orderImageDisplayOrder = 0;
+            if ($cart_import) {
+                foreach ($cart_import['items'] as $cartImageItem) {
+                    try {
+                        if (sheinSaveCartImage($db, (int)$order_id, $cartImageItem, $orderImageDisplayOrder, (int)$_SESSION['user_id'])) {
+                            $orderImageDisplayOrder++;
+                        }
+                    } catch (Throwable $imageError) {
+                        error_log('Could not save SHEIN cart image for order ' . $order_id . ': ' . $imageError->getMessage());
+                    }
+                }
+            }
             if (isset($_FILES['order_images']) && is_array($_FILES['order_images']['name'])) {
                 $upload_dir = '../../uploads/orders/images/';
                 if (!file_exists($upload_dir)) mkdir($upload_dir, 0755, true);
@@ -499,7 +599,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                         
                         if (move_uploaded_file($file_tmp, $upload_dir . $new_filename)) {
                             $db->prepare("INSERT INTO order_images (order_id, image_path, image_name, image_type, image_size, display_order, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?)")
-                               ->execute([$order_id, 'uploads/orders/images/' . $new_filename, $filename, $file_type, $file_size, $key, $_SESSION['user_id']]);
+                               ->execute([$order_id, 'uploads/orders/images/' . $new_filename, $filename, $file_type, $file_size, $orderImageDisplayOrder++, $_SESSION['user_id']]);
                         } else {
                             error_log("Failed to move uploaded file for order $order_id: " . $filename . " (Error: " . $_FILES['order_images']['error'][$key] . ")");
                         }
@@ -593,6 +693,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             // ===================================================================
 
             $db->commit();
+            if ($cart_import_token !== '') unset($_SESSION['shein_cart_imports'][$cart_import_token]);
             $success_message = 'تم إنشاء الطلب بنجاح';
             header("Location: " . yaman_app_path('/modules/orders/index.php'));
             exit();
@@ -763,7 +864,14 @@ include '../../includes/header.php';
                         <div class="grid grid-cols-1 gap-4">
                             <div>
                                 <label class="block text-sm font-medium text-gray-700 mb-2">رابط السلة</label>
-                                <input type="url" name="items[0][product_link]" class="form-input" placeholder="https://example.com/basket">
+                                <div class="flex gap-2">
+                                    <input type="url" id="sheinBasketUrl" name="items[0][product_link]" class="form-input dir-ltr" placeholder="https://onelink.shein.com/...">
+                                    <button type="button" id="fetchSheinCartBtn" class="shrink-0 px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 font-semibold">
+                                        <i class="fas fa-cloud-download-alt ml-1"></i> جلب سلة SHEIN
+                                    </button>
+                                </div>
+                                <div id="sheinCartImportMessage" class="hidden mt-2 rounded-lg p-3 text-sm" role="status"></div>
+                                <input type="hidden" id="sheinCartImportToken" name="shein_cart_import_token" value="">
                             </div>
 
                             <div>
@@ -779,7 +887,7 @@ include '../../includes/header.php';
 
                                 <div>
                                     <label class="block text-sm font-medium text-gray-700 mb-2">الإجمالي (ريال)</label>
-                                    <input type="number" name="items[0][total]" value="0" min="0" step="1" class="form-input item-total-input" oninput="updateTotals()">
+                                    <input type="number" name="items[0][total]" value="0" min="0" step="0.01" class="form-input item-total-input" oninput="updateTotals()">
                                 </div>
                             </div>
 
@@ -905,6 +1013,7 @@ include '../../includes/header.php';
                                     </div>
                                     <input type="file" id="order_images" name="order_images[]" multiple class="hidden" onchange="previewImages(this)">
                                 </label>
+                                <div id="sheinCartImagePreview" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4 mt-4 hidden"></div>
                                 <div id="imagePreviewContainer" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4 mt-4 hidden"></div>
                             </div>
                         </div>
@@ -937,6 +1046,8 @@ include '../../includes/header.php';
     let appliedCoupon = null;
     let selectedCustomerType = null;
     let selectedCustomerTypeId = null;
+    let sheinImportedProducts = null;
+    let sheinImportedCartUrl = '';
 
     customerSearch.addEventListener('input', function() {
         const searchTerm = this.value.trim().toLowerCase();
@@ -1041,7 +1152,9 @@ include '../../includes/header.php';
         const badge = document.getElementById('sheinGroupsCount');
         if (!quantityInput || !container) return;
 
-        const count = Math.max(0, parseInt(quantityInput.value, 10) || 0);
+        const count = sheinImportedProducts
+            ? sheinImportedProducts.reduce((sum, product) => sum + (parseInt(product.quantity, 10) || 1), 0)
+            : Math.max(0, parseInt(quantityInput.value, 10) || 0);
 
         // Preserve existing values before re-render
         const existing = {};
@@ -1056,7 +1169,7 @@ include '../../includes/header.php';
 
         container.innerHTML = '';
         for (let i = 0; i < count; i++) {
-            const data = existing[i] || {};
+            const data = (sheinImportedProducts ? sheinImportedProducts[i] : null) || existing[i] || {};
             const fetched = data.name !== '';
 
             const group = document.createElement('div');
@@ -1064,17 +1177,17 @@ include '../../includes/header.php';
             group.dataset.sheinIndex = i;
             group.innerHTML = `
                 <div class="flex items-center justify-between mb-2">
-                    <span class="font-semibold text-gray-700">منتج SHEIN #${i + 1}</span>
+                    <span class="font-semibold text-gray-700">${escapeHtml(data.name || ('منتج SHEIN #' + (i + 1)))}</span>
                     <span class="shein-status text-xs ${fetched ? 'text-green-600' : 'text-gray-400'}">${fetched ? '&#10003; تم الجلب' : 'بانتظار الجلب'}</span>
                 </div>
                 <div class="flex gap-2 items-end">
                     <div class="flex-1">
                         <label class="block text-xs font-medium text-gray-600 mb-1">SKU</label>
-                        <input type="text" name="shein_items[${i}][sku]" value="${escapeHtml(data.sku || '')}"
+                        <input type="text" name="shein_items[${i}][sku]" value="${escapeHtml(data.sku || '')}" ${sheinImportedProducts ? 'readonly' : ''}
                                class="form-input shein-sku dir-ltr" placeholder="مثال: SK2410290496477028">
                     </div>
                     <button type="button"
-                            class="shein-fetch-btn flex-shrink-0 px-3 py-2 bg-purple-600 text-white text-xs font-bold rounded-lg hover:bg-purple-700 active:scale-95 transition-all"
+                            class="shein-fetch-btn flex-shrink-0 px-3 py-2 bg-purple-600 text-white text-xs font-bold rounded-lg hover:bg-purple-700 active:scale-95 transition-all ${sheinImportedProducts ? 'hidden' : ''}"
                             title="جلب بيانات المنتج">
                         <i class="fas fa-search"></i> جلب
                     </button>
@@ -1157,6 +1270,101 @@ include '../../includes/header.php';
             });
         });
     }
+
+    function setSheinCartMessage(message, type) {
+        const el = document.getElementById('sheinCartImportMessage');
+        el.textContent = message;
+        el.className = `mt-2 rounded-lg p-3 text-sm ${type === 'error' ? 'bg-red-100 text-red-800' : 'bg-green-100 text-green-800'}`;
+    }
+
+    async function fetchSheinCart() {
+        const input = document.getElementById('sheinBasketUrl');
+        const button = document.getElementById('fetchSheinCartBtn');
+        const url = input.value.trim();
+        if (!url) return setSheinCartMessage('أدخل رابط سلة SHEIN أولاً.', 'error');
+        document.getElementById('sheinCartImportToken').value = '';
+        sheinImportedProducts = null;
+        sheinImportedCartUrl = '';
+        document.getElementById('sheinCartImagePreview').replaceChildren();
+        document.getElementById('sheinCartImagePreview').classList.add('hidden');
+        document.querySelector('input[name="items[0][item_count]"]').value = '1';
+        document.querySelector('input[name="items[0][total]"]').value = '0';
+        document.getElementById('sheinProductGroups').replaceChildren();
+        renderSheinProductGroups();
+        button.disabled = true;
+        button.innerHTML = '<i class="fas fa-spinner fa-spin ml-1"></i> جاري جلب السلة';
+        try {
+            const response = await fetch('ajax/fetch_shein_cart.php', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-Token': document.querySelector('#orderForm input[name="csrf_token"]')?.value || ''
+                },
+                body: JSON.stringify({url})
+            });
+            const data = await response.json();
+            if (!response.ok || !data.success) throw new Error(data.message || 'تعذر جلب السلة.');
+
+            sheinImportedProducts = data.items.map(product => ({
+                sku: product.goods_sn,
+                goods_sn: product.goods_sn,
+                sku_code: product.sku_code,
+                name: product.title,
+                image: product.image_url || '',
+                link: product.product_url,
+                quantity: product.quantity,
+                price: product.unit_price_yer
+            }));
+            sheinImportedCartUrl = url;
+            document.getElementById('sheinCartImportToken').value = data.import_token;
+            document.querySelector('input[name="items[0][item_count]"]').value = data.item_count;
+            document.querySelector('input[name="items[0][total]"]').value = Number(data.cart_total_yer).toFixed(2);
+
+            const imageContainer = document.getElementById('sheinCartImagePreview');
+            imageContainer.replaceChildren();
+            for (const product of data.items) {
+                if (!product.image_url) continue;
+                const card = document.createElement('div');
+                card.className = 'border rounded-lg bg-white p-2';
+                const image = document.createElement('img');
+                image.src = product.image_url;
+                image.alt = product.title;
+                image.loading = 'lazy';
+                image.className = 'w-full h-28 object-contain rounded';
+                const caption = document.createElement('p');
+                caption.className = 'text-xs mt-1 line-clamp-2';
+                caption.textContent = product.title;
+                card.append(image, caption);
+                imageContainer.appendChild(card);
+            }
+            imageContainer.classList.toggle('hidden', imageContainer.childElementCount === 0);
+            renderSheinProductGroups();
+            await updateTotals();
+            setSheinCartMessage(`تم جلب ${data.product_count} منتجًا (${data.item_count} قطعة). الإجمالي ${Number(data.cart_total_sar).toFixed(2)} SAR، وتم تحويله إلى ${Number(data.cart_total_yer).toFixed(2)} YER بسعر الصرف الحالي.`, 'success');
+        } catch (error) {
+            setSheinCartMessage(error.message || 'حدث خطأ أثناء جلب سلة SHEIN.', 'error');
+        } finally {
+            button.disabled = false;
+            button.innerHTML = '<i class="fas fa-cloud-download-alt ml-1"></i> جلب سلة SHEIN';
+        }
+    }
+
+    document.getElementById('fetchSheinCartBtn').addEventListener('click', fetchSheinCart);
+
+    document.getElementById('sheinBasketUrl').addEventListener('input', function() {
+        if (!sheinImportedCartUrl || this.value.trim() === sheinImportedCartUrl) return;
+        sheinImportedCartUrl = '';
+        sheinImportedProducts = null;
+        document.getElementById('sheinCartImportToken').value = '';
+        document.getElementById('sheinCartImagePreview').replaceChildren();
+        document.getElementById('sheinCartImagePreview').classList.add('hidden');
+        document.querySelector('input[name="items[0][item_count]"]').value = '1';
+        document.querySelector('input[name="items[0][total]"]').value = '0';
+        document.getElementById('sheinProductGroups').replaceChildren();
+        renderSheinProductGroups();
+        updateTotals();
+        setSheinCartMessage('تم تغيير رابط السلة. اضغط «جلب سلة SHEIN» مرة أخرى قبل الحفظ.', 'error');
+    });
 
     async function updateTotals() {
         let subtotal = 0;

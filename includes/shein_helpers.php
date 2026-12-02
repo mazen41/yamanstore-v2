@@ -77,9 +77,12 @@ function sheinEnsureSchema(PDO $db): void
 // FIND OR CREATE PRODUCT IN DB (upsert)
 // =============================================================================
 
-function sheinFindOrCreateProduct(PDO $db, array $product): int
+function sheinFindOrCreateProduct(PDO $db, array $product, bool $preserveSkuCase = false): int
 {
-    $sku   = sheinNormalizeSku($product['shein_sku'] ?? $product['sku'] ?? '');
+    $rawSku = trim((string)($product['shein_sku'] ?? $product['sku'] ?? ''));
+    $sku   = $preserveSkuCase
+        ? preg_replace('/[^A-Za-z0-9_-]/', '', $rawSku)
+        : sheinNormalizeSku($rawSku);
     $name  = trim($product['name']  ?? '');
     $image = trim($product['image'] ?? '');
     $link  = trim($product['link']  ?? $product['url'] ?? '');

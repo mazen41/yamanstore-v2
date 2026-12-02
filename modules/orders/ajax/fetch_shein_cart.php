@@ -1,0 +1,101 @@
+<?php
+session_start();
+set_time_limit(180);
+header('Content-Type: application/json; charset=utf-8');
+
+if (!isset($_SESSION['user_id'])) {
+    http_response_code(401);
+    echo json_encode(['success' => false, 'message' => 'انتهت الجلسة، يرجى تسجيل الدخول'], JSON_UNESCAPED_UNICODE);
+    exit();
+}
+if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+    http_response_code(405);
+    echo json_encode(['success' => false, 'message' => 'طريقة الطلب غير مدعومة'], JSON_UNESCAPED_UNICODE);
+    exit();
+}
+
+require_once '../../../config/database.php';
+require_once '../../../includes/check_permissions.php';
+require_once '../../../includes/csrf.php';
+
+$userId = (int)$_SESSION['user_id'];
+if (!hasPermission($userId, 'orders', 'add')) {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'message' => 'ليس لديك صلاحية لإنشاء طلب'], JSON_UNESCAPED_UNICODE);
+    exit();
+}
+$csrf = $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
+if (!is_string($csrf) || !hash_equals(yaman_csrf_token(), $csrf)) {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'message' => 'انتهت صلاحية رمز الأمان؛ حدّث الصفحة'], JSON_UNESCAPED_UNICODE);
+    exit();
+}
+
+$request = json_decode(file_get_contents('php://input'), true);
+$url = trim((string)($request['url'] ?? ''));
+$parts = parse_url($url);
+if (!$parts || strtolower($parts['scheme'] ?? '') !== 'https' || !in_array(strtolower($parts['host'] ?? ''), ['onelink.shein.com', 'm.shein.com', 'ar.shein.com'], true)) {
+    http_response_code(422);
+    echo json_encode(['success' => false, 'message' => 'أدخل رابط سلة SHEIN صالحًا'], JSON_UNESCAPED_UNICODE);
+    exit();
+}
+
+try {
+    $rateStmt = $db->prepare("SELECT setting_value FROM system_settings WHERE setting_key = 'exchange_rate_sar_yer' LIMIT 1");
+    $rateStmt->execute();
+    $exchangeRate = (float)$rateStmt->fetchColumn();
+    if (!is_finite($exchangeRate) || $exchangeRate <= 0) {
+        throw new RuntimeException('سعر صرف الريال السعودي إلى اليمني غير مضبوط في إعدادات النظام');
+    }
+
+    $python = getenv('YAMAN_PYTHON_BIN') ?: 'python';
+    $script = realpath(__DIR__ . '/../../../tools/shein_cart_extract.py');
+    if (!$script || !is_file($script)) throw new RuntimeException('ملف مستخرج سلة SHEIN غير موجود');
+
+    $descriptor = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
+    $process = proc_open([$python, $script], $descriptor, $pipes, dirname(__DIR__, 3));
+    if (!is_resource($process)) throw new RuntimeException('تعذر تشغيل Python');
+    fwrite($pipes[0], json_encode(['url' => $url], JSON_UNESCAPED_SLASHES));
+    fclose($pipes[0]);
+    stream_set_timeout($pipes[1], 150);
+    $stdout = stream_get_contents($pipes[1]);
+    fclose($pipes[1]);
+    $stderr = stream_get_contents($pipes[2]);
+    fclose($pipes[2]);
+    $exitCode = proc_close($process);
+    $result = json_decode($stdout, true);
+    if ($exitCode !== 0 || !is_array($result)) {
+        error_log('SHEIN cart Python extraction failed: ' . substr((string)$stderr, 0, 1000));
+        throw new RuntimeException('تعذر تشغيل مستخرج سلة SHEIN؛ تأكد من تثبيت Playwright وChromium في Python الخاص بالخادم');
+    }
+    if (empty($result['success'])) {
+        http_response_code(422);
+        echo json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit();
+    }
+
+    $cartTotalSar = (float)$result['cart_total_sar'];
+    $result['cart_total_yer'] = round($cartTotalSar * $exchangeRate, 2);
+    $result['exchange_rate_sar_yer'] = $exchangeRate;
+    $result['items'] = array_map(static function (array $item) use ($exchangeRate): array {
+        $item['unit_price_yer'] = round((float)$item['unit_price_sar'] * $exchangeRate, 2);
+        return $item;
+    }, $result['items']);
+
+    // Keep the authoritative scrape in the session. The order POST uses this
+    // server copy instead of trusting client-edited prices or product IDs.
+    if (empty($_SESSION['shein_cart_imports']) || !is_array($_SESSION['shein_cart_imports'])) {
+        $_SESSION['shein_cart_imports'] = [];
+    }
+    foreach ($_SESSION['shein_cart_imports'] as $key => $entry) {
+        if (($entry['created_at'] ?? 0) < time() - 3600) unset($_SESSION['shein_cart_imports'][$key]);
+    }
+    $token = bin2hex(random_bytes(24));
+    $_SESSION['shein_cart_imports'][$token] = ['created_at' => time(), 'cart' => $result];
+    $result['import_token'] = $token;
+    echo json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+} catch (Throwable $e) {
+    http_response_code(422);
+    error_log('SHEIN cart import error: ' . $e->getMessage());
+    echo json_encode(['success' => false, 'message' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+}
