@@ -287,9 +287,9 @@ include '../../includes/header.php';
                 <div class="card-box">
                     <div class="card-header" style="cursor:pointer" onclick="toggleOrderItems()">
                         <h3 class="card-title text-indigo-600"><i class="fas fa-shopping-cart"></i> منتجات الطلب (<?php echo count($items); ?>)</h3>
-                        <span id="orderItemsToggleIcon" class="text-gray-400"><i class="fas fa-chevron-down"></i></span>
+                        <span id="orderItemsToggleIcon" class="text-gray-400"><i class="fas fa-chevron-<?php echo $isSheinBasketOrder ? 'up' : 'down'; ?>"></i></span>
                     </div>
-                    <div id="orderItemsBody" style="display:none">
+                    <div id="orderItemsBody" style="display:<?php echo $isSheinBasketOrder ? 'block' : 'none'; ?>">
                     <?php if ($isSheinBasketOrder): ?>
                         <div class="space-y-3 p-4">
                             <?php foreach ($items as $item): ?>

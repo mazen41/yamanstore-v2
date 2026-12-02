@@ -35,7 +35,7 @@ function yaman_shein_render_readonly_card(array $item): string
     ob_start();
     ?>
     <article class="shein-cart-card<?= $image === '' ? ' shein-cart-card-no-image' : '' ?>" dir="rtl">
-        <?php if ($image !== ''): ?><img class="shein-cart-image" src="<?= yaman_shein_card_escape($image) ?>" alt="<?= yaman_shein_card_escape($title) ?>" loading="lazy"><?php endif; ?>
+        <?php if ($image !== ''): ?><img class="shein-cart-image" src="<?= yaman_shein_card_escape($image) ?>" alt="<?= yaman_shein_card_escape($title) ?>" loading="eager"><?php endif; ?>
         <div class="shein-cart-content">
             <?php if ($title !== ''): ?><h4 class="shein-cart-title" title="<?= yaman_shein_card_escape($title) ?>"><?= yaman_shein_card_escape($title) ?></h4><?php endif; ?>
             <?php if ($seller !== ''): ?><div class="shein-cart-seller"><i class="fas fa-store shein-cart-store-icon" aria-hidden="true"></i><?= yaman_shein_card_escape($seller) ?></div><?php endif; ?>
