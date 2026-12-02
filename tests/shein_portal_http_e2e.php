@@ -41,16 +41,17 @@ foreach ($pageCookies as $cookieLine) {
     if (isset($cookieParts[5])) $pageCookieNames[] = $cookieParts[5];
 }
 $pageError = curl_error($ch);
-curl_close($ch);
 if (!is_string($html) || $pageStatus !== 200 || !preg_match('/name="csrf_token" value="([a-f0-9]+)"/', $html, $csrfMatch)) {
+    curl_close($ch);
     @unlink($cookieJar); @unlink($proofPath);
     e2e_fail('Portal form fetch failed: HTTP ' . $pageStatus . ($pageError ? ' transport error' : ''), 3);
 }
 $csrf = $csrfMatch[1];
 $basketUrl = 'https://onelink.shein.com/62/69zxcy09qagk?shc=2_RFQP3XvEcT3';
-$fetch = curl_init($base . '/modules/orders/ajax/fetch_shein_cart.php');
+$fetch = $ch;
 curl_setopt_array($fetch, [
     CURLOPT_RETURNTRANSFER => true,
+    CURLOPT_URL => $base . '/modules/orders/ajax/fetch_shein_cart.php',
     CURLOPT_POST => true,
     CURLOPT_POSTFIELDS => json_encode(['url' => $basketUrl, 'portal_token' => $portalToken], JSON_UNESCAPED_SLASHES),
     CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'X-CSRF-Token: ' . $csrf],
@@ -61,9 +62,9 @@ curl_setopt_array($fetch, [
 $fetchBody = curl_exec($fetch);
 $fetchStatus = (int)curl_getinfo($fetch, CURLINFO_HTTP_CODE);
 $fetchError = curl_error($fetch);
-curl_close($fetch);
 $cart = json_decode((string)$fetchBody, true);
 if ($fetchStatus !== 200 || !is_array($cart) || empty($cart['success']) || empty($cart['import_token'])) {
+    curl_close($fetch);
     $cookieContents = @file_get_contents($cookieJar) ?: '';
     $cookieNames = [];
     foreach (preg_split('/\r?\n/', $cookieContents) as $cookieLine) {
@@ -113,11 +114,13 @@ if (!empty($cart['items'][0]['quantity'])) $form['shein_items[0][quantity]'] = '
 if (!empty($cart['items'][1]['quantity'])) $form['shein_items[1][quantity]'] = '2';
 $form['payment_proof'] = new CURLFile($proofPath, 'image/svg+xml', 'YAMAN_TEST_ONLY_NOT_A_PAYMENT.svg');
 
-$submit = curl_init($basePage);
+$submit = $fetch;
 curl_setopt_array($submit, [
     CURLOPT_RETURNTRANSFER => true,
+    CURLOPT_URL => $basePage,
     CURLOPT_POST => true,
     CURLOPT_POSTFIELDS => $form,
+    CURLOPT_HTTPHEADER => [],
     CURLOPT_COOKIEJAR => $cookieJar,
     CURLOPT_COOKIEFILE => $cookieJar,
     CURLOPT_FOLLOWLOCATION => true,
