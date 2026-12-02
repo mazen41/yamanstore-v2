@@ -567,6 +567,61 @@ $app_base   = ($__doc_root !== '' && $__app_dir !== '' && strncasecmp($__app_dir
                     <?php include __DIR__ . "/dynamic_sidebar.php"; ?>
 
                     <?php
+                    $showAccountingSetupPrompt = false;
+                    $accountingSetupIncomplete = isset($_SESSION['user_id']) && empty($accounting_setup_ready);
+                    if ($accountingSetupIncomplete && empty($_SESSION['accounting_setup_prompted'])) {
+                        $_SESSION['accounting_setup_prompted'] = true;
+                        $showAccountingSetupPrompt = true;
+                    }
+                    ?>
+                    <?php if ($accountingSetupIncomplete): ?>
+                        <div id="accountingSetupModal" dir="rtl" role="dialog" aria-modal="true"
+                            aria-labelledby="accountingSetupModalTitle" aria-describedby="accountingSetupModalText"
+                            data-auto-open="<?php echo $showAccountingSetupPrompt ? 'true' : 'false'; ?>"
+                            style="display:none"
+                            class="fixed inset-0 z-[100] items-center justify-center bg-black/50 p-4">
+                            <div class="w-full max-w-lg rounded-xl bg-white p-6 shadow-2xl">
+                                <h2 id="accountingSetupModalTitle" class="text-xl font-bold text-gray-900">إكمال إعداد المحاسبة مطلوب</h2>
+                                <p id="accountingSetupModalText" class="mt-3 leading-7 text-gray-700">أدخل رأس المال الافتتاحي من سجلات الشركة أولاً. لن تعمل هذه الصفحات قبل ذلك.</p>
+                                <div class="mt-6 flex flex-wrap items-center gap-3">
+                                    <a href="<?php echo htmlspecialchars(yaman_app_path('/modules/accounting/opening_balance.php'), ENT_QUOTES, 'UTF-8'); ?>"
+                                        class="rounded-lg bg-emerald-700 px-4 py-2 font-semibold text-white hover:bg-emerald-800">تسجيل رأس المال الافتتاحي</a>
+                                    <button type="button" id="accountingSetupModalClose"
+                                        class="rounded-lg border border-gray-300 px-4 py-2 font-semibold text-gray-700 hover:bg-gray-100">إغلاق</button>
+                                </div>
+                            </div>
+                        </div>
+                        <script>
+                            (function () {
+                                const modal = document.getElementById('accountingSetupModal');
+                                if (!modal) return;
+                                function openAccountingSetupModal() {
+                                    modal.style.display = 'flex';
+                                    document.getElementById('accountingSetupModalClose').focus();
+                                }
+                                function closeAccountingSetupModal() {
+                                    modal.style.display = 'none';
+                                }
+                                document.addEventListener('click', function (event) {
+                                    const disabledLink = event.target.closest('a[aria-disabled="true"]');
+                                    if (disabledLink) {
+                                        event.preventDefault();
+                                        openAccountingSetupModal();
+                                    }
+                                });
+                                document.getElementById('accountingSetupModalClose').addEventListener('click', closeAccountingSetupModal);
+                                modal.addEventListener('click', function (event) {
+                                    if (event.target === modal) closeAccountingSetupModal();
+                                });
+                                document.addEventListener('keydown', function (event) {
+                                    if (event.key === 'Escape' && modal.style.display !== 'none') closeAccountingSetupModal();
+                                });
+                                if (modal.dataset.autoOpen === 'true') openAccountingSetupModal();
+                            })();
+                        </script>
+                    <?php endif; ?>
+
+                    <?php
                     // Super Admin only: Portal Slider settings shortcut
                     try {
                         if (isset($_SESSION['user_id'])) {

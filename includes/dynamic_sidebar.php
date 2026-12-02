@@ -165,7 +165,7 @@ if (!function_exists('yaman_sidebar_class')) {
     function yaman_sidebar_class(array $module): string
     {
         if (!empty($module['setup_disabled'])) {
-            return 'opacity-40 cursor-not-allowed pointer-events-none';
+            return 'opacity-40 cursor-not-allowed';
         }
         return strpos($_SERVER['PHP_SELF'], $module['route']) !== false ? 'active' : '';
     }
