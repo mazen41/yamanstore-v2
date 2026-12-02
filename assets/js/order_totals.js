@@ -5,7 +5,8 @@
         const net = Math.max(0, (Number(subtotal) || 0) - (Number(discount) || 0));
         const shippingAmount = Math.max(0, Number(shipping) || 0);
         const taxable = Math.max(0, net + shippingAmount);
-        const tax = Math.round((taxable * Math.max(0, Number(taxRate) || 0) + Number.EPSILON) * 100) / 100;
+        const rate = Math.max(0, Number(taxRate) || 0);
+        const tax = Math.round((taxable * rate / 100 + Number.EPSILON) * 100) / 100;
         return { subtotal: Number(subtotal) || 0, net, shipping: shippingAmount, taxable, tax, total: taxable + tax };
     };
 
