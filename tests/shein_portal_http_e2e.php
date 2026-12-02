@@ -59,10 +59,15 @@ curl_close($fetch);
 $cart = json_decode((string)$fetchBody, true);
 if ($fetchStatus !== 200 || !is_array($cart) || empty($cart['success']) || empty($cart['import_token'])) {
     $cookieContents = @file_get_contents($cookieJar) ?: '';
-    $sessionCookiePresent = (bool)preg_match('/^(?:#HttpOnly_)?[^\r\n]*\t(?:PHPSESSID|YAMANSESSID)\t/m', $cookieContents);
+    $cookieNames = [];
+    foreach (preg_split('/\r?\n/', $cookieContents) as $cookieLine) {
+        if ($cookieLine === '' || $cookieLine[0] === '#') continue;
+        $cookieParts = explode("\t", $cookieLine);
+        if (isset($cookieParts[5])) $cookieNames[] = $cookieParts[5];
+    }
     @unlink($cookieJar); @unlink($proofPath);
     $fetchMessage = is_array($cart) ? (string)($cart['message'] ?? '') : '';
-    e2e_fail('Portal basket fetch failed: HTTP ' . $fetchStatus . ($fetchError ? ' transport error' : '') . ($fetchMessage !== '' ? '; ' . $fetchMessage : '') . '; session_cookie=' . ($sessionCookiePresent ? 'present' : 'missing') . '; csrf_fingerprint=' . substr(hash('sha256', $csrf), 0, 8), 4);
+    e2e_fail('Portal basket fetch failed: HTTP ' . $fetchStatus . ($fetchError ? ' transport error' : '') . ($fetchMessage !== '' ? '; ' . $fetchMessage : '') . '; cookie_names=' . implode(',', array_unique($cookieNames)) . '; csrf_fingerprint=' . substr(hash('sha256', $csrf), 0, 8), 4);
 }
 
 $rows = [];
