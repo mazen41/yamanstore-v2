@@ -273,7 +273,7 @@ include '../../includes/header.php';
                                                 <div>
                                                     <strong><?php echo htmlspecialchars($item['shein_product_name'] ?? 'منتج SHEIN'); ?></strong>
                                                     <div>SKU: <span dir="ltr"><?php echo htmlspecialchars($item['shein_sku']); ?></span></div>
-                                                    <div>السعر: <?php echo number_format((float)($item['unit_price_sar'] ?? 0), 2, '.', ','); ?> SAR · <?php echo number_format((float)($item['unit_price_yer'] ?? 0), 2, '.', ','); ?> YER</div>
+                                                    <div>سعر الرابط: <?php echo number_format((float)($item['shein_imported_unit_price_sar'] ?? $item['unit_price_sar'] ?? 0), 2, '.', ','); ?> SAR · السعر المعتمد: <?php echo number_format((float)($item['unit_price_sar'] ?? 0), 2, '.', ','); ?> SAR · <?php echo number_format((float)($item['unit_price_yer'] ?? 0), 2, '.', ','); ?> YER</div>
                                                     <div><?php echo htmlspecialchars(trim(($item['shein_color'] ?? '') . ' / ' . ($item['shein_size'] ?? ''), ' /')); ?></div>
                                                     <?php if (!empty($item['shein_details'])): ?><div>تفاصيل: <?php echo htmlspecialchars($item['shein_details']); ?></div><?php endif; ?>
                                                 </div>
@@ -379,6 +379,13 @@ include '../../includes/header.php';
                             <hr class="my-6">
                             <div class="space-y-2 text-sm">
                                 <div class="flex justify-between"><span>المجموع الفرعي:</span><span id="subtotalDisplay">0.00</span></div>
+                                <?php if (($approval['shein_app_checkout_total_sar'] ?? null) !== null): ?>
+                                <div class="rounded bg-amber-50 p-2 text-amber-950">
+                                    <div class="font-semibold">SHEIN account discount / adjustment</div>
+                                    <div><?php echo number_format((float)$approval['shein_account_discount_sar'], 2, '.', ','); ?> SAR · <?php echo number_format((float)$approval['shein_account_discount_yer'], 2, '.', ','); ?> YER</div>
+                                    <div>SHEIN app checkout total: <?php echo number_format((float)$approval['shein_app_checkout_total_sar'], 2, '.', ','); ?> SAR</div>
+                                </div>
+                                <?php endif; ?>
                                 <div class="flex justify-between text-red-500"><span>إجمالي الخصم:</span><span>-<span id="totalDiscountDisplay">0.00</span></span></div>
                                 <div class="flex justify-between"><span>الشحن:</span><span>+<span id="shippingDisplay">0.00</span></span></div>
                                 <div class="flex justify-between"><span>المبلغ المدفوع:</span><span id="paidAmountDisplay" class="font-bold text-green-600">0.00</span></div>
@@ -584,7 +591,9 @@ include '../../includes/header.php';
     const customerTypeIdForDiscount = <?php echo json_encode($customer_type_id_for_discount); ?>;
 
     async function updateTotals() {
-        let subtotal = Array.from(document.querySelectorAll('.item-total-input')).reduce((sum, input) => sum + (parseFloat(input.value) || 0), 0);
+                                let subtotal = Array.from(document.querySelectorAll('.item-total-input')).reduce((sum, input) => sum + (parseFloat(input.value) || 0), 0);
+        subtotal += <?php echo json_encode((float)($approval['shein_account_discount_yer'] ?? 0)); ?>;
+        subtotal = Math.max(0, subtotal);
         const shippingCost = parseFloat(document.getElementById('shipping_cost_admin').value) || 0;
         const paidAmount = parseFloat(document.getElementById('paid_amount_admin').value) || 0;
         const couponDiscountAmt = parseFloat(document.getElementById('coupon_discount_amount').value) || 0;

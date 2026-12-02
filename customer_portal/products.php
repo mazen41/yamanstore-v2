@@ -1237,18 +1237,10 @@ foreach ($products as $key => $product) {
             badge.innerText = totalQty; headerCount.innerText = totalQty;
             subtotalEl.innerText = `${fmtCurrencyExact(sumOfOriginalPrices)} ${CURRENCY}`;
 
-            // Toggle between the two total display modes
-            if (totalDiscountAmount > 0.01) { 
-                withDiscountBox.classList.remove('hidden');
-                noDiscountBox.classList.add('hidden');
-                const discountedBase = window.yamanCalculateOrderTotals(sumOfOriginalPrices, 0, SHIPPING_COST, CART_TAX_RATE);
-                discountInlineEl.innerText = fmtCurrencyExact(totalDiscountAmount + (discountedBase.tax - cartTax));
-                totalEl.innerText = fmtCurrencyExact(finalTotal);
-            } else { 
-                withDiscountBox.classList.add('hidden');
-                noDiscountBox.classList.remove('hidden');
-                totalPlainEl.innerText = fmtCurrencyExact(finalTotal);
-            }
+            // Keep the displayed payable total as one unambiguous amount.
+            withDiscountBox.classList.add('hidden');
+            noDiscountBox.classList.remove('hidden');
+            totalPlainEl.innerText = fmtCurrencyExact(finalTotal);
         }
 
         function toggleCart(forceOpen = false) {

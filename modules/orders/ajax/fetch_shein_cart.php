@@ -10,6 +10,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
 }
 
 require_once '../../../config/database.php';
+require_once '../../../includes/shein_cart_session.php';
 // This endpoint authenticates either an order-authorized admin or a portal
 // customer through its active customer token; the module-only route guard
 // would reject portal customers before that endpoint-specific check runs.
@@ -21,13 +22,14 @@ $request = json_decode(file_get_contents('php://input'), true);
 $request = is_array($request) ? $request : [];
 $userId = (int)($_SESSION['user_id'] ?? 0);
 $isAuthorizedAdmin = $userId > 0 && hasPermission($userId, 'orders', 'add');
+$portalToken = trim((string)($request['portal_token'] ?? ''));
 $portalCustomerId = 0;
-if (!$isAuthorizedAdmin && !empty($request['portal_token'])) {
+if ($portalToken !== '') {
     $portalStmt = $db->prepare('SELECT id FROM customers WHERE portal_token = ? AND is_active = 1 LIMIT 1');
-    $portalStmt->execute([trim((string)$request['portal_token'])]);
+    $portalStmt->execute([$portalToken]);
     $portalCustomerId = (int)$portalStmt->fetchColumn();
 }
-if (!$isAuthorizedAdmin && $portalCustomerId <= 0) {
+if (($portalToken !== '' && $portalCustomerId <= 0) || (!$isAuthorizedAdmin && $portalCustomerId <= 0)) {
     http_response_code($userId > 0 ? 403 : 401);
     echo json_encode(['success' => false, 'message' => 'انتهت صلاحية رابط العميل أو لا تملك صلاحية جلب السلة'], JSON_UNESCAPED_UNICODE);
     exit();
@@ -103,32 +105,20 @@ try {
         exit();
     }
 
-    $cartTotalSar = (float)$result['cart_total_sar'];
-    $result['cart_total_yer'] = round($cartTotalSar * $exchangeRate, 2);
     $result['exchange_rate_sar_yer'] = $exchangeRate;
     $result['share_url'] = $url;
-    $result['items'] = array_map(static function (array $item) use ($exchangeRate): array {
-        $item['unit_price_yer'] = round((float)$item['unit_price_sar'] * $exchangeRate, 2);
-        return $item;
-    }, $result['items']);
-    $result['cart_total_yer'] = round(array_sum(array_map(static function (array $item): float {
-        return round((float)$item['unit_price_yer'] * max(1, (int)$item['quantity']), 2);
-    }, $result['items'])), 2);
+    $totals = yaman_shein_recalculate_items($result['items'], $exchangeRate);
+    $result['items'] = $totals['items'];
+    $result['item_count'] = $totals['item_count'];
+    $result['cart_total_sar'] = $totals['cart_total_sar'];
+    $result['cart_total_yer'] = $totals['cart_total_yer'];
 
     // Keep the authoritative scrape in the session. The order POST uses this
     // server copy instead of trusting client-edited prices or product IDs.
-    if (empty($_SESSION['shein_cart_imports']) || !is_array($_SESSION['shein_cart_imports'])) {
-        $_SESSION['shein_cart_imports'] = [];
-    }
-    foreach ($_SESSION['shein_cart_imports'] as $key => $entry) {
-        if (($entry['created_at'] ?? 0) < time() - 3600) unset($_SESSION['shein_cart_imports'][$key]);
-    }
     $token = bin2hex(random_bytes(24));
-    $_SESSION['shein_cart_imports'][$token] = [
-        'created_at' => time(),
-        'cart' => $result,
-        'portal_customer_id' => $portalCustomerId > 0 ? $portalCustomerId : null,
-    ];
+    $ownerType = $portalCustomerId > 0 ? 'portal' : 'admin';
+    $ownerId = $portalCustomerId > 0 ? $portalCustomerId : $userId;
+    yaman_shein_store_import($token, $result, $ownerType, $ownerId);
     $result['import_token'] = $token;
     echo json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 } catch (Throwable $e) {

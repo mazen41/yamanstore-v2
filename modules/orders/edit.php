@@ -678,6 +678,14 @@ include '../../includes/header.php';
                     سعر الصرف المحفوظ لهذا الطلب: 1 SAR = <strong><?php echo number_format((float)$order['shein_exchange_rate_sar_yer'], 2, '.', ','); ?> YER</strong>
                 </div>
             <?php endif; ?>
+            <?php if ($isSheinImportedOrder && $order['shein_app_checkout_total_sar'] !== null): ?>
+                <div class="mb-5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+                    <strong>SHEIN account discount / adjustment:</strong>
+                    <?php echo number_format((float)$order['shein_account_discount_sar'], 2, '.', ','); ?> SAR ·
+                    <?php echo number_format((float)$order['shein_account_discount_yer'], 2, '.', ','); ?> YER
+                    <span class="block mt-1">SHEIN app checkout total: <?php echo number_format((float)$order['shein_app_checkout_total_sar'], 2, '.', ','); ?> SAR</span>
+                </div>
+            <?php endif; ?>
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
 
                 <!-- Right Column: Products & Damaged -->
@@ -730,7 +738,7 @@ include '../../includes/header.php';
                                                     <?php if ($isSheinImportedOrder && !empty($item['shein_sku'])): ?>
                                                         <div class="space-y-1 rounded bg-purple-50 p-2 text-xs text-gray-700">
                                                             <div class="flex flex-wrap gap-x-3 gap-y-1">
-                                                                <?php if ($item['unit_price_sar'] !== null): ?><span>السعر قبل خصم SHEIN: <s><?php echo number_format((float)($item['shein_original_unit_price_sar'] ?? $item['unit_price_sar']), 2, '.', ','); ?> SAR</s> · السعر الحالي: <b><?php echo number_format((float)$item['unit_price_sar'], 2, '.', ','); ?> SAR</b></span><?php endif; ?>
+                                                                <?php if ($item['unit_price_sar'] !== null): ?><span>سعر الرابط المستورد: <?php echo number_format((float)($item['shein_imported_unit_price_sar'] ?? $item['unit_price_sar']), 2, '.', ','); ?> SAR · السعر المعتمد: <b><?php echo number_format((float)$item['unit_price_sar'], 2, '.', ','); ?> SAR</b> · سعر التجزئة: <s><?php echo number_format((float)($item['shein_original_unit_price_sar'] ?? $item['unit_price_sar']), 2, '.', ','); ?> SAR</s></span><?php endif; ?>
                                                                 <span>سعر الوحدة المحول: <b><?php echo number_format((float)($item['unit_price'] ?? 0), 2, '.', ','); ?> YER</b></span>
                                                                 <?php if (!empty($item['shein_color'])): ?><span>اللون: <b><?php echo htmlspecialchars($item['shein_color']); ?></b></span><?php endif; ?>
                                                                 <?php if (!empty($item['shein_size'])): ?><span>المقاس: <b><?php echo htmlspecialchars($item['shein_size']); ?></b></span><?php endif; ?>

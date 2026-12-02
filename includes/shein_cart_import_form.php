@@ -14,12 +14,19 @@ $sheinOrderLinkSelector = $sheinOrderLinkSelector ?? '';
     </div>
     <input type="hidden" id="sheinCartImportToken" name="shein_cart_import_token" value="">
     <div id="sheinCartImportMessage" class="hidden rounded-lg p-3 text-sm" role="status"></div>
+    <p id="sheinPriceDifferenceWarning" class="hidden rounded-lg bg-amber-100 p-3 text-sm font-semibold text-amber-900" role="alert">Link prices may differ from the SHEIN app. Enter the app total to match it.</p>
+    <div id="sheinFormValidationMessage" class="hidden rounded-lg bg-red-100 p-3 text-sm text-red-800" role="alert"></div>
     <div id="sheinImportSummary" class="hidden grid grid-cols-1 gap-2 rounded-lg bg-white p-3 text-sm sm:grid-cols-3">
-        <div>الإجمالي بالريال السعودي: <strong id="sheinTotalSar">0.00</strong> SAR</div>
+        <div>إجمالي أسعار السطور: <strong id="sheinTotalSar">0.00</strong> SAR</div>
         <div>سعر الصرف المستخدم: <strong id="sheinExchangeRate">0.00</strong> YER/SAR</div>
-        <div>الإجمالي بالريال اليمني: <strong id="sheinTotalYer">0.00</strong> YER</div>
+        <div>إجمالي السطور المحول: <strong id="sheinTotalYer">0.00</strong> YER</div>
         <div>الإجمالي قبل خصومات المنتجات: <strong id="sheinOriginalTotalSar">0.00</strong> SAR</div>
         <div>خصم أسعار المنتجات: <strong id="sheinProductDiscountSar">0.00</strong> SAR</div>
+        <label class="block font-semibold" for="sheinAppCheckoutTotalSar">SHEIN app checkout total (SAR)
+            <input type="number" id="sheinAppCheckoutTotalSar" name="shein_app_checkout_total_sar" min="0" step="0.01" class="mt-1 w-full rounded border p-2 text-left font-normal" inputmode="decimal" placeholder="أدخل الإجمالي الظاهر في تطبيق SHEIN">
+        </label>
+        <div>SHEIN account discount / adjustment: <strong id="sheinAccountDiscountSar">—</strong> SAR · <strong id="sheinAccountDiscountYer">—</strong> YER</div>
+        <div>الإجمالي الأساسي المستخدم للطلب: <strong id="sheinEffectiveTotalYer">0.00</strong> YER</div>
         <p class="sm:col-span-3 text-xs text-gray-500">قد لا يتضمن رابط المشاركة كميات المنتجات؛ راجع الكمية لكل سطر قبل الحفظ.</p>
     </div>
     <div id="sheinProductGroups" class="space-y-3"></div>

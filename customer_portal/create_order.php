@@ -3,6 +3,8 @@ session_start();
 
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../includes/csrf.php';
+require_once __DIR__ . '/../includes/shein_cart_session.php';
+require_once __DIR__ . '/../includes/order_totals.php';
 yaman_csrf_require_post();
 
 // --- 1. Customer Authentication via Token ---
@@ -192,37 +194,38 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     $paid_amount = floatval($_POST['paid_amount'] ?? 0);
     $errors = [];
     $cartImportToken = trim((string)($_POST['shein_cart_import_token'] ?? ''));
-    $cartImportEntry = $cartImportToken !== '' ? ($_SESSION['shein_cart_imports'][$cartImportToken] ?? null) : null;
+    $cartImportEntry = $cartImportToken !== '' ? yaman_shein_get_import($cartImportToken, 'portal', (int)$customer_id) : null;
     $cartImport = is_array($cartImportEntry['cart'] ?? null) ? $cartImportEntry['cart'] : null;
     $isSheinImport = $cartImportToken !== '';
     $sheinItems = [];
     $sheinExchangeRate = null;
+    $sheinAppTotalSar = null;
+    $sheinAccountDiscountSar = null;
+    $sheinAccountDiscountYer = null;
 
     if ($isSheinImport) {
-        if (!$cartImport || (int)($cartImportEntry['created_at'] ?? 0) < time() - 3600
-            || (int)($cartImportEntry['portal_customer_id'] ?? 0) !== (int)$customer_id) {
+        if (!$cartImport) {
             $errors[] = 'بيانات استيراد سلة SHEIN انتهت أو لا تخص رابط العميل الحالي؛ أعد جلب السلة.';
         } else {
             $sheinExchangeRate = (float)($cartImport['exchange_rate_sar_yer'] ?? 0);
-            $quantitySum = 0;
-            $totalYer = 0.0;
-            foreach ($cartImport['items'] as $index => $product) {
-                $rawQuantity = $_POST['shein_items'][$index]['quantity'] ?? $product['quantity'] ?? 1;
-                $quantity = filter_var($rawQuantity, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 10000]]);
-                if ($quantity === false) {
-                    $errors[] = 'كمية منتج SHEIN رقم ' . ($index + 1) . ' غير صالحة.';
-                    $quantity = max(1, (int)($product['quantity'] ?? 1));
-                }
-                $unitYer = (float)$product['unit_price_yer'];
-                $lineYer = round($unitYer * $quantity, 2);
-                $quantitySum += $quantity;
-                $totalYer += $lineYer;
+            try {
+                $savedTotals = yaman_shein_recalculate_items(
+                    is_array($cartImport['items'] ?? null) ? $cartImport['items'] : [],
+                    $sheinExchangeRate,
+                    is_array($_POST['shein_items'] ?? null) ? $_POST['shein_items'] : []
+                );
+            } catch (InvalidArgumentException $e) {
+                $errors[] = 'تعذر التحقق من كميات أو أسعار سلة SHEIN؛ أعد مراجعة السطور.';
+                $savedTotals = ['items' => [], 'item_count' => 0, 'cart_total_sar' => 0, 'cart_total_yer' => 0];
+            }
+            foreach ($savedTotals['items'] as $product) {
                 $sheinItems[] = [
-                    'quantity' => $quantity,
-                    'total' => $lineYer,
-                    'unit_price_yer' => $unitYer,
+                    'quantity' => (int)$product['quantity'],
+                    'total' => (float)$product['line_total_yer'],
+                    'unit_price_yer' => (float)$product['unit_price_yer'],
                     'unit_price_sar' => (float)$product['unit_price_sar'],
-                    'original_unit_price_sar' => (float)($product['original_unit_price_sar'] ?? $product['unit_price_sar']),
+                    'imported_unit_price_sar' => (float)$product['imported_unit_price_sar'],
+                    'original_unit_price_sar' => (float)($product['original_unit_price_sar'] ?? $product['imported_unit_price_sar']),
                     'goods_sn' => (string)$product['goods_sn'],
                     'name' => (string)$product['title'],
                     'image_url' => (string)($product['image_url'] ?? ''),
@@ -232,13 +235,34 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                     'product_url' => (string)$product['product_url'],
                 ];
             }
-            if ($sheinExchangeRate <= 0 || $quantitySum < 1) {
+            if ($sheinExchangeRate <= 0 || (int)$savedTotals['item_count'] < 1) {
                 $errors[] = 'تعذر التحقق من سعر الصرف أو محتوى سلة SHEIN.';
             }
+            $cartImport['items'] = $savedTotals['items'];
+            $cartImport['cart_total_sar'] = $savedTotals['cart_total_sar'];
+            $cartImport['cart_total_yer'] = $savedTotals['cart_total_yer'];
+            $rawAppTotal = trim((string)($_POST['shein_app_checkout_total_sar'] ?? ''));
+            if ($rawAppTotal !== '') {
+                if (!is_numeric($rawAppTotal) || !is_finite((float)$rawAppTotal) || (float)$rawAppTotal < 0) {
+                    $errors[] = 'إجمالي تطبيق SHEIN يجب أن يكون مبلغًا صحيحًا غير سالب.';
+                } else {
+                    $sheinAppTotalSar = (float)$rawAppTotal;
+                }
+            }
+            $appAdjustment = yaman_shein_app_total_adjustment(
+                (float)$savedTotals['cart_total_sar'],
+                (float)$savedTotals['cart_total_yer'],
+                $sheinAppTotalSar,
+                $sheinExchangeRate
+            );
+            $sheinAppTotalSar = $appAdjustment['app_total_sar'];
+            $sheinAccountDiscountSar = $appAdjustment['account_discount_sar'];
+            $sheinAccountDiscountYer = $appAdjustment['account_discount_yer'];
+            $effectiveSheinTotalYer = $appAdjustment['effective_total_yer'];
             $items = [[
                 'product_link' => (string)($cartImport['share_url'] ?? ''),
-                'item_count' => $quantitySum,
-                'total' => round($totalYer, 2),
+                'item_count' => (int)$savedTotals['item_count'],
+                'total' => $effectiveSheinTotalYer,
                 'notes' => '',
             ]];
             $customer_currency = 'YER';
@@ -297,13 +321,16 @@ if ($coupon_discount_amount > 0) {
     $calculated_automatic_discount_percentage = 0;
     $calculated_automatic_discount_amount = 0;
 }
-$total_after_discounts = $subtotal_amount - $calculated_automatic_discount_amount - $coupon_discount_amount;
-    if ($total_after_discounts < 0) $total_after_discounts = 0; 
-
-    $final_amount = $total_after_discounts; 
+$portalTotals = yaman_portal_order_total_and_deposit(
+    $subtotal_amount,
+    $calculated_automatic_discount_amount,
+    $coupon_discount_amount
+);
+$total_after_discounts = $portalTotals['final_total'];
+$final_amount = $portalTotals['final_total'];
     
     if (!$allow_no_deposit) {
-        $required_payment = $final_amount / 4;
+        $required_payment = $portalTotals['minimum_deposit'];
         if ($paid_amount < $required_payment) {
             $errors[] = 'المبلغ المدفوع يجب أن يكون على الأقل ربع قيمة الطلب (' . number_format($required_payment, 0) . ' ' . $customer_currency . ').';
         }
@@ -335,8 +362,9 @@ $total_after_discounts = $subtotal_amount - $calculated_automatic_discount_amoun
                 INSERT INTO order_approvals (
                     customer_id, customer_name, subtotal_amount, notes, 
                     coupon_code, coupon_discount_amount, paid_amount, payment_proof_path, currency, status,
-                    automatic_discount_percentage, automatic_discount_amount, total_after_discounts, shein_exchange_rate_sar_yer
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)
+                    automatic_discount_percentage, automatic_discount_amount, total_after_discounts, shein_exchange_rate_sar_yer,
+                    shein_app_checkout_total_sar, shein_account_discount_sar, shein_account_discount_yer
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)
             ");
             $stmt->execute([
                 $customer_id,
@@ -351,7 +379,10 @@ $total_after_discounts = $subtotal_amount - $calculated_automatic_discount_amoun
                 $calculated_automatic_discount_percentage, 
                 $calculated_automatic_discount_amount, 
                 $total_after_discounts,
-                $isSheinImport ? $sheinExchangeRate : null
+                $isSheinImport ? $sheinExchangeRate : null,
+                $isSheinImport ? $sheinAppTotalSar : null,
+                $isSheinImport ? $sheinAccountDiscountSar : null,
+                $isSheinImport ? $sheinAccountDiscountYer : null
             ]);
             $approval_id = $db->lastInsertId();
 
@@ -360,8 +391,8 @@ $total_after_discounts = $subtotal_amount - $calculated_automatic_discount_amoun
                     INSERT INTO order_approval_items (
                         approval_id, product_link, additional_link, shein_sku, shein_product_name,
                         shein_image_url, shein_color, shein_size, shein_details,
-                        unit_price_sar, shein_original_unit_price_sar, unit_price_yer, item_count, total, notes
-                    ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '')
+                        unit_price_sar, shein_imported_unit_price_sar, shein_original_unit_price_sar, unit_price_yer, item_count, total, notes
+                    ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '')
                 ");
                 foreach ($sheinItems as $item) {
                     $item_stmt->execute([
@@ -374,6 +405,7 @@ $total_after_discounts = $subtotal_amount - $calculated_automatic_discount_amoun
                         $item['size'] !== '' ? mb_substr($item['size'], 0, 255, 'UTF-8') : null,
                         $item['attributes'] !== '' ? mb_substr($item['attributes'], 0, 500, 'UTF-8') : null,
                         $item['unit_price_sar'],
+                        $item['imported_unit_price_sar'],
                         $item['original_unit_price_sar'],
                         $item['unit_price_yer'],
                         $item['quantity'],
@@ -612,7 +644,7 @@ $total_after_discounts = $subtotal_amount - $calculated_automatic_discount_amoun
                                 </div>
                                 <div>
                                     <label class="block text-sm font-medium text-gray-700 mb-1">الإجمالي <?php echo htmlspecialchars($customer_currency); ?> *</label>
-                                    <input type="number" name="items[0][total]" min="0" step="1" class="w-full p-2 border border-gray-300 rounded-md item-total-input" oninput="updateTotals()" required>
+                                    <input type="number" name="items[0][total]" min="0" step="0.01" class="w-full p-2 border border-gray-300 rounded-md item-total-input" oninput="updateTotals()" required>
                                 </div>
                             </div>
                         </div>
@@ -923,7 +955,7 @@ $total_after_discounts = $subtotal_amount - $calculated_automatic_discount_amoun
             const paidAmountInput = document.getElementById('paid_amount');
             if (paidAmountInput) {
                 paidVal = parseFloat(paidAmountInput.value) || 0;
-                requiredPayment = finalAmount / 4;
+                requiredPayment = window.yamanCalculateMinimumDeposit(finalAmount);
                 
                 if (paidVal < requiredPayment && paidVal > 0) {
                     paidAmountInput.classList.remove('border-gray-300', 'border-green-500');

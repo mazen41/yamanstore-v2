@@ -9,6 +9,9 @@
     const tokenInput = document.getElementById('sheinCartImportToken');
     const rows = document.getElementById('sheinProductGroups');
     const summary = document.getElementById('sheinImportSummary');
+    const appTotalInput = document.getElementById('sheinAppCheckoutTotalSar');
+    const formWarning = document.getElementById('sheinFormValidationMessage');
+    const priceDifferenceWarning = document.getElementById('sheinPriceDifferenceWarning');
     let importedCart = null;
 
     function escapeHtml(value) {
@@ -34,8 +37,12 @@
             const index = Number(card.dataset.sheinIndex);
             const item = importedCart.items[index];
             const input = card.querySelector('.shein-item-quantity');
+            const priceInput = card.querySelector('.shein-item-price-sar');
             const qty = Math.max(1, Math.min(10000, parseInt(input.value, 10) || 1));
             input.value = qty;
+            const price = Math.max(0, Number(priceInput.value) || 0);
+            item.unit_price_sar = Math.round((price + Number.EPSILON) * 100) / 100;
+            item.unit_price_yer = Math.round((item.unit_price_sar * importedCart.exchange_rate_sar_yer + Number.EPSILON) * 100) / 100;
             item.quantity = qty;
             const lineSar = Math.round((item.unit_price_sar * qty + Number.EPSILON) * 100) / 100;
             const lineYer = Math.round((item.unit_price_yer * qty + Number.EPSILON) * 100) / 100;
@@ -46,18 +53,36 @@
             originalSar += lineOriginalSar;
             card.querySelector('.shein-line-sar').textContent = formatMoney(lineSar);
             card.querySelector('.shein-line-yer').textContent = formatMoney(lineYer);
+            card.querySelector('.shein-price-edited').classList.toggle('hidden', Math.abs(item.unit_price_sar - item.imported_unit_price_sar) < 0.005);
         });
         totalSar = Math.round((totalSar + Number.EPSILON) * 100) / 100;
         totalYer = Math.round((totalYer + Number.EPSILON) * 100) / 100;
         originalSar = Math.round((originalSar + Number.EPSILON) * 100) / 100;
         importedCart.item_count = quantity;
-        importedCart.cart_total_sar = totalSar;
-        importedCart.cart_total_yer = totalYer;
+        importedCart.item_rows_total_sar = totalSar;
+        importedCart.item_rows_total_yer = totalYer;
+        const appTotal = appTotalInput.value.trim() === '' ? null : Number(appTotalInput.value);
+        const hasAppTotal = appTotal !== null && Number.isFinite(appTotal) && appTotal >= 0;
+        const accountDiscountSar = hasAppTotal ? Math.round((appTotal - totalSar + Number.EPSILON) * 100) / 100 : null;
+        const accountDiscountYer = hasAppTotal ? Math.round((accountDiscountSar * importedCart.exchange_rate_sar_yer + Number.EPSILON) * 100) / 100 : null;
+        const effectiveTotalYer = hasAppTotal
+            ? Math.round((appTotal * importedCart.exchange_rate_sar_yer + Number.EPSILON) * 100) / 100
+            : totalYer;
+        importedCart.cart_total_sar = hasAppTotal ? appTotal : totalSar;
+        importedCart.cart_total_yer = effectiveTotalYer;
+        importedCart.shein_app_checkout_total_sar = hasAppTotal ? appTotal : null;
+        importedCart.shein_account_discount_sar = accountDiscountSar;
+        importedCart.shein_account_discount_yer = accountDiscountYer;
         document.getElementById('sheinTotalSar').textContent = formatMoney(totalSar);
         document.getElementById('sheinExchangeRate').textContent = formatMoney(importedCart.exchange_rate_sar_yer);
         document.getElementById('sheinTotalYer').textContent = formatMoney(totalYer);
         document.getElementById('sheinOriginalTotalSar').textContent = formatMoney(originalSar);
         document.getElementById('sheinProductDiscountSar').textContent = formatMoney(Math.max(0, originalSar - totalSar));
+        document.getElementById('sheinAccountDiscountSar').textContent = hasAppTotal ? formatMoney(accountDiscountSar) : '—';
+        document.getElementById('sheinAccountDiscountYer').textContent = hasAppTotal ? formatMoney(accountDiscountYer) : '—';
+        document.getElementById('sheinEffectiveTotalYer').textContent = formatMoney(effectiveTotalYer);
+        const linkTotal = Number(importedCart.link_cart_total_sar ?? totalSar);
+        priceDifferenceWarning.classList.toggle('hidden', hasAppTotal && linkTotal > 0 && Math.abs(appTotal - linkTotal) / linkTotal <= 0.01);
         const orderLinkSelector = panel.dataset.orderLinkSelector;
         const orderLink = orderLinkSelector ? document.querySelector(orderLinkSelector) : null;
         if (orderLink) orderLink.value = urlInput.value.trim();
@@ -77,7 +102,12 @@
             card.innerHTML = `${image}<div class="space-y-2">
                 <h4 class="font-bold text-gray-900">${escapeHtml(item.title)}</h4>
                 <div class="grid grid-cols-1 gap-1 text-sm text-gray-700 sm:grid-cols-2">
-                    <div><span class="text-gray-500">قبل خصم SHEIN:</span> <s>${formatMoney(item.original_unit_price_sar)} SAR</s> · السعر الحالي: <strong>${formatMoney(item.unit_price_sar)} SAR</strong> (<strong>${formatMoney(item.unit_price_yer)} YER</strong>)</div>
+                    <div><span class="text-gray-500">سعر الرابط المستورد:</span> ${formatMoney(item.imported_unit_price_sar ?? item.unit_price_sar)} SAR · سعر التجزئة: <s>${formatMoney(item.original_unit_price_sar)} SAR</s></div>
+                    <label class="flex flex-wrap items-center gap-2">سعر الوحدة SAR
+                        <input type="number" min="0" step="0.01" inputmode="decimal" name="shein_items[${index}][unit_price_sar]" value="${formatMoney(item.unit_price_sar).replace(/,/g, '')}" class="shein-item-price-sar w-32 rounded border p-1 text-left">
+                        <span class="shein-price-edited hidden rounded bg-amber-100 px-2 py-1 text-xs text-amber-900">edited</span>
+                        <span class="text-xs text-gray-600">محول: <strong>${formatMoney(item.unit_price_yer)} YER</strong></span>
+                    </label>
                     <div>خصم سعر المنتج: ${formatMoney(item.unit_discount_sar)} SAR · الحالة: ${item.availability === 'sold_out' ? 'نفد من المخزون' : 'متوفر حسب بيانات SHEIN'}</div>
                     <div>اللون: ${escapeHtml(item.color || 'غير محدد')}</div>
                     <div>المقاس: ${escapeHtml(item.size || 'غير محدد')}</div>
@@ -107,8 +137,27 @@
         recalculate();
     });
     rows.addEventListener('input', event => {
-        if (event.target.matches('.shein-item-quantity')) recalculate();
+        if (event.target.matches('.shein-item-quantity, .shein-item-price-sar')) recalculate();
     });
+
+    appTotalInput.addEventListener('input', recalculate);
+
+    function setManualFieldsEnabled(enabled) {
+        const selector = panel.dataset.manualFieldsSelector;
+        const manualFields = selector ? document.querySelector(selector) : null;
+        if (!manualFields) return;
+        manualFields.classList.toggle('hidden', !enabled);
+        manualFields.querySelectorAll('input, select, textarea, button').forEach(input => { input.disabled = !enabled; });
+    }
+
+    const form = panel.closest('form');
+    if (form) {
+        form.addEventListener('invalid', () => {
+            formWarning.textContent = 'يرجى مراجعة الحقول المطلوبة المشار إليها قبل إرسال الطلب.';
+            formWarning.classList.remove('hidden');
+        }, true);
+        form.addEventListener('input', () => formWarning.classList.add('hidden'));
+    }
 
     fetchButton.addEventListener('click', async () => {
         const url = urlInput.value.trim();
@@ -116,6 +165,8 @@
         fetchButton.disabled = true;
         fetchButton.textContent = 'جاري جلب السلة…';
         message.className = 'hidden';
+        appTotalInput.value = '';
+        priceDifferenceWarning.classList.add('hidden');
         try {
             const csrfToken = document.querySelector('input[name="csrf_token"]')?.value || '';
             const portalToken = new URLSearchParams(window.location.search).get('token') || '';
@@ -127,19 +178,17 @@
             const data = await response.json();
             if (!response.ok || !data.success) throw new Error(data.message || 'تعذر جلب السلة.');
             tokenInput.value = data.import_token;
+            data.link_cart_total_sar = Number(data.cart_total_sar);
             renderCart(data);
-            const manualFields = panel.dataset.manualFieldsSelector ? document.querySelector(panel.dataset.manualFieldsSelector) : null;
-            manualFields?.classList.add('hidden');
-            manualFields?.querySelectorAll('[required]').forEach(input => { input.dataset.sheinRequired = '1'; input.required = false; });
+            setManualFieldsEnabled(false);
+            formWarning.classList.add('hidden');
             showMessage(`تم جلب ${data.product_count} منتجًا. تحقق من الكميات والأسعار قبل الإرسال.`, 'success');
         } catch (error) {
             importedCart = null;
             tokenInput.value = '';
             rows.replaceChildren();
             summary.classList.add('hidden');
-            const manualFields = panel.dataset.manualFieldsSelector ? document.querySelector(panel.dataset.manualFieldsSelector) : null;
-            manualFields?.classList.remove('hidden');
-            manualFields?.querySelectorAll('[data-shein-required="1"]').forEach(input => { input.required = true; delete input.dataset.sheinRequired; });
+            setManualFieldsEnabled(true);
             document.dispatchEvent(new CustomEvent('yaman:shein-cart-change', { detail: null }));
             showMessage(error.message || 'حدث خطأ أثناء جلب سلة SHEIN.', 'error');
         } finally {
@@ -154,9 +203,9 @@
         importedCart = null;
         rows.replaceChildren();
         summary.classList.add('hidden');
-        const manualFields = panel.dataset.manualFieldsSelector ? document.querySelector(panel.dataset.manualFieldsSelector) : null;
-        manualFields?.classList.remove('hidden');
-        manualFields?.querySelectorAll('[data-shein-required="1"]').forEach(input => { input.required = true; delete input.dataset.sheinRequired; });
+        appTotalInput.value = '';
+        priceDifferenceWarning.classList.add('hidden');
+        setManualFieldsEnabled(true);
         message.className = 'hidden';
         document.dispatchEvent(new CustomEvent('yaman:shein-cart-change', { detail: null }));
     });

@@ -319,6 +319,14 @@ function fmtDate($d) {
                 <span class="font-semibold text-gray-900"><?= fmtMoney($subtotal) ?> <?= htmlspecialchars($currency) ?></span>
             </div>
 
+            <?php if (($approval['shein_app_checkout_total_sar'] ?? null) !== null): ?>
+                <div class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-950">
+                    <div class="font-semibold">SHEIN account discount / adjustment</div>
+                    <div><?= number_format((float)$approval['shein_account_discount_sar'], 2, '.', ',') ?> SAR · <?= number_format((float)$approval['shein_account_discount_yer'], 2, '.', ',') ?> YER</div>
+                    <div>SHEIN app checkout total: <?= number_format((float)$approval['shein_app_checkout_total_sar'], 2, '.', ',') ?> SAR</div>
+                </div>
+            <?php endif; ?>
+
             <?php if ($discount > 0): ?>
                 <div class="flex justify-between text-green-600">
                     <span>الخصم</span>

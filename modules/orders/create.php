@@ -10,6 +10,7 @@ require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/accounting_functions.php';
 require_once '../../includes/order_totals.php';
+require_once '../../includes/shein_cart_session.php';
 require_once '../../includes/csrf.php';
 yaman_csrf_require_post();
 
@@ -120,10 +121,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     $coupon_code = trim($_POST['coupon_code'] ?? '');
     $shein_items = $_POST['shein_items'] ?? [];
     $cart_import_token = trim((string)($_POST['shein_cart_import_token'] ?? ''));
-    $cart_import_entry = $cart_import_token !== '' ? ($_SESSION['shein_cart_imports'][$cart_import_token] ?? null) : null;
+    $cart_import_entry = $cart_import_token !== '' ? yaman_shein_get_import($cart_import_token, 'admin', (int)$_SESSION['user_id']) : null;
     $cart_import = is_array($cart_import_entry['cart'] ?? null) ? $cart_import_entry['cart'] : null;
     $submittedCartItems = is_array($items) && isset($items[0]) && is_array($items[0]) ? $items[0] : [];
     $submittedSheinItems = is_array($shein_items) ? $shein_items : [];
+    $sheinAppTotalSar = null;
+    $sheinAccountDiscountSar = null;
+    $sheinAccountDiscountYer = null;
     
     // START: New field for editable discount
     $automatic_discount_percentage = floatval($_POST['automatic_discount_percentage'] ?? 0);
@@ -131,34 +135,48 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
     // 1. CLEAN UP ITEMS: Remove empty items to prevent "Product #1" ghost values
     $errors = [];
-    if ($cart_import_token !== '' && (!$cart_import || (int)($cart_import_entry['created_at'] ?? 0) < time() - 3600)) {
+    if ($cart_import_token !== '' && !$cart_import) {
         $errors[] = 'بيانات استيراد سلة SHEIN انتهت؛ أعد جلب السلة قبل حفظ الطلب';
         $cart_import = null;
     }
     if ($cart_import) {
-        $importedItems = [];
-        $importedQuantity = 0;
-        $importedTotalYer = 0.0;
-        foreach ($cart_import['items'] as $index => $product) {
-            $rawQuantity = $submittedSheinItems[$index]['quantity'] ?? $product['quantity'] ?? 1;
-            $quantity = filter_var($rawQuantity, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 10000]]);
-            if ($quantity === false) {
-                $errors[] = 'كمية منتج SHEIN رقم ' . ($index + 1) . ' غير صالحة';
-                $quantity = max(1, (int)($product['quantity'] ?? 1));
-            }
-            $product['quantity'] = $quantity;
-            $importedQuantity += $quantity;
-            $importedTotalYer += (float)$product['unit_price_yer'] * $quantity;
-            $importedItems[] = $product;
+        try {
+            $savedTotals = yaman_shein_recalculate_items(
+                is_array($cart_import['items'] ?? null) ? $cart_import['items'] : [],
+                (float)($cart_import['exchange_rate_sar_yer'] ?? 0),
+                $submittedSheinItems
+            );
+        } catch (InvalidArgumentException $e) {
+            $errors[] = 'تعذر التحقق من كميات أو أسعار سلة SHEIN؛ أعد مراجعة السطور.';
+            $savedTotals = ['items' => [], 'item_count' => 0, 'cart_total_sar' => 0, 'cart_total_yer' => 0];
         }
-        $cart_import['items'] = $importedItems;
-        $cart_import['item_count'] = $importedQuantity;
-        $cart_import['cart_total_yer'] = round($importedTotalYer, 2);
+        $cart_import['items'] = $savedTotals['items'];
+        $cart_import['item_count'] = $savedTotals['item_count'];
+        $cart_import['cart_total_sar'] = $savedTotals['cart_total_sar'];
+        $cart_import['cart_total_yer'] = $savedTotals['cart_total_yer'];
+        $rawAppTotal = trim((string)($_POST['shein_app_checkout_total_sar'] ?? ''));
+        if ($rawAppTotal !== '') {
+            if (!is_numeric($rawAppTotal) || !is_finite((float)$rawAppTotal) || (float)$rawAppTotal < 0) {
+                $errors[] = 'إجمالي تطبيق SHEIN يجب أن يكون مبلغًا صحيحًا غير سالب.';
+            } else {
+                $sheinAppTotalSar = (float)$rawAppTotal;
+            }
+        }
+        $appAdjustment = yaman_shein_app_total_adjustment(
+            (float)$savedTotals['cart_total_sar'],
+            (float)$savedTotals['cart_total_yer'],
+            $sheinAppTotalSar,
+            (float)$cart_import['exchange_rate_sar_yer']
+        );
+        $sheinAppTotalSar = $appAdjustment['app_total_sar'];
+        $sheinAccountDiscountSar = $appAdjustment['account_discount_sar'];
+        $sheinAccountDiscountYer = $appAdjustment['account_discount_yer'];
+        $effectiveSheinTotalYer = $appAdjustment['effective_total_yer'];
         $items = [[
             'product_link' => trim((string)($submittedCartItems['product_link'] ?? '')),
             'item_count' => (int)$cart_import['item_count'],
-            'total' => (float)$cart_import['cart_total_yer'],
-            'price' => (float)$cart_import['cart_total_yer'] / max(1, (int)$cart_import['item_count']),
+            'total' => $effectiveSheinTotalYer,
+            'price' => $effectiveSheinTotalYer / max(1, (int)$cart_import['item_count']),
             'notes' => trim((string)($submittedCartItems['notes'] ?? '')),
         ]];
         $shein_items = array_map(static function (array $item): array {
@@ -172,6 +190,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 'quantity' => (int)$item['quantity'],
                 'price' => (float)$item['unit_price_yer'],
                 'price_sar' => (float)$item['unit_price_sar'],
+                'imported_price_sar' => (float)$item['imported_unit_price_sar'],
                 'original_price_sar' => (float)($item['original_unit_price_sar'] ?? $item['unit_price_sar']),
                 'color' => (string)($item['color'] ?? ''),
                 'size' => (string)($item['size'] ?? ''),
@@ -248,6 +267,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 'quantity' => $cart_import ? max(1, (int)($shein_item['quantity'] ?? 1)) : 1,
                 'price' => $cart_import ? max(0, (float)($shein_item['price'] ?? 0)) : 0,
                 'price_sar' => $cart_import ? max(0, (float)($shein_item['price_sar'] ?? 0)) : null,
+                'imported_price_sar' => $cart_import ? max(0, (float)($shein_item['imported_price_sar'] ?? $shein_item['price_sar'] ?? 0)) : null,
                 'original_price_sar' => $cart_import ? max(0, (float)($shein_item['original_price_sar'] ?? $shein_item['price_sar'] ?? 0)) : null,
                 'color' => $cart_import ? trim((string)($shein_item['color'] ?? '')) : '',
                 'size' => $cart_import ? trim((string)($shein_item['size'] ?? '')) : '',
@@ -448,9 +468,10 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                     requires_approval, created_by, customer_type_id, customer_type_name,
                     customer_type_discount, automatic_discount_percentage, automatic_discount_amount,
                     coupon_id, coupon_code, currency, invoice_number, shein_exchange_rate_sar_yer
+                    , shein_app_checkout_total_sar, shein_account_discount_sar, shein_account_discount_yer
                 ) VALUES (
                     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new',
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
                 )
             ");
 
@@ -481,7 +502,10 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 $coupon_code ?: null,
                     $cart_import ? 'YER' : ($customer['currency'] ?? 'YER'),
                 $final_invoice_number,
-                $cart_import ? (float)$cart_import['exchange_rate_sar_yer'] : null
+                $cart_import ? (float)$cart_import['exchange_rate_sar_yer'] : null,
+                $cart_import ? $sheinAppTotalSar : null,
+                $cart_import ? $sheinAccountDiscountSar : null,
+                $cart_import ? $sheinAccountDiscountYer : null
             ]);
 
             $order_id = $db->lastInsertId();
@@ -498,8 +522,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             if (!empty($shein_items)) {
                 $shein_item_stmt = $db->prepare("
                     INSERT INTO order_items (
-                        order_id, product_name, shein_product_id, shein_sku, shein_image_url, shein_color, shein_size, shein_details, unit_price_sar, shein_original_unit_price_sar, status, quantity, unit_price, total_price, notes, product_link, product_status
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)
+                        order_id, product_name, shein_product_id, shein_sku, shein_image_url, shein_color, shein_size, shein_details, unit_price_sar, shein_imported_unit_price_sar, shein_original_unit_price_sar, status, quantity, unit_price, total_price, notes, product_link, product_status
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)
                 ");
 
                 foreach ($shein_items as $index => $shein_item) {
@@ -512,6 +536,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                         $shein_item_stmt->execute([
                             $order_id,
                             $fallback_name,
+                            null,
                             null,
                             null,
                             null,
@@ -560,6 +585,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                         $cart_import ? ($shein_item['size'] !== '' ? $shein_item['size'] : null) : null,
                         $cart_import ? ($shein_item['details'] !== '' ? $shein_item['details'] : null) : null,
                         $cart_import ? $shein_item['price_sar'] : null,
+                        $cart_import ? $shein_item['imported_price_sar'] : null,
                         $cart_import ? $shein_item['original_price_sar'] : null,
                         $itemQuantity,
                         $itemUnitPrice,

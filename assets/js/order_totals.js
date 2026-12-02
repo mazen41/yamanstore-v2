@@ -10,6 +10,11 @@
         return { subtotal: Number(subtotal) || 0, net, shipping: shippingAmount, taxable, tax, total: taxable + tax };
     };
 
+    window.yamanCalculateMinimumDeposit = function (finalTotal) {
+        const exactMinimum = Math.max(0, Number(finalTotal) || 0) / 4;
+        return Math.ceil(exactMinimum - Number.EPSILON);
+    };
+
     function syncManualItemDetails(row) {
         if (!row) return;
         const quantity = row.querySelector('.item-quantity');
