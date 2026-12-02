@@ -35,9 +35,11 @@ try {
     // Map rows to UI-friendly payload.
     $items = array_map(function($r) {
         $type = (string)($r['type'] ?? '');
-        $title = $type === 'order_complete' ? 'اكتمال فرز الطلب' : ($type === 'item_sorted' ? 'فرز منتج' : 'إشعار فرز');
+        $title = $type === 'order_complete' ? 'اكتمال فرز الطلب' : ($type === 'item_sorted' ? 'فرز منتج' : ($type === 'item_sold_out' ? 'منتج نفد من SHEIN' : 'إشعار فرز'));
         $orderId = (int)($r['order_id'] ?? 0);
-        $link = '/yassin-admin-system/modules/orders/view.php?id=' . urlencode((string)$orderId);
+        // App root from this script's path (works in any install folder, e.g. /yaman or the web root)
+        $appRoot = preg_replace('#/modules/notifications$#', '', rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? ''), '/'));
+        $link = $appRoot . '/modules/orders/view.php?id=' . urlencode((string)$orderId);
 
         return [
             'id' => (int)$r['id'],

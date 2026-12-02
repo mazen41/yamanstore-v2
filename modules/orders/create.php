@@ -28,6 +28,7 @@ $is_super_admin = isset($_SESSION['is_admin']) && $_SESSION['is_admin'] == 1;
 require_once '../../includes/auto_generate_helpers.php'; // Ensure this file is included for createInvoiceForOrder and generateOrderNumber
 require_once 'discount_functions.php';
 require_once '../../includes/shein_helpers.php';
+require_once '../../includes/sorting_notifications_helpers.php';
 
 sheinEnsureSchema($db);
 
@@ -626,6 +627,21 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                     $item_stmt->execute([
                         $order_id, $product_name, $quantity, $unit_price, $total_price, $item_notes, $product_link, 'available'
                     ]);
+                }
+            }
+
+            // Sold-out SHEIN items: notify the dashboard with the order details.
+            // Uses the availability captured when the cart was fetched.
+            if ($cart_import) {
+                foreach ($cart_import['items'] as $soldItem) {
+                    if (($soldItem['availability'] ?? '') !== 'sold_out') continue;
+                    $soldSku = trim((string)($soldItem['goods_sn'] ?? ''));
+                    $soldTitle = trim((string)($soldItem['title'] ?? ''));
+                    $soldLabel = $soldTitle !== '' ? $soldTitle : ($soldSku !== '' ? $soldSku : 'منتج SHEIN');
+                    $soldMessage = 'طلب رقم ' . $final_order_number . ' — العميل ' . $customer['name']
+                        . ' — المنتج "' . $soldLabel . '"' . ($soldSku !== '' ? ' (' . $soldSku . ')' : '')
+                        . ' نفد من SHEIN ⚠️';
+                    createSortingNotification($db, (int)$order_id, null, 'item_sold_out', $soldMessage, (int)$_SESSION['user_id']);
                 }
             }
 
