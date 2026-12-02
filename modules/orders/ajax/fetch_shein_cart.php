@@ -10,6 +10,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
 }
 
 require_once '../../../config/database.php';
+// This endpoint authenticates either an order-authorized admin or a portal
+// customer through its active customer token; the module-only route guard
+// would reject portal customers before that endpoint-specific check runs.
+if (!defined('YAMAN_SKIP_ROUTE_PERMISSION')) define('YAMAN_SKIP_ROUTE_PERMISSION', true);
 require_once '../../../includes/check_permissions.php';
 require_once '../../../includes/csrf.php';
 
