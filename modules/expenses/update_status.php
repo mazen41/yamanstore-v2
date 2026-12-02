@@ -14,7 +14,7 @@ if (!hasPermission($_SESSION['user_id'], 'expenses', 'edit') && !isUserAdmin($_S
     http_response_code(403); echo json_encode(['success' => false, 'message' => 'ليس لديك صلاحية تعديل المصروفات.']); exit();
 }
 yaman_setup_gate_response($db, true);
-$id = filter_input(INPUT_POST, 'expense_id', FILTER_VALIDATE_INT);
+$id = filter_var($_POST['expense_id'] ?? null, FILTER_VALIDATE_INT);
 $newStatus = (string)($_POST['new_status'] ?? '');
 if (!$id || !in_array($newStatus, ['pending','approved','rejected'], true)) {
     http_response_code(422); echo json_encode(['success' => false, 'message' => 'البيانات غير صالحة.']); exit();
@@ -60,9 +60,16 @@ try {
                 ->execute([(int)$expense['bank_account_id'], $amount, $before, $after, 'عكس مصروف ' . $expense['expense_number'], $_SESSION['user_id']]);
         }
     } elseif (!$wasApproved && $willApprove) {
-        $prior_reversal = $db->prepare("SELECT rev.id FROM journal_entries rev JOIN journal_entries original ON rev.source_module = 'expenses_reversal' AND rev.source_id = original.id WHERE original.source_module = 'expenses' AND original.source_id = ? LIMIT 1 FOR UPDATE");
-        $prior_reversal->execute([(int)$id]);
-        if ($prior_reversal->fetchColumn()) throw new RuntimeException('سبق عكس قيد هذا المصروف؛ راجع الحسابات قبل إعادة اعتماده.');
+        $latest_approval = $db->prepare("SELECT id FROM journal_entries WHERE source_module = 'expenses' AND source_id = ? ORDER BY id DESC LIMIT 1 FOR UPDATE");
+        $latest_approval->execute([(int)$id]);
+        $latest_approval_id = (int)$latest_approval->fetchColumn();
+        if ($latest_approval_id > 0) {
+            $latest_reversal = $db->prepare("SELECT id FROM journal_entries WHERE source_module = 'expenses_reversal' AND source_id = ? ORDER BY id DESC LIMIT 1 FOR UPDATE");
+            $latest_reversal->execute([$latest_approval_id]);
+            if (!$latest_reversal->fetchColumn()) {
+                throw new RuntimeException('قيد اعتماد المصروف السابق ما زال فعالاً؛ لم يتم إنشاء قيد مكرر.');
+            }
+        }
         $category = $db->prepare('SELECT ec.category_name, ec.account_id, a.type, a.is_active AS account_active FROM expense_categories ec LEFT JOIN accounts a ON a.id=ec.account_id WHERE ec.id = ? AND ec.is_active = 1');
         $category->execute([(int)$expense['category_id']]);
         $categoryRow = $category->fetch(PDO::FETCH_ASSOC);

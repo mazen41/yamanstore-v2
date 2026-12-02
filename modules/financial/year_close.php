@@ -246,24 +246,24 @@ include '../../includes/header.php';
             <div class="text-gray-500 text-sm">إجمالي الطلبات</div>
         </div>
         <div class="bg-white rounded-xl shadow-sm border border-gray-100 border-r-4 border-r-green-500 p-4">
-            <div class="text-2xl font-bold text-green-700" style="direction:ltr;text-align:right;"><?php echo yaman_format_amount($year_data['total_revenue'], 0); ?> <span class="text-sm text-gray-500"><?php echo $currency_symbol; ?></span></div>
+            <div class="text-2xl font-bold text-green-700" style="direction:ltr;text-align:right;"><?php echo yaman_format_amount($year_data['total_revenue'], 2); ?> <span class="text-sm text-gray-500"><?php echo $currency_symbol; ?></span></div>
             <div class="text-gray-500 text-sm">إجمالي المبيعات</div>
         </div>
         <div class="bg-white rounded-xl shadow-sm border border-gray-100 border-r-4 border-r-teal-500 p-4">
-            <div class="text-2xl font-bold text-teal-700" style="direction:ltr;text-align:right;"><?php echo yaman_format_amount($year_data['collected'], 0); ?> <span class="text-sm text-gray-500"><?php echo $currency_symbol; ?></span></div>
+            <div class="text-2xl font-bold text-teal-700" style="direction:ltr;text-align:right;"><?php echo yaman_format_amount($year_data['collected'], 2); ?> <span class="text-sm text-gray-500"><?php echo $currency_symbol; ?></span></div>
             <div class="text-gray-500 text-sm">المحصّل خلال السنة</div>
         </div>
         <div class="bg-white rounded-xl shadow-sm border border-gray-100 border-r-4 border-r-yellow-500 p-4">
-            <div class="text-2xl font-bold text-yellow-700" style="direction:ltr;text-align:right;"><?php echo yaman_format_amount($year_data['total_remaining'], 0); ?> <span class="text-sm text-gray-500"><?php echo $currency_symbol; ?></span></div>
+            <div class="text-2xl font-bold text-yellow-700" style="direction:ltr;text-align:right;"><?php echo yaman_format_amount($year_data['total_remaining'], 2); ?> <span class="text-sm text-gray-500"><?php echo $currency_symbol; ?></span></div>
             <div class="text-gray-500 text-sm">إجمالي المتبقي على الطلبات</div>
         </div>
         <div class="bg-white rounded-xl shadow-sm border border-gray-100 border-r-4 border-r-purple-500 p-4">
-            <div class="text-2xl font-bold text-purple-700" style="direction:ltr;text-align:right;"><?php echo yaman_format_amount($year_data['expenses'], 0); ?> <span class="text-sm text-gray-500"><?php echo $currency_symbol; ?></span></div>
+            <div class="text-2xl font-bold text-purple-700" style="direction:ltr;text-align:right;"><?php echo yaman_format_amount($year_data['expenses'], 2); ?> <span class="text-sm text-gray-500"><?php echo $currency_symbol; ?></span></div>
             <div class="text-gray-500 text-sm">المصروفات المعتمدة</div>
         </div>
         <?php $profit_ok = $year_data['net_profit'] >= 0; ?>
         <div class="bg-white rounded-xl shadow-sm border border-gray-100 border-r-4 <?php echo $profit_ok ? 'border-r-green-500' : 'border-r-red-500'; ?> p-4">
-            <div class="text-2xl font-bold <?php echo $profit_ok ? 'text-green-700' : 'text-red-700'; ?>" style="direction:ltr;text-align:right;"><?php echo yaman_format_amount($year_data['net_profit'], 0); ?> <span class="text-sm text-gray-500"><?php echo $currency_symbol; ?></span></div>
+            <div class="text-2xl font-bold <?php echo $profit_ok ? 'text-green-700' : 'text-red-700'; ?>" style="direction:ltr;text-align:right;"><?php echo yaman_format_amount($year_data['net_profit'], 2); ?> <span class="text-sm text-gray-500"><?php echo $currency_symbol; ?></span></div>
             <div class="text-gray-500 text-sm">صافي الربح / الخسارة (الإيرادات المسجلة في الدفتر − المصروفات)</div>
         </div>
     </div>
@@ -274,7 +274,7 @@ include '../../includes/header.php';
         <div class="bg-gray-50 px-5 py-3 border-b border-gray-200 font-bold text-gray-800">
             <i class="fas fa-exclamation-circle text-yellow-500"></i>
             عملاء لديهم أرصدة متبقية (<?php echo $year_data['carry_customers']; ?>)
-            <span class="text-sm font-normal text-gray-500">— إجمالي: <?php echo yaman_format_amount($year_data['carry_amount'], 0); ?> <?php echo $currency_symbol; ?></span>
+            <span class="text-sm font-normal text-gray-500">— إجمالي: <?php echo yaman_format_amount($year_data['carry_amount'], 2); ?> <?php echo $currency_symbol; ?></span>
         </div>
         <div class="overflow-x-auto">
             <table class="min-w-full divide-y divide-gray-200 text-sm">
@@ -290,7 +290,7 @@ include '../../includes/header.php';
                     <tr class="hover:bg-gray-50">
                         <td class="px-6 py-3 font-medium text-gray-900"><?php echo htmlspecialchars($cb['name']); ?></td>
                         <td class="px-6 py-3 text-gray-500"><?php echo htmlspecialchars($cb['phone'] ?? '-'); ?></td>
-                        <td class="px-6 py-3 font-bold text-red-600"><?php echo yaman_format_amount((float)$cb['remaining'], 0); ?> <span class="text-xs font-normal text-gray-500"><?php echo $currency_symbol; ?></span></td>
+                        <td class="px-6 py-3 font-bold text-red-600"><?php echo yaman_format_amount((float)$cb['remaining'], 2); ?> <span class="text-xs font-normal text-gray-500"><?php echo $currency_symbol; ?></span></td>
                     </tr>
                     <?php endforeach; ?>
                 </tbody>

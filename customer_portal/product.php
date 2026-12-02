@@ -4,6 +4,7 @@ session_start();
 // --- CONFIGURATION ---
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/portal_helpers.php';
+require_once __DIR__ . '/../includes/formatting.php';
 
 $token = $_GET['token'] ?? '';
 $product_id = $_GET['id'] ?? 0;
@@ -25,6 +26,13 @@ $customer_id = $customer['id'];
 $customer_currency = $customer['currency'] ?? 'YER';
 $customer_city_name = $customer['city_name'];
 $shipping_cost = 0.00;
+$cart_tax_rate = 0.0;
+try {
+    $tax_rate_stmt = $db->query("SELECT setting_value FROM system_settings WHERE setting_key = 'tax_rate' LIMIT 1");
+    $cart_tax_rate = max(0.0, min(100.0, (float)$tax_rate_stmt->fetchColumn()));
+} catch (PDOException $e) {
+    error_log('Product page cart tax-rate lookup failed: ' . $e->getMessage());
+}
 
 // 2. Fetch Product Data
 try {
@@ -308,7 +316,11 @@ $main_image = !empty($images) ? $images[0]['image_url'] : '';
                 
                 <div class="flex justify-between text-gray-500 pb-3 border-b border-dashed border-gray-200">
                     <span>رسوم التوصيل</span>
-                    <span class="text-[#C7A46D]"><?php echo formatPrice($shipping_cost); ?> <?php echo $customer_currency; ?></span>
+                    <span class="text-[#C7A46D]"><?php echo yaman_format_amount($shipping_cost, 2); ?> <?php echo $customer_currency; ?></span>
+                </div>
+                <div class="flex justify-between text-amber-700">
+                    <span>ضريبة القيمة المضافة التقديرية (<?php echo number_format($cart_tax_rate, 2); ?>%)</span>
+                    <span id="cart-tax">0.00 <?php echo $customer_currency; ?></span>
                 </div>
                 <div class="flex justify-between items-end pt-1">
                     <span class="text-gray-900 font-bold">الإجمالي</span>
@@ -335,6 +347,9 @@ $main_image = !empty($images) ? $images[0]['image_url'] : '';
             const number = Math.round(Number(value) || 0);
             return number.toLocaleString('en-US');
         }
+        function formatPriceExact(value) {
+            return (Number(value) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        }
 
         // --- DATA INJECTION FROM PHP ---
         const PRODUCT_ID = <?php echo $product_id; ?>;
@@ -355,6 +370,7 @@ $main_image = !empty($images) ? $images[0]['image_url'] : '';
         const ALL_VARIANTS = <?php echo json_encode($variants); ?>;
 
         const SHIPPING_COST = <?php echo $shipping_cost; ?>;
+        const CART_TAX_RATE = <?php echo json_encode($cart_tax_rate); ?>;
         const CURRENCY = "<?php echo $customer_currency; ?>";
         const CUSTOMER_ID = <?php echo $customer_id; ?>;
         const TOKEN = "<?php echo htmlspecialchars($token); ?>";
@@ -595,9 +611,10 @@ $main_image = !empty($images) ? $images[0]['image_url'] : '';
 
             if (cart.length === 0) {
                 container.innerHTML = `<div class="h-full flex flex-col items-center justify-center text-gray-400 mt-16"><div class="w-20 h-20 bg-gray-100 rounded-full flex items-center justify-center mb-4"><i class="fas fa-shopping-bag text-3xl text-gray-300"></i></div><p class="font-bold text-gray-500">السلة فارغة</p></div>`;
-                badge.innerText = '0'; headerCount.innerText = '0'; subtotalEl.innerText = `0 ${CURRENCY}`;
-                totalDiscountRowEl.classList.add('hidden'); totalDiscountEl.innerText = `-0 ${CURRENCY}`;
-                totalEl.innerText = '0'; checkoutBtn.disabled = true; checkoutBtn.classList.add('opacity-50','cursor-not-allowed'); return;
+                badge.innerText = '0'; headerCount.innerText = '0'; subtotalEl.innerText = `0.00 ${CURRENCY}`;
+                totalDiscountRowEl.classList.add('hidden'); totalDiscountEl.innerText = `-0.00 ${CURRENCY}`;
+                document.getElementById('cart-tax').innerText = `0.00 ${CURRENCY}`;
+                totalEl.innerText = '0.00'; checkoutBtn.disabled = true; checkoutBtn.classList.add('opacity-50','cursor-not-allowed'); return;
             }
 
             checkoutBtn.disabled = false; checkoutBtn.classList.remove('opacity-50','cursor-not-allowed');
@@ -675,16 +692,20 @@ $main_image = !empty($images) ? $images[0]['image_url'] : '';
             }
 
             const totalDiscountAmount = sumOfOriginalPrices - sumOfFinalPrices;
+            const taxableTotal = Math.max(0, sumOfFinalPrices + SHIPPING_COST);
+            const taxAmount = Math.round(taxableTotal * CART_TAX_RATE) / 100;
+            const finalTotal = Math.round((taxableTotal + taxAmount) * 100) / 100;
 
             badge.innerText = totalQty; headerCount.innerText = totalQty;
-            subtotalEl.innerText = `${formatPrice(sumOfOriginalPrices)} ${CURRENCY}`;
+            subtotalEl.innerText = `${formatPriceExact(sumOfOriginalPrices)} ${CURRENCY}`;
+            document.getElementById('cart-tax').innerText = `${formatPriceExact(taxAmount)} ${CURRENCY}`;
 
             if (totalDiscountAmount > 0.01) {
                 totalDiscountRowEl.classList.remove('hidden');
-                totalDiscountEl.innerText = `-${formatPrice(totalDiscountAmount)} ${CURRENCY}`;
+                totalDiscountEl.innerText = `-${formatPriceExact(totalDiscountAmount)} ${CURRENCY}`;
             } else { totalDiscountRowEl.classList.add('hidden'); }
 
-            totalEl.innerText = formatPrice(sumOfFinalPrices + SHIPPING_COST); 
+            totalEl.innerText = formatPriceExact(finalTotal);
         }
 
         function toggleCart(forceOpen = false) {

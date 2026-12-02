@@ -364,11 +364,12 @@ document.addEventListener('DOMContentLoaded', function () {
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
                 body: new URLSearchParams({ expense_id: expenseId, new_status: newStatus, csrf_token: <?php echo json_encode(yaman_csrf_token()); ?> })
             })
-            .then(response => {
-                if (!response.ok) {
-                    throw new Error('Network response was not ok');
+            .then(async response => {
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok || !data.success) {
+                    throw new Error(data.message || 'تعذر تحديث الحالة.');
                 }
-                return response.json();
+                return data;
             })
             .then(data => {
                 if (data.success) {
@@ -384,9 +385,8 @@ document.addEventListener('DOMContentLoaded', function () {
                 feedback.hidden = false;
             })
             .catch(error => {
-                console.error('Error:', error);
                 select.value = originalStatus;
-                feedback.textContent = 'حدث خطأ أثناء تحديث الحالة.';
+                feedback.textContent = error.message || 'حدث خطأ أثناء تحديث الحالة.';
                 feedback.className = 'mb-3 rounded-lg bg-red-100 px-4 py-2 text-red-900';
                 feedback.hidden = false;
             });

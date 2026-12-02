@@ -6,6 +6,7 @@ ini_set('display_errors', 0);
 error_reporting(E_ALL);
 
 require_once '../../config/database.php';
+require_once '../../includes/formatting.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/csrf.php';
 require_once '../../includes/accounting_functions.php';
@@ -874,12 +875,12 @@ include '../../includes/header.php';
                                                 <div class="price-final">
                                                     <?php
                                                     $unit_price = floatval($item['unit_price']);
-                                                    echo preg_replace('/\.?0+$/', '', number_format($unit_price, 2));
+                                                    echo yaman_format_amount($unit_price, 2);
                                                     ?>
                                                 </div>
                                                 <?php if (!empty($item['original_unit_price']) && floatval($item['original_unit_price']) > $unit_price): ?>
                                                     <div class="price-original mt-1">
-                                                        <?php echo preg_replace('/\.?0+$/', '', number_format($item['original_unit_price'], 2)); ?>
+                                                        <?php echo yaman_format_amount($item['original_unit_price'], 2); ?>
                                                     </div>
                                                 <?php endif; ?>
                                             </div>
@@ -889,7 +890,7 @@ include '../../includes/header.php';
                                                     <?php
                                                     $discount = floatval($item['item_discount_amount'] ?? 0);
                                                     if ($discount > 0) {
-                                                        echo '-' . preg_replace('/\.?0+$/', '', number_format($discount, 2));
+                                                        echo '-' . yaman_format_amount($discount, 2);
                                                     } else {
                                                         echo '-';
                                                     }
@@ -899,7 +900,7 @@ include '../../includes/header.php';
                                             <div>
                                                 <div class="text-xs text-gray-500 mb-1">الإجمالي</div>
                                                 <div class="price-total">
-                                                    <?php echo preg_replace('/\.?0+$/', '', number_format($item['total_price'], 2)); ?>
+                                                    <?php echo yaman_format_amount($item['total_price'], 2); ?>
                                                 </div>
                                             </div>
                                         </div>
@@ -1097,30 +1098,30 @@ include '../../includes/header.php';
                     <div class="section-title mt-6">التفاصيل المالية</div>
                     <div class="info-item">
                         <span class="info-label">مجموع المنتجات</span>
-                        <span class="info-value"><?php echo preg_replace('/\.?0+$/', '', number_format($order['subtotal'], 2)); ?></span>
+                        <span class="info-value"><?php echo yaman_format_amount($order['subtotal'], 2); ?></span>
                     </div>
                     <div class="info-item">
                         <span class="info-label">رسوم الشحن</span>
-                        <span class="info-value"><?php echo preg_replace('/\.?0+$/', '', number_format($order['shipping_fee'], 2)); ?></span>
+                        <span class="info-value"><?php echo yaman_format_amount($order['shipping_fee'], 2); ?></span>
                     </div>
                     <?php if ((float)($order['tax_amount'] ?? 0) > 0): ?>
                     <div class="info-item">
                         <span class="info-label">ضريبة القيمة المضافة</span>
-                        <span class="info-value"><?php echo number_format((float)$order['tax_amount'], 2, '.', ','); ?></span>
+                        <span class="info-value"><?php echo yaman_format_amount((float)$order['tax_amount'], 2); ?></span>
                     </div>
                     <?php endif; ?>
                     <?php if (floatval($order['discount_amount']) > 0): ?>
                     <div class="info-item">
                         <span class="info-label text-red-600">الخصم</span>
                         <span class="info-value text-red-600 font-semibold">
-                            -<?php echo preg_replace('/\.?0+$/', '', number_format($order['discount_amount'], 2)); ?>
+                            -<?php echo yaman_format_amount($order['discount_amount'], 2); ?>
                         </span>
                     </div>
                     <?php endif; ?>
                     <div class="total-row">
                         <span class="total-label">الإجمالي النهائي</span>
                         <span class="total-value">
-                            <?php echo preg_replace('/\.?0+$/', '', number_format($order['total_amount'], 2)); ?>
+                            <?php echo yaman_format_amount($order['total_amount'], 2); ?>
                         </span>
                     </div>
                 </div>

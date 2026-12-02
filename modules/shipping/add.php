@@ -517,6 +517,10 @@ include '../../includes/header.php';
 // Embed orders directly from PHP (no AJAX needed)
 const ALL_ORDERS_DATA = <?php echo json_encode($all_orders, JSON_UNESCAPED_UNICODE); ?>;
 
+function formatOrderAmount(amount) {
+    return (Number(amount) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
 let allOrders = [];
 let selectedOrderRefs = new Set();  // composite refs: "customer:123" or "shop:45"
 let selectedOrdersData = [];
@@ -589,7 +593,7 @@ function renderOrders(orders) {
                         <span class="font-bold text-blue-600 text-lg">${order.order_number}</span>
                         <span class="text-gray-600 font-medium">(${order.customer_name || 'عميل غير محدد'})</span>
                     </div>
-                    <span class="font-bold text-teal-700">${parseFloat(order.final_amount || 0).toFixed(2)} ر.ي</span>
+                    <span class="font-bold text-teal-700">${formatOrderAmount(order.final_amount)} ر.ي</span>
                 </div>
                 <div class="text-sm text-gray-500 mt-1"><i class="fas fa-calendar ml-1"></i> ${createdDate}</div>
             </div>
@@ -658,7 +662,7 @@ function confirmSelection() {
                         <span class="src-badge ${badgeCls}">${badgeTxt}</span>
                         <p class="font-bold text-gray-800">${order.order_number}</p>
                     </div>
-                    <p class="text-xs text-gray-500">${order.customer_name || 'عميل غير محدد'} - ${parseFloat(order.final_amount || 0).toFixed(2)} ر.ي</p>
+                    <p class="text-xs text-gray-500">${order.customer_name || 'عميل غير محدد'} - ${formatOrderAmount(order.final_amount)} ر.ي</p>
                 </div>
             </div>
             <div class="flex items-center gap-2">
