@@ -179,10 +179,9 @@ try {
     error_log('Accounting setup status could not be checked: ' . $e->getMessage());
     $accounting_setup_ready = false;
 }
-if (!$accounting_setup_ready) {
-    $all_sidebar_modules[] = ['name' => 'إكمال إعداد المحاسبة', 'route' => yaman_app_path('/modules/accounting/setup.php'), 'icon' => 'fas fa-exclamation-triangle', 'key' => 'accounting_setup', 'section' => 'accounting'];
-    $all_sidebar_modules[] = ['name' => 'تسجيل رأس المال الافتتاحي', 'route' => yaman_app_path('/modules/accounting/opening_balance.php'), 'icon' => 'fas fa-landmark', 'key' => 'accounting_setup', 'section' => 'accounting'];
-}
+// Setup links are always shown in the sidebar, whatever the setup state
+$all_sidebar_modules[] = ['name' => 'إعداد المحاسبة', 'route' => yaman_app_path('/modules/accounting/setup.php'), 'icon' => 'fas fa-exclamation-triangle', 'key' => 'accounting_setup', 'section' => 'accounting'];
+$all_sidebar_modules[] = ['name' => 'تسجيل رأس المال الافتتاحي', 'route' => yaman_app_path('/modules/accounting/opening_balance.php'), 'icon' => 'fas fa-landmark', 'key' => 'accounting_setup', 'section' => 'accounting'];
 
 // Get user's permissions from database
 $user_permission_keys = [];
