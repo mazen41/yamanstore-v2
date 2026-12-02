@@ -232,6 +232,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                     'color' => (string)($product['color'] ?? ''),
                     'size' => (string)($product['size'] ?? ''),
                     'attributes' => (string)($product['attributes'] ?? ''),
+                    'seller_name' => (string)($product['seller_name'] ?? ''),
+                    'short_note' => (string)($product['short_note'] ?? ''),
                     'product_url' => (string)$product['product_url'],
                 ];
             }
@@ -390,9 +392,9 @@ $final_amount = $portalTotals['final_total'];
                 $item_stmt = $db->prepare("
                     INSERT INTO order_approval_items (
                         approval_id, product_link, additional_link, shein_sku, shein_product_name,
-                        shein_image_url, shein_color, shein_size, shein_details,
+                        shein_image_url, shein_color, shein_size, shein_details, shein_store_name, shein_short_note,
                         unit_price_sar, shein_imported_unit_price_sar, shein_original_unit_price_sar, unit_price_yer, item_count, total, notes
-                    ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '')
+                    ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '')
                 ");
                 foreach ($sheinItems as $item) {
                     $item_stmt->execute([
@@ -404,6 +406,8 @@ $final_amount = $portalTotals['final_total'];
                         $item['color'] !== '' ? mb_substr($item['color'], 0, 255, 'UTF-8') : null,
                         $item['size'] !== '' ? mb_substr($item['size'], 0, 255, 'UTF-8') : null,
                         $item['attributes'] !== '' ? mb_substr($item['attributes'], 0, 500, 'UTF-8') : null,
+                        $item['seller_name'] !== '' ? mb_substr($item['seller_name'], 0, 255, 'UTF-8') : null,
+                        $item['short_note'] !== '' ? mb_substr($item['short_note'], 0, 255, 'UTF-8') : null,
                         $item['unit_price_sar'],
                         $item['imported_unit_price_sar'],
                         $item['original_unit_price_sar'],
@@ -585,6 +589,7 @@ $final_amount = $portalTotals['final_total'];
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <link rel="stylesheet" href="../assets/css/shein-cart-cards.css">
     <style>
         body { font-family: 'Cairo', sans-serif; }
         .coupon-input-success { border-color: #10B981; }
@@ -620,6 +625,7 @@ $final_amount = $portalTotals['final_total'];
                 <div class="p-6 border border-gray-200 rounded-lg">
                     <h3 class="text-lg font-bold text-gray-800 mb-4"><i class="fas fa-shopping-basket mr-2 text-blue-500"></i>تفاصيل الطلب</h3>
                     <?php $sheinImportEndpoint = '../modules/orders/ajax/fetch_shein_cart.php'; $sheinManualFieldsSelector = '#portalManualFields'; $sheinOrderLinkSelector = '#portalProductLink'; include __DIR__ . '/../includes/shein_cart_import_form.php'; ?>
+                    <div id="portalSheinReviewCards" class="space-y-3" hidden></div>
                     <div id="itemsContainer">
                         <div id="portalManualFields" class="space-y-4 item-row">
                             <div>

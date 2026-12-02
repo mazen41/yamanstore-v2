@@ -1,0 +1,137 @@
+.shein-cart-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 96px;
+    direction: rtl;
+    gap: 12px;
+    align-items: start;
+    background: #fff;
+    border: 1px solid #ececec;
+    border-radius: 14px;
+    padding: 12px;
+    color: #222;
+}
+.shein-cart-image {
+    grid-column: 2;
+    grid-row: 1;
+    width: 96px;
+    height: 112px;
+    object-fit: contain;
+    border-radius: 8px;
+    background: #f8f8f8;
+}
+.shein-cart-card-no-image { grid-template-columns: minmax(0, 1fr); }
+.shein-cart-card-no-image .shein-cart-content { grid-column: 1; }
+.shein-cart-content { grid-column: 1; grid-row: 1; min-width: 0; position: relative; padding-bottom: 38px; }
+.shein-cart-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    font-size: 14px;
+    line-height: 1.55;
+    font-weight: 600;
+    color: #242424;
+}
+.shein-cart-seller, .shein-cart-variant {
+    margin-top: 5px;
+    color: #777;
+    font-size: 12px;
+    line-height: 1.4;
+}
+.shein-cart-seller { display: flex; align-items: center; gap: 5px; }
+.shein-cart-store-icon { font-size: 12px; }
+.shein-cart-note {
+    margin-top: 6px;
+    color: #777;
+    font-size: 11px;
+    line-height: 1.4;
+}
+.shein-cart-price-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px;
+    margin-top: 9px;
+    direction: ltr;
+    justify-content: flex-end;
+}
+.shein-cart-current-price { color: #f04b27; font-size: 18px; white-space: nowrap; }
+.shein-cart-current-price span { font-size: 10px; font-weight: 500; }
+.shein-cart-original-price { color: #767676; font-size: 12px; white-space: nowrap; }
+.shein-cart-discount {
+    color: #e34b2a;
+    background: #fff1eb;
+    padding: 1px 5px;
+    border-radius: 3px;
+    font-size: 11px;
+    white-space: nowrap;
+}
+.shein-cart-price-edited { color: #92400e; background: #fef3c7; border-radius: 3px; padding: 1px 4px; font-size: 9px; }
+.shein-cart-yer-line { margin-top: 3px; color: #777; font-size: 11px; direction: ltr; text-align: right; }
+.shein-cart-readonly-quantity,
+.shein-cart-quantity-selector {
+    position: absolute;
+    bottom: 0;
+    right: 0;
+    display: inline-flex;
+    min-width: 48px;
+    align-items: center;
+    justify-content: space-between;
+    gap: 7px;
+    padding: 4px 8px;
+    border-radius: 3px;
+    background: #f5f5f5;
+    color: #333;
+    font-size: 13px;
+}
+.shein-cart-readonly-chevron { color: #555; }
+.shein-cart-quantity-selector button {
+    border: 0;
+    background: transparent;
+    color: #333;
+    font-size: 16px;
+    line-height: 1;
+    padding: 1px 3px;
+    cursor: pointer;
+}
+.shein-cart-quantity-selector input {
+    width: 25px;
+    border: 0;
+    background: transparent;
+    text-align: center;
+    font-size: 13px;
+    color: #222;
+    padding: 0;
+    appearance: textfield;
+}
+.shein-cart-quantity-selector input::-webkit-inner-spin-button,
+.shein-cart-quantity-selector input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.shein-cart-edit-price {
+    width: 92px;
+    border: 0;
+    border-bottom: 1px solid #ddd;
+    background: transparent;
+    color: #f04b27;
+    font-size: 18px;
+    font-weight: 700;
+    text-align: right;
+    padding: 0;
+}
+.shein-cart-edit-price:focus { outline: none; border-color: #f04b27; }
+.shein-cart-yer-line input { width: 110px; border: 0; border-bottom: 1px solid #ddd; background: transparent; text-align: left; direction: ltr; color: #555; font-size: 12px; }
+.shein-cart-edit-title {
+    width: 100%;
+    resize: vertical;
+    border: 0;
+    background: transparent;
+    padding: 0;
+    font: inherit;
+}
+.shein-cart-edit-title:focus { outline: 1px solid #ddd; }
+.shein-cart-secondary-fields { margin-top: 8px; font-size: 11px; color: #777; }
+.shein-cart-secondary-fields summary { cursor: pointer; }
+@media (max-width: 420px) {
+    .shein-cart-card { grid-template-columns: minmax(0, 1fr) 82px; gap: 9px; padding: 10px; }
+    .shein-cart-image { width: 82px; height: 96px; }
+    .shein-cart-current-price { font-size: 16px; }
+}

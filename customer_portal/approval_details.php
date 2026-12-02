@@ -8,6 +8,7 @@ ini_set('display_errors', 0);
 date_default_timezone_set('Asia/Aden');
 
 require_once __DIR__ . '/../config/database.php';
+require_once __DIR__ . '/../includes/shein_cart_item_view.php';
 
 $token       = $_GET['token'] ?? '';
 $approval_id = (int)($_GET['approval_id'] ?? 0);
@@ -36,6 +37,8 @@ if (!$approval) {
 $items_stmt = $db->prepare("SELECT * FROM order_approval_items WHERE approval_id = ? ORDER BY id");
 $items_stmt->execute([$approval_id]);
 $items = $items_stmt->fetchAll(PDO::FETCH_ASSOC);
+$isSheinApproval = ($approval['shein_exchange_rate_sar_yer'] ?? null) !== null
+    || (bool)array_filter($items, static fn($item) => !empty($item['shein_sku']));
 
 $total_quantity = 0;
 foreach ($items as $it) { 
@@ -104,6 +107,7 @@ function fmtDate($d) {
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
     <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@300;400;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="../assets/css/shein-cart-cards.css">
     <style>
         body { font-family: 'Cairo', sans-serif; }
     </style>
@@ -206,6 +210,12 @@ function fmtDate($d) {
                     <p class="text-gray-500 text-sm text-center py-4">لا توجد منتجات مسجلة.</p>
                 <?php else: ?>
                     <?php foreach ($items as $idx => $it): ?>
+                        <?php if ($isSheinApproval && !empty($it['shein_sku'])): ?>
+                            <?= yaman_shein_render_readonly_card($it) ?>
+                            <div class="mt-2 text-sm text-left">
+                                <a href="<?= htmlspecialchars(trim((string)($it['product_link'] ?? '')), ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener" class="text-blue-600 hover:underline">فتح المنتج على SHEIN</a>
+                            </div>
+                        <?php else: ?>
                         <div class="pt-4 first:pt-0">
                             <div class="flex items-start justify-between gap-4">
                                 <div class="space-y-2 flex-1">
@@ -242,7 +252,7 @@ function fmtDate($d) {
                                             <span class="text-gray-400 font-bold block mb-0.5">ملاحظات المنتج:</span>
                                             <?= nl2br(htmlspecialchars($it['notes'])) ?>
                                         </div>
-                                    <?php endif; ?>
+                        <?php endif; ?>
                                 </div>
 
                                 <?php if (!empty($it['total']) && (float)$it['total'] > 0): ?>
@@ -253,6 +263,7 @@ function fmtDate($d) {
                                 <?php endif; ?>
                             </div>
                         </div>
+                        <?php endif; ?>
                     <?php endforeach; ?>
                 <?php endif; ?>
             </div>

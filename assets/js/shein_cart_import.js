@@ -8,6 +8,7 @@
     const message = document.getElementById('sheinCartImportMessage');
     const tokenInput = document.getElementById('sheinCartImportToken');
     const rows = document.getElementById('sheinProductGroups');
+    const reviewRows = document.getElementById('adminSheinReviewCards') || document.getElementById('portalSheinReviewCards');
     const summary = document.getElementById('sheinImportSummary');
     const appTotalInput = document.getElementById('sheinAppCheckoutTotalSar');
     const formWarning = document.getElementById('sheinFormValidationMessage');
@@ -47,12 +48,22 @@
             const lineSar = Math.round((item.unit_price_sar * qty + Number.EPSILON) * 100) / 100;
             const lineYer = Math.round((item.unit_price_yer * qty + Number.EPSILON) * 100) / 100;
             const lineOriginalSar = Math.round((item.original_unit_price_sar * qty + Number.EPSILON) * 100) / 100;
+            const discountPercent = item.original_unit_price_sar > item.unit_price_sar
+                ? Math.round((1 - item.unit_price_sar / item.original_unit_price_sar) * 100)
+                : 0;
             quantity += qty;
             totalSar += lineSar;
             totalYer += lineYer;
             originalSar += lineOriginalSar;
             card.querySelector('.shein-line-sar').textContent = formatMoney(lineSar);
             card.querySelector('.shein-line-yer').textContent = formatMoney(lineYer);
+            card.querySelector('.shein-cart-yer-line').textContent = `${formatMoney(item.unit_price_yer)} YER · ${formatMoney(lineYer)} YER`;
+            const discount = card.querySelector('.shein-discount-badge');
+            discount.textContent = `−${discountPercent}%`;
+            discount.classList.toggle('hidden', discountPercent <= 0);
+            const originalPrice = card.querySelector('.shein-cart-original-price');
+            originalPrice.textContent = `${formatMoney(item.original_unit_price_sar)} SAR`;
+            originalPrice.classList.toggle('hidden', item.original_unit_price_sar <= item.unit_price_sar);
             card.querySelector('.shein-price-edited').classList.toggle('hidden', Math.abs(item.unit_price_sar - item.imported_unit_price_sar) < 0.005);
         });
         totalSar = Math.round((totalSar + Number.EPSILON) * 100) / 100;
@@ -87,6 +98,31 @@
         const orderLink = orderLinkSelector ? document.querySelector(orderLinkSelector) : null;
         if (orderLink) orderLink.value = urlInput.value.trim();
         document.dispatchEvent(new CustomEvent('yaman:shein-cart-change', { detail: importedCart }));
+        renderReviewCards();
+    }
+
+    function renderReviewCards() {
+        if (!reviewRows || !importedCart) return;
+        reviewRows.hidden = false;
+        reviewRows.innerHTML = importedCart.items.map(item => {
+            const title = escapeHtml(item.title || '');
+            const image = item.image_url ? `<img src="${escapeHtml(item.image_url)}" alt="${title}" class="shein-cart-image" loading="eager">` : '';
+            const variant = item.attributes || [item.color, item.size].filter(Boolean).join(' / ');
+            const note = item.short_note || (item.availability === 'sold_out' ? 'نفدت الكمية' : '');
+            const original = Number(item.original_unit_price_sar) || 0;
+            const current = Number(item.unit_price_sar) || 0;
+            const discount = original > current ? Math.round((1 - current / original) * 100) : 0;
+            return `<article class="shein-cart-card${image ? '' : ' shein-cart-card-no-image'}">${image}<div class="shein-cart-content">
+                <h4 class="shein-cart-title" title="${title}">${title}</h4>
+                ${item.seller_name ? `<div class="shein-cart-seller">${escapeHtml(item.seller_name)}</div>` : ''}
+                ${variant ? `<div class="shein-cart-variant">${escapeHtml(variant)}</div>` : ''}
+                ${note ? `<div class="shein-cart-note">${escapeHtml(note)}</div>` : ''}
+                <div class="shein-cart-price-line"><strong class="shein-cart-current-price">${formatMoney(current)} <span>SAR</span></strong>
+                    ${original > current ? `<s class="shein-cart-original-price">${formatMoney(original)} SAR</s><span class="shein-cart-discount">−${discount}%</span>` : ''}
+                </div><div class="shein-cart-yer-line">${formatMoney(Number(item.unit_price_yer))} YER · ${formatMoney(Number(item.unit_price_yer) * Number(item.quantity))} YER</div>
+                <div class="shein-cart-readonly-quantity"><span class="shein-cart-readonly-chevron">⌄</span><span>${Math.max(1, parseInt(item.quantity, 10) || 1)}</span></div>
+            </div></article>`;
+        }).join('');
     }
 
     function renderCart(cart) {
@@ -94,34 +130,36 @@
         rows.replaceChildren();
         cart.items.forEach((item, index) => {
             const card = document.createElement('article');
-            card.className = 'grid grid-cols-1 gap-4 rounded-xl border border-gray-200 bg-white p-3 sm:grid-cols-[112px_1fr]';
+            card.className = `shein-cart-card${item.image_url ? '' : ' shein-cart-card-no-image'}`;
             card.dataset.sheinIndex = String(index);
             const image = item.image_url
-                ? `<img src="${escapeHtml(item.image_url)}" alt="${escapeHtml(item.title)}" loading="eager" class="h-28 w-28 rounded-lg bg-gray-50 object-contain">`
-                : `<div class="flex h-28 w-28 items-center justify-center rounded-lg bg-gray-100 text-xs text-gray-500">لا توجد صورة</div>`;
-            card.innerHTML = `${image}<div class="space-y-2">
-                <h4 class="font-bold text-gray-900">${escapeHtml(item.title)}</h4>
-                <div class="grid grid-cols-1 gap-1 text-sm text-gray-700 sm:grid-cols-2">
-                    <div><span class="text-gray-500">سعر الرابط المستورد:</span> ${formatMoney(item.imported_unit_price_sar ?? item.unit_price_sar)} SAR · سعر التجزئة: <s>${formatMoney(item.original_unit_price_sar)} SAR</s></div>
-                    <label class="flex flex-wrap items-center gap-2">سعر الوحدة SAR
-                        <input type="number" min="0" step="0.01" inputmode="decimal" name="shein_items[${index}][unit_price_sar]" value="${formatMoney(item.unit_price_sar).replace(/,/g, '')}" class="shein-item-price-sar w-32 rounded border p-1 text-left">
-                        <span class="shein-price-edited hidden rounded bg-amber-100 px-2 py-1 text-xs text-amber-900">edited</span>
-                        <span class="text-xs text-gray-600">محول: <strong>${formatMoney(item.unit_price_yer)} YER</strong></span>
-                    </label>
-                    <div>خصم سعر المنتج: ${formatMoney(item.unit_discount_sar)} SAR · الحالة: ${item.availability === 'sold_out' ? 'نفد من المخزون' : 'متوفر حسب بيانات SHEIN'}</div>
-                    <div>اللون: ${escapeHtml(item.color || 'غير محدد')}</div>
-                    <div>المقاس: ${escapeHtml(item.size || 'غير محدد')}</div>
-                    <div>SKU: <span dir="ltr" class="inline-block">${escapeHtml(item.goods_sn)}</span></div>
-                    <div class="sm:col-span-2">تفاصيل: ${escapeHtml(item.attributes || '—')}</div>
+                ? `<img src="${escapeHtml(item.image_url)}" alt="${escapeHtml(item.title)}" loading="eager" class="shein-cart-image">`
+                : '';
+            const variant = item.attributes || [item.color, item.size].filter(Boolean).join(' / ');
+            const note = item.short_note || (item.availability === 'sold_out' ? 'نفدت الكمية' : '');
+            const original = Number(item.original_unit_price_sar) || 0;
+            const discountPercent = original > Number(item.unit_price_sar)
+                ? Math.round((1 - Number(item.unit_price_sar) / original) * 100)
+                : 0;
+            card.innerHTML = `${image}<div class="shein-cart-content">
+                <h4 class="shein-cart-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</h4>
+                ${item.seller_name ? `<div class="shein-cart-seller"><i class="fas fa-store shein-cart-store-icon" aria-hidden="true"></i>${escapeHtml(item.seller_name)}</div>` : ''}
+                ${variant ? `<div class="shein-cart-variant">${escapeHtml(variant)}</div>` : ''}
+                ${note ? `<div class="shein-cart-note">${escapeHtml(note)}</div>` : ''}
+                <div class="shein-cart-price-line">
+                    <input type="number" min="0" step="0.01" inputmode="decimal" aria-label="سعر الوحدة بالريال السعودي" name="shein_items[${index}][unit_price_sar]" value="${formatMoney(item.unit_price_sar).replace(/,/g, '')}" class="shein-item-price-sar shein-cart-edit-price">
+                    <span class="shein-price-edited hidden shein-cart-price-edited">edited</span>
+                    <s class="shein-cart-original-price${original > Number(item.unit_price_sar) ? '' : ' hidden'}">${original > Number(item.unit_price_sar) ? `${formatMoney(original)} SAR` : ''}</s>
+                    <span class="shein-cart-discount shein-discount-badge${discountPercent > 0 ? '' : ' hidden'}">−${discountPercent}%</span>
                 </div>
-                <div class="flex flex-wrap items-center gap-x-3 gap-y-2 border-t pt-2 text-sm">
-                    <span>الكمية</span>
-                    <button type="button" class="shein-quantity-step rounded border px-3 py-1 font-bold" data-delta="-1" aria-label="تقليل الكمية">−</button>
-                    <input type="number" min="1" max="10000" value="${Math.max(1, parseInt(item.quantity, 10) || 1)}" class="shein-item-quantity w-20 rounded border p-1 text-center" name="shein_items[${index}][quantity]">
-                    <button type="button" class="shein-quantity-step rounded border px-3 py-1 font-bold" data-delta="1" aria-label="زيادة الكمية">+</button>
-                    <span>إجمالي SAR: <strong class="shein-line-sar">${formatMoney(item.unit_price_sar * item.quantity)}</strong></span>
-                    <span>إجمالي YER: <strong class="shein-line-yer">${formatMoney(item.unit_price_yer * item.quantity)}</strong></span>
+                <div class="shein-cart-yer-line">${formatMoney(item.unit_price_yer)} YER · ${formatMoney(item.unit_price_yer * item.quantity)} YER</div>
+                <div class="shein-cart-quantity-selector">
+                    <button type="button" class="shein-quantity-step" data-delta="-1" aria-label="تقليل الكمية">−</button>
+                    <input type="number" min="1" max="10000" value="${Math.max(1, parseInt(item.quantity, 10) || 1)}" class="shein-item-quantity" name="shein_items[${index}][quantity]" aria-label="الكمية">
+                    <button type="button" class="shein-quantity-step" data-delta="1" aria-label="زيادة الكمية">+</button>
                 </div>
+                <span class="shein-line-sar hidden">${formatMoney(item.unit_price_sar * item.quantity)}</span>
+                <span class="shein-line-yer hidden">${formatMoney(item.unit_price_yer * item.quantity)}</span>
             </div>`;
             rows.appendChild(card);
         });
@@ -180,6 +218,7 @@
             tokenInput.value = data.import_token;
             data.link_cart_total_sar = Number(data.cart_total_sar);
             renderCart(data);
+            renderReviewCards();
             setManualFieldsEnabled(false);
             formWarning.classList.add('hidden');
             showMessage(`تم جلب ${data.product_count} منتجًا. تحقق من الكميات والأسعار قبل الإرسال.`, 'success');
@@ -187,6 +226,7 @@
             importedCart = null;
             tokenInput.value = '';
             rows.replaceChildren();
+            if (reviewRows) { reviewRows.replaceChildren(); reviewRows.hidden = true; }
             summary.classList.add('hidden');
             setManualFieldsEnabled(true);
             document.dispatchEvent(new CustomEvent('yaman:shein-cart-change', { detail: null }));
@@ -202,6 +242,7 @@
         tokenInput.value = '';
         importedCart = null;
         rows.replaceChildren();
+        if (reviewRows) { reviewRows.replaceChildren(); reviewRows.hidden = true; }
         summary.classList.add('hidden');
         appTotalInput.value = '';
         priceDifferenceWarning.classList.add('hidden');

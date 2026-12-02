@@ -26,6 +26,7 @@ require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/accounting_functions.php';
 require_once '../../includes/order_edit_totals.php';
+require_once '../../includes/shein_cart_item_view.php';
 require_once '../../includes/csrf.php';
 yaman_csrf_require_post();
 
@@ -718,6 +719,47 @@ include '../../includes/header.php';
                                 <tbody id="items-container">
                                     <?php foreach ($original_items as $index => $item): ?>
                                     <tr class="item-row border-b last:border-0">
+                                        <?php if ($isSheinImportedOrder && !empty($item['shein_sku'])): ?>
+                                        <?php
+                                            $sheinImage = (string)($item['shein_image_url'] ?? '');
+                                            $sheinImageHost = strtolower((string)parse_url($sheinImage, PHP_URL_HOST));
+                                            $showSheinImage = parse_url($sheinImage, PHP_URL_SCHEME) === 'https' && in_array($sheinImageHost, ['img.ltwebstatic.com', 'img.shein.com'], true);
+                                            $sheinOriginalSar = (float)($item['shein_original_unit_price_sar'] ?? $item['unit_price_sar'] ?? 0);
+                                            $sheinCurrentSar = (float)($item['unit_price_sar'] ?? 0);
+                                            $sheinDiscountPercent = yaman_shein_card_discount_percent($sheinCurrentSar, $sheinOriginalSar);
+                                            $sheinQuantity = max(1, (int)($item['quantity'] ?? 1));
+                                            $sheinLineYer = (float)($item['total_price'] ?? ((float)($item['unit_price'] ?? 0) * $sheinQuantity));
+                                        ?>
+                                        <td class="p-2" colspan="5">
+                                            <input type="hidden" name="items[<?php echo $index; ?>][id]" value="<?php echo (int)$item['id']; ?>">
+                                            <input type="hidden" name="items[<?php echo $index; ?>][status]" value="<?php echo htmlspecialchars($item['product_status'] ?? 'available'); ?>">
+                                            <input type="hidden" name="items[<?php echo $index; ?>][notes_hidden]" value="<?php echo htmlspecialchars($item['notes'] ?? ''); ?>">
+                                            <input type="hidden" name="items[<?php echo $index; ?>][link_hidden]" value="<?php echo htmlspecialchars($item['product_link'] ?? ''); ?>">
+                                            <article class="shein-cart-card">
+                                                <?php if ($showSheinImage): ?><img class="shein-cart-image" src="<?php echo htmlspecialchars($sheinImage, ENT_QUOTES, 'UTF-8'); ?>" alt="<?php echo htmlspecialchars($item['product_name'] ?? '', ENT_QUOTES, 'UTF-8'); ?>" loading="lazy"><?php endif; ?>
+                                                <div class="shein-cart-content">
+                                                    <textarea rows="2" name="items[<?php echo $index; ?>][name]" class="shein-cart-title shein-cart-edit-title" required><?php echo htmlspecialchars($item['product_name'] ?? ''); ?></textarea>
+                                                    <?php if (!empty($item['shein_store_name'])): ?><div class="shein-cart-seller"><?php echo htmlspecialchars($item['shein_store_name']); ?></div><?php endif; ?>
+                                                    <?php $variantText = trim((string)($item['shein_details'] ?? '')); if ($variantText === '') $variantText = trim(implode(' / ', array_filter([$item['shein_color'] ?? '', $item['shein_size'] ?? '']))); ?>
+                                                    <?php if ($variantText !== ''): ?><div class="shein-cart-variant"><?php echo htmlspecialchars($variantText); ?></div><?php endif; ?>
+                                                    <?php if (!empty($item['shein_short_note'])): ?><div class="shein-cart-note"><?php echo htmlspecialchars($item['shein_short_note']); ?></div><?php endif; ?>
+                                                    <div class="shein-cart-price-line">
+                                                        <?php if ($item['unit_price_sar'] !== null): ?><strong class="shein-cart-current-price"><?php echo number_format($sheinCurrentSar, 2, '.', ','); ?> <span>SAR</span></strong><?php endif; ?>
+                                                        <?php if ($sheinOriginalSar > $sheinCurrentSar): ?><s class="shein-cart-original-price"><?php echo number_format($sheinOriginalSar, 2, '.', ','); ?> SAR</s><span class="shein-cart-discount">−<?php echo $sheinDiscountPercent; ?>%</span><?php endif; ?>
+                                                    </div>
+                                                    <div class="shein-cart-yer-line"><?php echo number_format($sheinLineYer, 2, '.', ','); ?> YER</div>
+                                                    <div class="shein-cart-quantity-selector">
+                                                        <button type="button" class="shein-edit-quantity-step" data-delta="-1" aria-label="تقليل الكمية">−</button>
+                                                        <input type="number" name="items[<?php echo $index; ?>][quantity]" value="<?php echo $sheinQuantity; ?>" data-previous-quantity="<?php echo $sheinQuantity; ?>" min="1" max="10000" class="item-quantity" aria-label="الكمية">
+                                                        <button type="button" class="shein-edit-quantity-step" data-delta="1" aria-label="زيادة الكمية">+</button>
+                                                    </div>
+                                                    <input type="hidden" name="items[<?php echo $index; ?>][total]" value="<?php echo number_format($sheinLineYer, 2, '.', ''); ?>" class="item-total shein-line-total-input">
+                                                    <details class="shein-cart-secondary-fields"><summary>تفاصيل داخلية</summary><label>SKU <input type="text" name="items[<?php echo $index; ?>][sku]" value="<?php echo htmlspecialchars($item['shein_sku'] ?? ''); ?>" class="form-input text-sm dir-ltr" autocomplete="off" spellcheck="false"></label></details>
+                                                </div>
+                                                <button type="button" class="btn-delete-row self-start" onclick="removeItem(this)" title="حذف">&#10005;</button>
+                                            </article>
+                                        </td>
+                                        <?php else: ?>
                                         <td class="p-2">
                                             <input type="hidden" name="items[<?php echo $index; ?>][id]" value="<?php echo $item['id']; ?>">
                                             <input type="hidden" name="items[<?php echo $index; ?>][status]" value="<?php echo htmlspecialchars($item['product_status'] ?? 'available'); ?>">
@@ -761,6 +803,7 @@ include '../../includes/header.php';
                                         <td class="p-2 text-center">
                                             <button type="button" class="btn-delete-row" onclick="removeItem(this)" title="حذف">&#10005;</button>
                                         </td>
+                                        <?php endif; ?>
                                     </tr>
                                     <?php endforeach; ?>
                                 </tbody>
@@ -1093,6 +1136,37 @@ function syncHiddenManualFields() {
 
 document.addEventListener('DOMContentLoaded', () => {
     updateItemsBadge();
+
+    const itemsContainer = document.getElementById('items-container');
+    const updateSheinLineTotal = (card, oldQuantity = null) => {
+        if (!card) return;
+        const quantityInput = card.querySelector('.item-quantity');
+        const totalInput = card.querySelector('.shein-line-total-input');
+        const display = card.querySelector('.shein-cart-yer-line');
+        if (!quantityInput || !totalInput || !display) return;
+        const quantity = Math.max(1, Math.min(10000, parseInt(quantityInput.value, 10) || 1));
+        quantityInput.value = String(quantity);
+        const previous = oldQuantity || Math.max(1, parseInt(quantityInput.dataset.previousQuantity, 10) || quantity);
+        const unitYer = (parseFloat(totalInput.value) || 0) / Math.max(1, previous);
+        const lineYer = Math.round(unitYer * quantity * 100) / 100;
+        totalInput.value = lineYer.toFixed(2);
+        quantityInput.dataset.previousQuantity = String(quantity);
+        display.textContent = `${lineYer.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})} YER`;
+    };
+    itemsContainer?.addEventListener('click', event => {
+        const button = event.target.closest('.shein-edit-quantity-step');
+        if (!button) return;
+        const card = button.closest('.shein-cart-card');
+        const input = card?.querySelector('.item-quantity');
+        if (!input) return;
+        const oldQuantity = Math.max(1, parseInt(input.value, 10) || 1);
+        input.value = String(Math.max(1, Math.min(10000, oldQuantity + Number(button.dataset.delta || 0))));
+        updateSheinLineTotal(card, oldQuantity);
+    });
+    itemsContainer?.addEventListener('change', event => {
+        if (!event.target.matches('.shein-cart-card .item-quantity')) return;
+        updateSheinLineTotal(event.target.closest('.shein-cart-card'));
+    });
 
     // No listeners on items — products never affect calculations
 

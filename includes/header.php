@@ -491,6 +491,7 @@ $app_base   = ($__doc_root !== '' && $__app_dir !== '' && strncasecmp($__app_dir
 
     <!-- Font Awesome for icons -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <link rel="stylesheet" href="<?php echo htmlspecialchars($app_base); ?>/assets/css/shein-cart-cards.css">
 
     <!-- Phone RTL Support -->
     <link rel="stylesheet"

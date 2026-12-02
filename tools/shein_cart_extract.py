@@ -9,7 +9,7 @@ import sys
 from urllib.parse import urlparse
 
 from playwright.async_api import async_playwright
-from shein_cart_parser import extract_quantity, split_attributes
+from shein_cart_parser import extract_cart_display_metadata, extract_quantity, split_attributes
 
 
 ALLOWED_HOSTS = {"onelink.shein.com", "m.shein.com", "ar.shein.com"}
@@ -45,6 +45,7 @@ def to_item(product):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", sku_code):
         return None
     attrs = split_attributes(product.get("goodsAttr"))
+    display = extract_cart_display_metadata(product)
     try:
         price = float(product.get("salePrice", {}).get("amount"))
     except (TypeError, ValueError, AttributeError):
@@ -65,6 +66,8 @@ def to_item(product):
         "color": attrs["color"],
         "size": attrs["size"],
         "attributes": attrs["details"],
+        "seller_name": display["seller_name"],
+        "short_note": display["short_note"],
         "quantity": extract_quantity(product),
         "unit_price_sar": round(price, 2),
         "original_unit_price_sar": round(original_price, 2),

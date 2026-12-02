@@ -28,6 +28,7 @@ function formatToYemenTime($dateString, $format = 'Y-m-d h:i A') {
 
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../includes/status_helpers.php';
+require_once __DIR__ . '/../includes/shein_cart_item_view.php';
 
 // Get token and order_id
 $token = $_GET['token'] ?? '';
@@ -71,6 +72,8 @@ try {
     $items_stmt = $db->prepare("SELECT * FROM order_items WHERE order_id = ? ORDER BY id");
     $items_stmt->execute([$order_id]);
     $items = $items_stmt->fetchAll(PDO::FETCH_ASSOC);
+    $isSheinOrder = ($order['shein_exchange_rate_sar_yer'] ?? null) !== null
+        || (bool)array_filter($items, static fn($item) => !empty($item['shein_sku']));
 
     // 4. Fetch Order Images
     $images_stmt = $db->prepare("SELECT * FROM order_images WHERE order_id = ? ORDER BY display_order");
@@ -159,6 +162,7 @@ $remaining_amount = $final_amount - $paid_amount;
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@300;400;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <link rel="stylesheet" href="../assets/css/shein-cart-cards.css">
     <style>
         * { font-family: 'Cairo', sans-serif; }
         @media print { .no-print { display: none !important; } }
@@ -294,6 +298,21 @@ $remaining_amount = $final_amount - $paid_amount;
                         <?php endif; ?>
                     </div>
                 </div>
+
+                <?php if ($isSheinOrder): ?>
+                <div class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+                    <div class="bg-gray-50 px-6 py-4 border-b border-gray-200">
+                        <h3 class="font-bold text-gray-800 text-sm"><i class="fas fa-boxes ml-2 text-[#C7A46D]"></i> منتجات SHEIN</h3>
+                    </div>
+                    <div class="p-4 space-y-3">
+                        <?php foreach ($items as $item): ?>
+                            <?php if (!empty($item['shein_sku'])): ?>
+                                <?= yaman_shein_render_readonly_card($item) ?>
+                            <?php endif; ?>
+                        <?php endforeach; ?>
+                    </div>
+                </div>
+                <?php endif; ?>
 
                 <!-- 3. Payments List (NO TABLE) -->
                 <div class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden animate-entry" style="animation-delay: 0.2s;">
@@ -520,6 +539,14 @@ $remaining_amount = $final_amount - $paid_amount;
                             <span class="text-gray-600">المجموع الفرعي</span>
                             <span class="font-bold text-gray-800 dir-ltr"><?php echo number_format($subtotal, 0); ?> ريال</span>
                         </div>
+
+                        <?php if ($isSheinOrder && ($order['shein_app_checkout_total_sar'] ?? null) !== null): ?>
+                        <div class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-950">
+                            <div class="font-bold">خصم حساب SHEIN</div>
+                            <div class="dir-ltr text-left"><?= number_format((float)$order['shein_account_discount_sar'], 2, '.', ',') ?> SAR · <?= number_format((float)$order['shein_account_discount_yer'], 2, '.', ',') ?> YER</div>
+                            <div class="mt-1 text-xs">إجمالي التطبيق: <?= number_format((float)$order['shein_app_checkout_total_sar'], 2, '.', ',') ?> SAR</div>
+                        </div>
+                        <?php endif; ?>
 
                         <!-- Discounts (All Shown even if 0) -->
                         <div class="flex justify-between items-center text-amber-600 bg-gray-50 px-2 py-1 rounded">
