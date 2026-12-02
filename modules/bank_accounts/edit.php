@@ -51,6 +51,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         if (!$chart || strtoupper((string)$chart['currency']) !== $currency) throw new Exception('يجب أن يكون الحساب المحاسبي نشطاً ومن نفس العملة.');
         $column = bankChartLinkColumn($db);
         if ($column === null) throw new Exception('تحديث قاعدة البيانات مطلوب لربط الحسابات البنكية.');
+        $duplicate = $db->prepare("SELECT COUNT(*) FROM bank_accounts WHERE is_active=1 AND `$column`=? AND id<>?");
+        $duplicate->execute([$chart_id, $id]);
+        if ((int)$duplicate->fetchColumn() > 0) throw new Exception('هذا الحساب المحاسبي مرتبط ببنك آخر. اختر حساب أصل مستقل لكل بنك.');
         $db->prepare("UPDATE bank_accounts SET currency = ?, `$column` = ? WHERE id = ?")
             ->execute([$currency, $chart_id, $id]);
         $_SESSION['success_message'] = 'تم التعديل بنجاح';

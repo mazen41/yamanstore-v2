@@ -263,7 +263,7 @@ include '../../includes/header.php';
         <?php $profit_ok = $year_data['net_profit'] >= 0; ?>
         <div class="bg-white rounded-xl shadow-sm border border-gray-100 border-r-4 <?php echo $profit_ok ? 'border-r-green-500' : 'border-r-red-500'; ?> p-4">
             <div class="text-2xl font-bold <?php echo $profit_ok ? 'text-green-700' : 'text-red-700'; ?>" style="direction:ltr;text-align:right;"><?php echo number_format($year_data['net_profit'], 0, ',', '.'); ?> <span class="text-sm text-gray-500"><?php echo $currency_symbol; ?></span></div>
-            <div class="text-gray-500 text-sm">صافي الربح / الخسارة (المحصّل − المصروفات)</div>
+            <div class="text-gray-500 text-sm">صافي الربح / الخسارة (الإيرادات المسجلة في الدفتر − المصروفات)</div>
         </div>
     </div>
 

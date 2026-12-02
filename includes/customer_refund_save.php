@@ -20,13 +20,17 @@ function crSavePayout(PDO $db, int $bank_id, int $customer_id, float $amount, st
     $db->beginTransaction();
     try {
         // 1) Lock the bank row and read its balance.
-        $st = $db->prepare("SELECT id, account_name, current_balance FROM bank_accounts WHERE id = ? FOR UPDATE");
+        $st = $db->prepare("SELECT id, account_name, current_balance, currency FROM bank_accounts WHERE id = ? AND is_active = 1 FOR UPDATE");
         $st->execute([$bank_id]);
         $bank = $st->fetch(PDO::FETCH_ASSOC);
         if (!$bank) {
             throw new Exception('الحساب البنكي غير موجود.');
         }
+        if (strtoupper((string)($bank['currency'] ?: 'YER')) !== 'YER') throw new Exception('رد مستحقات العملاء متاح حالياً من حساب بنكي بالريال اليمني فقط.');
         $bank_before = (float)$bank['current_balance'];
+        $bank_chart_id = resolveBankChartAccountId($db, $bank_id);
+        if (get_account_type($db, $bank_chart_id) !== 'asset') throw new Exception('الحساب البنكي غير مربوط بحساب أصل نشط.');
+        $bank_ledger_before = getChartAccountBalance($db, $bank_chart_id, 'asset');
 
         // 2) Lock the owed orders of this customer and check the amount.
         $owed = crOwedOrders($db, $customer_id, true);
@@ -40,8 +44,8 @@ function crSavePayout(PDO $db, int $bank_id, int $customer_id, float $amount, st
         if ($amount > $total_owed + 0.0005) {
             throw new Exception('المبلغ أكبر من المستحق للعميل (' . number_format($total_owed, 3) . ').');
         }
-        if ($amount > $bank_before + 0.0005) {
-            throw new Exception('الرصيد البنكي غير كافٍ. الرصيد ' . number_format($bank_before, 3) . '.');
+        if ($amount > $bank_before + 0.0005 || $amount > $bank_ledger_before + 0.0005) {
+            throw new Exception('الرصيد البنكي المسجل في الدليل أو كشف البنك غير كافٍ.');
         }
 
         // 3) Refund header (refund_number is unique, a second save with the same number fails).
@@ -82,13 +86,8 @@ function crSavePayout(PDO $db, int $bank_id, int $customer_id, float $amount, st
         $bank_tx_id = (int)$db->lastInsertId();
 
         // 7) Balanced journal entry: Dr 2200 (we owe less), Cr bank's chart account.
-        $st = $db->prepare("SELECT id FROM accounts WHERE code = '2200' LIMIT 1");
-        $st->execute();
-        $acc_2200 = (int)$st->fetchColumn();
-        if (!$acc_2200) {
-            throw new Exception('حساب 2200 (مبالغ مستحقة للعملاء) غير موجود. شغّل الهجرة أولاً.');
-        }
-        $bank_chart_id = resolveBankChartAccountId($db, $bank_id);
+        $acc_2200 = (int)(get_accounting_setting($db, 'default_customer_deposit_liability_id') ?: 0);
+        if (!$acc_2200 || get_account_type($db, $acc_2200) !== 'liability') throw new Exception('اربط حساب التزامات مستحقات العملاء قبل تسجيل الرد.');
         $je_id = create_journal_entry(
             $db,
             date('Y-m-d'),

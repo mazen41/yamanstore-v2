@@ -218,6 +218,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 if (strtoupper((string)$bank_row['currency']) !== $currency) throw new Exception('عملة المصروف لا تطابق عملة الحساب البنكي.');
                 $bank_accounting_id = resolveBankChartAccountId($db, $bank_account_id);
                 if (get_account_type($db, $bank_accounting_id) !== 'asset') throw new Exception('الحساب المحاسبي المرتبط بالبنك يجب أن يكون حساب أصل.');
+                $bank_base_amount = yamanCurrencyToBase($db, $amount, $currency);
+                $bank_ledger_balance = getChartAccountBalance($db, $bank_accounting_id, 'asset');
+                if ($bank_ledger_balance + 0.009 < $bank_base_amount) throw new Exception('الرصيد المحاسبي في حساب البنك غير كافٍ.');
                 $bank_after = (float)$bank_row['current_balance'] - $amount;
                 $db->prepare("UPDATE bank_accounts SET current_balance = ? WHERE id = ?")->execute([$bank_after, $bank_account_id]);
                 $db->prepare("INSERT INTO bank_account_transactions (account_id, transaction_type, amount, balance_before, balance_after, description, created_by) VALUES (?, 'withdrawal', ?, ?, ?, ?, ?)")
@@ -233,9 +236,14 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                     // Using A/P as a placeholder for a liability/customer credit.
                     $debit_account_id = get_accounting_setting($db, 'default_accounts_receivable_id'); 
                 } else {
-                    $cat_stmt = $db->prepare("SELECT account_id FROM expense_categories WHERE id = ?");
+                $cat_stmt = $db->prepare("SELECT ec.category_name, ec.account_id, a.type, a.is_active AS account_active FROM expense_categories ec LEFT JOIN accounts a ON a.id=ec.account_id WHERE ec.id = ? AND ec.is_active = 1");
                     $cat_stmt->execute([$category_id]);
-                    $debit_account_id = $cat_stmt->fetchColumn();
+                $category_row = $cat_stmt->fetch(PDO::FETCH_ASSOC);
+                $debit_account_id = (int)($category_row['account_id'] ?? 0);
+                if (!$debit_account_id || !$category_row || $category_row['type'] !== 'expense' || !(int)$category_row['account_active']) {
+                    $category_label = $category_row['category_name'] ?? (string)$category_id;
+                    throw new Exception('فئة المصروف «' . $category_label . '» غير مربوطة بحساب مصروف نشط. افتح إعدادات الفئات واربطها ثم أعد الحفظ.');
+                }
                 }
 
                 if ($payment_method === 'bank_transfer' && $bank_account_id) {
@@ -244,7 +252,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                     $credit_account_id = get_accounting_setting($db, 'default_cash_account_id');
                 }
 
-                $final_description = "مصروف: " . $description;
+                $final_description = 'مصروف رقم ' . $expense_number . ' - ' . $category_row['category_name'];
+                if ($vendor_name !== '') $final_description .= ' - ' . $vendor_name;
+                if ($description !== '') $final_description .= ' - ' . $description;
                 if ($is_customer_refund && $customer_id) {
                      $cust_stmt = $db->prepare("SELECT name FROM customers WHERE id = ?");
                      $cust_stmt->execute([$customer_id]);
@@ -370,7 +380,7 @@ include '../../includes/header.php';
                                     class="w-full px-4 py-3 rounded-lg border border-gray-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-200 outline-none transition-all">
                                 <option value="">اختر الفئة...</option>
                                 <?php foreach ($categories as $cat): ?>
-                                    <option value="<?php echo $cat['id']; ?>" data-code="<?php echo htmlspecialchars($cat['category_code'] ?? ''); ?>">
+                            <option value="<?php echo $cat['id']; ?>" data-code="<?php echo htmlspecialchars($cat['category_code'] ?? ''); ?>" <?php echo (string)($_POST['category_id'] ?? '') === (string)$cat['id'] ? 'selected' : ''; ?>>
                                         <?php echo htmlspecialchars($cat['category_name']); ?>
                                     </option>
                                 <?php endforeach; ?>
@@ -382,21 +392,21 @@ include '../../includes/header.php';
                     <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
                         <div>
                             <label class="block text-sm font-bold text-gray-700 mb-2">المبلغ <span class="text-red-500">*</span></label>
-                            <input type="number" name="amount" step="0.01" min="0" required placeholder="0.00"
+                            <input type="number" name="amount" step="0.01" min="0" required placeholder="0.00" value="<?php echo htmlspecialchars($_POST['amount'] ?? ''); ?>"
                                    class="w-full px-4 py-3 rounded-lg border border-gray-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-200 outline-none transition-all">
                         </div>
                         <div>
                             <label class="block text-sm font-bold text-gray-700 mb-2">العملة <span class="text-red-500">*</span></label>
                             <select name="currency" required class="w-full px-4 py-3 rounded-lg border border-gray-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-200 outline-none transition-all">
-                                <option value="YER" selected>ريال يمني (YER)</option>
-                                <option value="SAR">ريال سعودي (SAR)</option>
+                                <option value="YER" <?php echo ($_POST['currency'] ?? 'YER') === 'YER' ? 'selected' : ''; ?>>ريال يمني (YER)</option>
+                                <option value="SAR" <?php echo ($_POST['currency'] ?? '') === 'SAR' ? 'selected' : ''; ?>>ريال سعودي (SAR)</option>
                             </select>
                         </div>
                         <div>
                             <label class="block text-sm font-bold text-gray-700 mb-2">طريقة الدفع</label>
                             <select name="payment_method" id="payment_method" class="w-full px-4 py-3 rounded-lg border border-gray-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-200 outline-none transition-all">
-                                <option value="cash">نقدي</option>
-                                <option value="bank_transfer">تحويل بنكي</option>
+                                <option value="cash" <?php echo ($_POST['payment_method'] ?? 'cash') === 'cash' ? 'selected' : ''; ?>>نقدي</option>
+                                <option value="bank_transfer" <?php echo ($_POST['payment_method'] ?? '') === 'bank_transfer' ? 'selected' : ''; ?>>تحويل بنكي</option>
                             </select>
                         </div>
                     </div>
@@ -408,7 +418,7 @@ include '../../includes/header.php';
                             <option value="">اختر الحساب البنكي...</option>
                             <?php foreach ($bank_accounts as $acc): ?>
                                 <?php if ($acc['bank_name'] !== 'الصندوق'): ?>
-                                <option value="<?php echo $acc['id']; ?>">
+                                <option value="<?php echo $acc['id']; ?>" <?php echo (string)($_POST['bank_account_id'] ?? '') === (string)$acc['id'] ? 'selected' : ''; ?>>
                                     <?php echo htmlspecialchars($acc['bank_name'] . ' - ' . $acc['account_number'] . ' (الرصيد: ' . number_format($acc['current_balance'], 2) . ')'); ?>
                                 </option>
                                 <?php endif; ?>
@@ -470,7 +480,7 @@ include '../../includes/header.php';
                     <!-- Vendor Name (Conditional) -->
                     <div class="mb-6" id="vendor-name-wrapper">
                         <label class="block text-sm font-bold text-gray-700 mb-2">اسم المستفيد / المورد</label>
-                        <input type="text" name="vendor_name" id="vendor_name" placeholder="اسم الشخص أو الجهة المستفيدة"
+                        <input type="text" name="vendor_name" id="vendor_name" placeholder="اسم الشخص أو الجهة المستفيدة" value="<?php echo htmlspecialchars($_POST['vendor_name'] ?? '', ENT_QUOTES, 'UTF-8'); ?>"
                                class="w-full px-4 py-3 rounded-lg border border-gray-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-200 outline-none transition-all">
                     </div>
 
@@ -478,7 +488,7 @@ include '../../includes/header.php';
                     <div class="mb-8">
                         <label class="block text-sm font-bold text-gray-700 mb-2">التفاصيل / الملاحظات</label>
                         <textarea name="description" rows="4" placeholder="أدخل تفاصيل المصروف..."
-                                  class="w-full px-4 py-3 rounded-lg border border-gray-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-200 outline-none transition-all"></textarea>
+                                  class="w-full px-4 py-3 rounded-lg border border-gray-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-200 outline-none transition-all"><?php echo htmlspecialchars($_POST['description'] ?? '', ENT_QUOTES, 'UTF-8'); ?></textarea>
                     </div>
 
                     <!-- Submit Button -->

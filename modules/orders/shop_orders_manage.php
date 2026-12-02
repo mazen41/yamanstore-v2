@@ -201,8 +201,8 @@ try {
                         ), 0) AS total_cost,
                         
                         -- حساب إيراد المنتجات الصافي والربح
-                        (o.total_amount - o.shipping_fee) AS net_revenue,
-                        ((o.total_amount - o.shipping_fee) - COALESCE((
+                        GREATEST(o.subtotal - o.discount_amount, 0) AS net_revenue,
+                        (GREATEST(o.subtotal - o.discount_amount, 0) - COALESCE((
                             SELECT SUM(p.purchase_amount * soi.quantity)
                             FROM shop_order_items soi
                             LEFT JOIN products p ON soi.product_id = p.id

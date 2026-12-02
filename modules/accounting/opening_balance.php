@@ -55,6 +55,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $prepared = yaman_prepare_opening_balance_items($db, $openingLines, $equityId);
         $db->beginTransaction();
         $entryId = create_journal_entry($db, $entryDate, $description, $prepared['items'], 'opening_balance', null, (int)$_SESSION['user_id']);
+        // Every new opening entry keeps setup open until the user explicitly
+        // marks all opening balances complete, even if an old completion flag survived a reset.
+        $db->prepare("INSERT INTO accounting_settings (setting_key, setting_value) VALUES ('opening_balance_setup_complete', '0') ON DUPLICATE KEY UPDATE setting_value='0'")->execute();
         $bankLinkColumn = bankChartLinkColumn($db);
         if ($bankLinkColumn !== null) {
             $mappedBanks = $db->prepare("SELECT id, bank_name, current_balance, currency FROM bank_accounts WHERE `$bankLinkColumn` = ? AND is_active = 1 FOR UPDATE");
@@ -110,6 +113,14 @@ foreach ($accounts as $account) {
         'side' => $account['type'] === 'asset' ? 'debit' : 'credit',
     ];
 }
+$bankSetupRows = [];
+$bankLinkColumn = bankChartLinkColumn($db);
+if ($bankLinkColumn !== null) {
+    $bankSetupRows = $db->query("SELECT b.id,b.bank_name,b.currency,b.`$bankLinkColumn` AS chart_account_id,a.code,a.name,a.type,a.is_active AS chart_account_active,
+        (SELECT COUNT(*) FROM bank_accounts bx WHERE bx.is_active=1 AND bx.`$bankLinkColumn`=b.`$bankLinkColumn`) AS linked_bank_count
+        FROM bank_accounts b LEFT JOIN accounts a ON a.id=b.`$bankLinkColumn`
+        WHERE b.is_active=1 ORDER BY b.bank_name,b.id")->fetchAll(PDO::FETCH_ASSOC);
+}
 $page_title = 'الأرصدة الافتتاحية';
 include '../../includes/header.php';
 ?>
@@ -117,6 +128,21 @@ include '../../includes/header.php';
     <section class="rounded-xl bg-white p-6 shadow">
         <h1 class="text-2xl font-bold">إدخال الأرصدة الافتتاحية</h1>
         <p class="mt-2 leading-7 text-gray-600">أدخل الرصيد الحقيقي لكل حساب من سجلات الشركة. الأصول تُسجل مدينة، والالتزامات وحقوق الملكية دائنة. يحسب النظام الفرق تلقائياً على حساب حقوق الملكية المحدد.</p>
+        <?php if ($bankLinkColumn !== null && $bankSetupRows): ?>
+            <?php $bankLinksNeedSetup = false; foreach ($bankSetupRows as $bankRow) if (empty($bankRow['chart_account_id']) || (int)$bankRow['linked_bank_count'] > 1 || ($bankRow['type'] ?? 'asset') !== 'asset' || !(int)($bankRow['chart_account_active'] ?? 0)) $bankLinksNeedSetup = true; ?>
+            <?php if ($bankLinksNeedSetup): ?>
+            <div class="mt-5 rounded border border-amber-300 bg-amber-50 p-4 text-amber-950">
+                <p class="font-bold">جهّز ربط الحسابات البنكية قبل إدخال أرصدتها.</p>
+                <p class="mt-1 text-sm">كل بنك يحتاج حساب أصل مستقل في الدليل حتى يُسجل رصيده الافتتاحي في حسابه الصحيح. يمكنك تجهيز دليل الحسابات ثم ربط كل بنك هنا:</p>
+                <p class="mt-2"><a class="font-bold underline" href="<?php echo htmlspecialchars(yaman_app_path('/modules/financial/accounts.php'), ENT_QUOTES, 'UTF-8'); ?>">فتح دليل الحسابات</a></p>
+                <ul class="mt-2 space-y-1 text-sm">
+                    <?php foreach ($bankSetupRows as $bankRow): ?>
+                    <li><?php echo htmlspecialchars($bankRow['bank_name'] . ' (' . ($bankRow['currency'] ?: 'YER') . ')', ENT_QUOTES, 'UTF-8'); ?> — <?php echo !empty($bankRow['chart_account_id']) ? htmlspecialchars(($bankRow['code'] ?? '') . ' · ' . ($bankRow['name'] ?? ''), ENT_QUOTES, 'UTF-8') : 'غير مربوط'; ?><?php if ((int)$bankRow['linked_bank_count'] > 1): ?> — هذا الحساب مرتبط بأكثر من بنك<?php endif; ?> · <a class="underline" href="<?php echo htmlspecialchars(yaman_app_path('/modules/bank_accounts/edit.php?id=' . (int)$bankRow['id']), ENT_QUOTES, 'UTF-8'); ?>">تعديل الربط</a></li>
+                    <?php endforeach; ?>
+                </ul>
+            </div>
+            <?php endif; ?>
+        <?php endif; ?>
 
         <?php if ($success): ?><div class="mt-4 rounded bg-green-100 p-3 text-green-800"><?php echo htmlspecialchars($success, ENT_QUOTES, 'UTF-8'); ?></div><?php endif; ?>
         <?php if ($error): ?><div class="mt-4 rounded bg-red-100 p-3 text-red-800"><?php echo htmlspecialchars($error, ENT_QUOTES, 'UTF-8'); ?></div><?php endif; ?>

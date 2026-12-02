@@ -109,6 +109,16 @@ function createInvoiceForOrder($db, $orderId, $userId = null) {
         $invoiceBase = max(0, (float)$finalAmount - $taxAmount);
         $paidAmount = $order['paid_amount'] ?? 0;
         $remainingAmount = $finalAmount - $paidAmount;
+        $invoiceDate = ($order['order_date'] ?? null) ?: ($order['created_at'] ?? null);
+        $dueDate = null;
+        if ($invoiceDate) {
+            try {
+                $dueDateValue = new DateTimeImmutable((string)$invoiceDate);
+                $dueDate = $dueDateValue->modify('+15 days')->format('Y-m-d');
+            } catch (Throwable $dateError) {
+                $dueDate = null;
+            }
+        }
 
         // Determine invoice status
         $status = 'pending';
@@ -125,8 +135,8 @@ function createInvoiceForOrder($db, $orderId, $userId = null) {
         // ===================================================================
         $invoiceStmt = $db->prepare("
             INSERT INTO customer_invoices
-            (invoice_number, customer_id, order_id, amount, discount_amount, tax_amount, total_amount, paid_amount, remaining_amount, status, created_by, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
+            (invoice_number, customer_id, order_id, amount, discount_amount, tax_amount, total_amount, paid_amount, remaining_amount, status, due_date, created_by, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
         ");
 
         $invoiceStmt->execute([
@@ -140,6 +150,7 @@ function createInvoiceForOrder($db, $orderId, $userId = null) {
             $paidAmount,
             $remainingAmount,
             $status,
+            $dueDate,
             $userId
             // The value for 'currency' has been removed
         ]);

@@ -179,18 +179,18 @@ include '../../includes/header.php';
                         <tbody>
                             <tr>
                                 <td>المبلغ الأساسي</td>
-                                <td><?php echo number_format($invoice['amount'], 0, '', ''); ?> ر.س</td>
+                                <td><?php echo number_format((float)$invoice['amount'], 2, '.', ','); ?> ر.ي</td>
                             </tr>
                             <?php if ($invoice['tax_amount'] > 0): ?>
                             <tr>
                                 <td>الضريبة المضافة</td>
-                                <td><?php echo number_format($invoice['tax_amount'], 0, '', ''); ?> ر.س</td>
+                                <td><?php echo number_format((float)$invoice['tax_amount'], 2, '.', ','); ?> ر.ي</td>
                             </tr>
                             <?php endif; ?>
                             <?php if ($invoice['discount_amount'] > 0): ?>
                             <tr>
                                 <td>الخصم</td>
-                                <td>-<?php echo number_format($invoice['discount_amount'], 0, '', ''); ?> ر.س</td>
+                                <td>-<?php echo number_format((float)$invoice['discount_amount'], 2, '.', ','); ?> ر.ي</td>
                             </tr>
                             <?php endif; ?>
                         </tbody>
@@ -201,23 +201,23 @@ include '../../includes/header.php';
                     <table class="totals-table">
                         <tr>
                             <td>الإجمالي الفرعي:</td>
-                            <td><?php echo number_format($invoice['amount'] - $invoice['discount_amount'], 0, '', ''); ?> ر.س</td>
+                            <td><?php echo number_format((float)$invoice['amount'] - (float)$invoice['discount_amount'], 2, '.', ','); ?> ر.ي</td>
                         </tr>
                         <tr>
                             <td>الضريبة:</td>
-                            <td><?php echo number_format($invoice['tax_amount'], 0, '', ''); ?> ر.س</td>
+                            <td><?php echo number_format((float)$invoice['tax_amount'], 2, '.', ','); ?> ر.ي</td>
                         </tr>
                         <tr class="grand-total">
                             <td>المبلغ الإجمالي:</td>
-                            <td><?php echo number_format($invoice['total_amount'], 0, '', ''); ?> ر.س</td>
+                            <td><?php echo number_format((float)$invoice['total_amount'], 2, '.', ','); ?> ر.ي</td>
                         </tr>
                         <tr>
                             <td>المبلغ المدفوع:</td>
-                            <td><?php echo number_format($invoice['paid_amount'], 0, '', ''); ?> ر.س</td>
+                            <td><?php echo number_format((float)$invoice['paid_amount'], 2, '.', ','); ?> ر.ي</td>
                         </tr>
                         <tr>
                             <td><strong>المبلغ المستحق:</strong></td>
-                            <td><strong><?php echo number_format($invoice['total_amount'] - $invoice['paid_amount'], 0, '', ''); ?> ر.س</strong></td>
+                            <td><strong><?php echo number_format((float)$invoice['total_amount'] - (float)$invoice['paid_amount'], 2, '.', ','); ?> ر.ي</strong></td>
                         </tr>
                     </table>
                 </div>

@@ -3,7 +3,7 @@
 // ONE place for "how much do we owe a customer".
 //
 // owed(order) = (paid_amount - final_amount) - SUM(customer_refund_allocations for that order)
-// An order counts only if owed > 0.01 and its status is not cancelled.
+// Any positive customer credit remains payable, including credit on cancelled orders.
 // Revenue is NOT changed by this: revenue stays = paid_amount.
 // The status "تم الفرز" is a normal status and stays included.
 
@@ -26,8 +26,7 @@ function crOwedOrders(PDO $db, ?int $customer_id = null, bool $lock = false): ar
             FROM customer_refund_allocations
             GROUP BY order_id
         ) a ON a.order_id = o.id
-        WHERE COALESCE(o.status, '') <> 'cancelled'
-          AND ((o.paid_amount - o.final_amount) - COALESCE(a.alloc, 0)) > " . CR_THRESHOLD;
+        WHERE ((o.paid_amount - o.final_amount) - COALESCE(a.alloc, 0)) > " . CR_THRESHOLD;
     $params = [];
     if ($customer_id !== null) {
         $sql .= " AND o.customer_id = ?";

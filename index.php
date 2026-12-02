@@ -57,7 +57,7 @@ try {
 
     // Get orders statistics if table exists
     if (in_array('customer_orders', $existing_tables)) {
-        $total_orders = $db->query("SELECT COUNT(*) FROM customer_orders")->fetchColumn();
+        $total_orders = $db->query("SELECT COUNT(*) FROM customer_orders WHERE LOWER(COALESCE(status,'')) NOT IN ('cancelled','canceled','rejected')")->fetchColumn();
 
         // Today's orders
         $today_orders = $db->query("

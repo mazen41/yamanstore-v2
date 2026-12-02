@@ -129,7 +129,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $can_add) {
     // Validation
     if (empty($name) || empty($unit) || empty($main_category_id) || empty($price) || empty($purchase_amount) || empty($product_quantity)) {
         $error_message = 'الرجاء ملء الحقول الأساسية المطلوبة للمنتج.';
-    } elseif (!is_numeric($price) || ($discount_price !== null && !is_numeric($discount_price)) || !is_numeric($purchase_amount) || !is_numeric($product_quantity)) {
+    } elseif (!is_numeric($price) || (trim((string)$discount_price) !== '' && !is_numeric($discount_price)) || !is_numeric($purchase_amount) || !is_numeric($product_quantity)) {
         $error_message = 'السعر وسعر الخصم ومبلغ الشراء وكمية المنتج يجب أن تكون أرقامًا.';
     } elseif ($product_type === 'mandub' && empty($mandub_name)) {
         $error_message = 'الرجاء إدخال اسم المندوب لنوع المنتج "مندوب".';

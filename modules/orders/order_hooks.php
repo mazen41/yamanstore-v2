@@ -44,8 +44,17 @@ function create_invoice_for_order($order_id, $order_data) {
         $total_amount = (float)($order_data['final_amount'] ?? ($base_order_amount + $tax_amount));
         $amount = max(0, $total_amount - $tax_amount);
         
-        // Set due date (15 days from order date)
-        $due_date = date('Y-m-d', strtotime($order_data['created_at'] . ' + 15 days'));
+        // Set due date 15 days after the real order date. Invalid/absent dates
+        // remain NULL instead of becoming the Unix epoch (1970-01-01).
+        $due_date = null;
+        $due_date_source = ($order_data['order_date'] ?? null) ?: ($order_data['created_at'] ?? null);
+        if ($due_date_source) {
+            try {
+                $due_date = (new DateTimeImmutable((string)$due_date_source))->modify('+15 days')->format('Y-m-d');
+            } catch (Throwable $dateError) {
+                $due_date = null;
+            }
+        }
         
         // Set status based on order status
         $status = 'pending';

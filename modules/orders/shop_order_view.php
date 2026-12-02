@@ -1103,6 +1103,12 @@ include '../../includes/header.php';
                         <span class="info-label">رسوم الشحن</span>
                         <span class="info-value"><?php echo preg_replace('/\.?0+$/', '', number_format($order['shipping_fee'], 2)); ?></span>
                     </div>
+                    <?php if ((float)($order['tax_amount'] ?? 0) > 0): ?>
+                    <div class="info-item">
+                        <span class="info-label">ضريبة القيمة المضافة</span>
+                        <span class="info-value"><?php echo number_format((float)$order['tax_amount'], 2, '.', ','); ?></span>
+                    </div>
+                    <?php endif; ?>
                     <?php if (floatval($order['discount_amount']) > 0): ?>
                     <div class="info-item">
                         <span class="info-label text-red-600">الخصم</span>

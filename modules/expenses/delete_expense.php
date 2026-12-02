@@ -5,6 +5,7 @@ require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/csrf.php';
 require_once '../../includes/accounting_functions.php';
+require_once '../../includes/account_helpers.php';
 yaman_setup_gate_response($db, true);
 yaman_csrf_require_post();
 if (!hasPermission($_SESSION['user_id'], 'expenses', 'delete')) {
@@ -24,8 +25,12 @@ try {
     if (!empty($expense['customer_id'])) throw new RuntimeException('لا يمكن إلغاء مصروف مرتبط بتسوية عميل من هذه الشاشة. استخدم إجراء رد المبلغ المخصص.');
 
     if ($expense['status'] === 'approved' || $expense['status'] === 'paid') {
-        reverse_latest_journal_entry_by_source($db, 'expenses', (int)$id, date('Y-m-d'), 'عكس مصروف ' . $expense['expense_number'], (int)$_SESSION['user_id']);
         $amount = (float)$expense['amount'];
+        if ($expense['payment_method'] === 'cash') {
+            yamanPostCashMovement($db, $amount, 'in', 'عكس مصروف ' . $expense['expense_number'], (int)$_SESSION['user_id']);
+        }
+        $reversalId = reverse_latest_journal_entry_by_source($db, 'expenses', (int)$id, date('Y-m-d'), 'عكس مصروف ' . $expense['expense_number'], (int)$_SESSION['user_id']);
+        if (!$reversalId) throw new RuntimeException('لا يوجد قيد محاسبي للمصروف حتى يتم عكسه.');
         if ($expense['payment_method'] === 'bank_transfer' && !empty($expense['bank_account_id'])) {
             $bank = $db->prepare('SELECT current_balance FROM bank_accounts WHERE id = ? FOR UPDATE');
             $bank->execute([(int)$expense['bank_account_id']]);
@@ -35,14 +40,6 @@ try {
             $db->prepare('UPDATE bank_accounts SET current_balance = ? WHERE id = ?')->execute([$after, (int)$expense['bank_account_id']]);
             $db->prepare("INSERT INTO bank_account_transactions (account_id, transaction_type, amount, balance_before, balance_after, description, created_by) VALUES (?, 'deposit', ?, ?, ?, ?, ?)")
                 ->execute([(int)$expense['bank_account_id'], $amount, $before, $after, 'عكس مصروف ' . $expense['expense_number'], $_SESSION['user_id']]);
-        } elseif ($expense['payment_method'] === 'cash') {
-            $cash = $db->prepare("SELECT id, current_balance FROM bank_accounts WHERE bank_name = 'الصندوق' AND is_active = 1 ORDER BY id LIMIT 1 FOR UPDATE");
-            $cash->execute();
-            $row = $cash->fetch(PDO::FETCH_ASSOC);
-            if ($row) {
-                $after = (float)$row['current_balance'] + $amount;
-                $db->prepare('UPDATE bank_accounts SET current_balance = ? WHERE id = ?')->execute([$after, $row['id']]);
-            }
         }
     }
     $db->prepare("UPDATE expenses SET status = 'rejected', updated_at = NOW() WHERE id = ?")->execute([$id]);

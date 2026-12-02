@@ -206,7 +206,7 @@ include '../../includes/header.php';
                                 <td><strong><?php echo number_format($invoice['total_amount'] ?? 0, 0, '', ''); ?> ر.س</strong></td>
                                 <td class="font-semibold text-amber-600"><?php echo number_format($invoice['paid_amount'] ?? 0, 0, '', ''); ?> ر.س</td>
                                 <td class="font-semibold text-red-600"><?php echo number_format($invoice['remaining_amount'] ?? 0, 0, '', ''); ?> ر.س</td>
-                                <td><?php echo $invoice['due_date'] ? date('Y-m-d', strtotime($invoice['due_date'])) : '—'; ?></td>
+                                <td><?php $invoiceDueDate = trim((string)($invoice['due_date'] ?? '')); echo ($invoiceDueDate !== '' && $invoiceDueDate !== '1970-01-01' && strtotime($invoiceDueDate) !== false) ? htmlspecialchars(date('Y-m-d', strtotime($invoiceDueDate)), ENT_QUOTES, 'UTF-8') : '—'; ?></td>
                                 <td>
                                     <a href="view_invoice.php?id=<?php echo $invoice['id']; ?>" class="btn btn-sm btn-primary" title="عرض"><i class="fas fa-eye"></i></a>
                                     <a href="edit_invoice.php?id=<?php echo $invoice['id']; ?>" class="btn btn-sm btn-secondary" title="تعديل"><i class="fas fa-edit"></i></a>

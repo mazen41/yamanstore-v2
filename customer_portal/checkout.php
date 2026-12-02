@@ -493,8 +493,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_order'])) {
         const TAX_RATE = <?php echo json_encode($configured_tax_rate); ?>;
 
         function formatPrice(value) {
-            const number = Math.round(Number(value) || 0);
-            return number.toLocaleString('en-US');
+            const number = Number(value);
+            return (Number.isFinite(number) ? number : 0).toLocaleString('en-US', {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2
+            });
         }
         function fmt(n) { return formatPrice(n); }
         
