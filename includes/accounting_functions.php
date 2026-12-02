@@ -1,5 +1,6 @@
 <?php
 // /includes/accounting_functions.php
+require_once __DIR__ . '/accounting_setup.php';
 
 function get_accounting_setting(PDO $db, string $key) {
     $stmt = $db->prepare('SELECT setting_value FROM accounting_settings WHERE setting_key = ?');
@@ -11,6 +12,24 @@ function get_accounting_setting(PDO $db, string $key) {
 function create_journal_entry(PDO $db, string $entry_date, string $description, array $items, string $source_module, ?int $source_id, int $created_by): int
 {
     if (!$items) throw new Exception('Journal entry must have at least one item.');
+    if (!in_array($source_module, ['opening_balance','year_close'], true)) yaman_require_accounting_setup($db);
+    if ($source_module === 'opening_balance') {
+        $mapping = $db->query("SELECT setting_value FROM accounting_settings WHERE setting_key='default_owner_equity_id'")->fetchColumn();
+        $equityId = filter_var($mapping, FILTER_VALIDATE_INT);
+        if (!$equityId) throw new RuntimeException('حدد حساب رأس المال الصحيح في إعدادات الربط المحاسبي أولاً.');
+        $creditTotal = 0.0; $assetDebitTotal = 0.0;
+        foreach ($items as $item) {
+            if ((int)$item['account_id'] === (int)$equityId && $item['type'] === 'credit') $creditTotal += (float)$item['amount'];
+            if ($item['type'] === 'debit') {
+                $account = $db->prepare("SELECT type,is_active FROM accounts WHERE id=?");
+                $account->execute([(int)$item['account_id']]);
+                $row = $account->fetch(PDO::FETCH_ASSOC);
+                if (!$row || !(int)$row['is_active'] || $row['type'] !== 'asset') throw new RuntimeException('الأرصدة الافتتاحية يجب أن تُقابل حسابات أصول نشطة.');
+                $assetDebitTotal += (float)$item['amount'];
+            }
+        }
+        if ($assetDebitTotal <= 0 || abs($assetDebitTotal - $creditTotal) > 0.01) throw new RuntimeException('قيد الافتتاح يجب أن يوازن مدين الأصول مع دائن حساب رأس المال المحدد.');
+    }
     if ($source_module !== 'year_close') {
         try {
             $period = $db->prepare('SELECT close_date FROM accounting_period_closures WHERE close_date >= ? ORDER BY close_date DESC LIMIT 1 FOR UPDATE');

@@ -69,7 +69,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $payment_invoice_id = isset($_POST['invoice_id']) ? intval($_POST['invoice_id']) : 0;
     $payment_customer_id = isset($_POST['customer_id']) ? intval($_POST['customer_id']) : 0;
     $amount = isset($_POST['amount']) ? floatval($_POST['amount']) : 0;
-    $currency = $_POST['currency'] ?? 'SAR';
+    $currency = in_array($_POST['currency'] ?? 'YER', ['YER', 'SAR'], true) ? ($_POST['currency'] ?? 'YER') : 'YER';
     $payment_method = $_POST['payment_method'] ?? 'cash';
     $bank_account_id = ($payment_method === 'transfer' && isset($_POST['bank_account_id'])) ? intval($_POST['bank_account_id']) : null;
     $payment_date = $_POST['payment_date'] ?? date('Y-m-d');
@@ -293,7 +293,6 @@ include '../../includes/header.php';
                             <div class="absolute inset-y-0 left-0 flex items-center">
                                 <select name="currency" id="currency" class="h-full pl-3 pr-8 bg-gray-50 border-r border-gray-300 rounded-l-md text-gray-700 text-sm focus:outline-none font-bold cursor-pointer hover:bg-gray-100">
                                     <option value="SAR" selected>SAR</option>
-                                    <option value="USD">USD</option>
                                     <option value="YER">YER</option>
                                 </select>
                             </div>

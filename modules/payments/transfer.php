@@ -23,6 +23,7 @@ $success_message = '';
 
 // Handle form submission
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    yaman_setup_gate_response($db);
     $from_account_id = filter_input(INPUT_POST, 'from_account_id', FILTER_VALIDATE_INT);
     $to_target = $_POST['to_account_id']; // Can be an ID or "cash"
     $amount = filter_input(INPUT_POST, 'amount', FILTER_VALIDATE_FLOAT);

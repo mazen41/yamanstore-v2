@@ -14,6 +14,9 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 // Include database configuration
+http_response_code(410);
+exit('مسار حذف السلة القديم غير متاح. استخدم واجهة السلات المعتمدة.');
+
 require_once '../../config/database.php';
 
 // 2. VALIDATE THE INCOMING REQUEST

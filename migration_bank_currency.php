@@ -14,7 +14,7 @@ try {
     // Check if column exists
     $stmt = $db->query("SHOW COLUMNS FROM bank_accounts LIKE 'currency'");
     if ($stmt->rowCount() == 0) {
-        $db->exec("ALTER TABLE bank_accounts ADD COLUMN currency VARCHAR(3) NOT NULL DEFAULT 'SAR' AFTER account_number");
+        $db->exec("ALTER TABLE bank_accounts ADD COLUMN currency VARCHAR(3) NOT NULL DEFAULT 'YER' AFTER account_number");
         echo "Added currency column to bank_accounts table.<br>";
     } else {
         echo "Currency column already exists.<br>";

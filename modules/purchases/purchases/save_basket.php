@@ -6,8 +6,10 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once '../../config/database.php';
+require_once '../../../includes/accounting_setup.php';
 
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
+    yaman_setup_gate_response($db);
     try {
         $db->beginTransaction();
         

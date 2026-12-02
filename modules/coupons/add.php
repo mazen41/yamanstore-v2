@@ -130,7 +130,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             $form['coupon_name'] = ''; // Reset coupon_name field
             $form['code'] = '';
         } catch (PDOException $e) {
-            $error_message = 'حدث خطأ أثناء حفظ الكوبون: ' . $e->getMessage();
+            error_log('Coupon creation failed: ' . $e->getMessage());
+            $error_message = 'تعذر حفظ الكوبون حالياً. تحقق من صحة البيانات أو تواصل مع مدير النظام.';
         }
     } else {
         $error_message = implode('<br>', $errors);

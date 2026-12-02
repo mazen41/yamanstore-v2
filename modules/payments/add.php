@@ -185,6 +185,8 @@ try {
 // 2. PROCESS FORM SUBMISSION
 // ---------------------------------------------------------
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    yaman_setup_gate_response($db);
+    $uploaded_receipt_absolute_path = null;
     // Sanitize and validate inputs from POST data
     $payment_customer_id = $customer_id; // Use the already determined customer ID
 
@@ -229,14 +231,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!$card_data) {
             $error_message = 'رقم بطاقة العميل المحدد غير صالح أو غير نشط.';
         } 
-        // IMPORTANT: Removed the check if card_data['customer_id'] != $payment_customer_id
-        // to allow any customer to use any valid card number.
-        // If you want to re-enable it, uncomment the following block:
-        /*
         elseif ($card_data['customer_id'] != $payment_customer_id) {
             $error_message = 'بطاقة العميل هذه لا تنتمي للعميل المحدد.';
         }
-        */
         elseif ($amount > $card_data['current_balance']) {
             $error_message = 'المبلغ المدفوع ('. number_format($amount, 2) .') يتجاوز الرصيد المتاح في البطاقة ('. number_format($card_data['current_balance'], 2) .').';
         } elseif ((int)$card_data['customer_id'] !== $payment_customer_id) {
@@ -280,11 +277,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             // Recheck invoice balance while holding its row lock so simultaneous
             // payment requests cannot both collect the same remaining amount.
             if ($payment_invoice_id > 0) {
-                $locked_invoice_stmt = $db->prepare("SELECT total_amount, customer_id, status FROM customer_invoices WHERE id = ? FOR UPDATE");
+                $locked_invoice_stmt = $db->prepare("SELECT total_amount, customer_id, status, order_id FROM customer_invoices WHERE id = ? FOR UPDATE");
                 $locked_invoice_stmt->execute([$payment_invoice_id]);
                 $locked_invoice = $locked_invoice_stmt->fetch(PDO::FETCH_ASSOC);
                 if (!$locked_invoice || (int)$locked_invoice['customer_id'] !== $payment_customer_id || $locked_invoice['status'] === 'cancelled') {
                     throw new Exception('الفاتورة المحددة غير موجودة أو لا تخص هذا العميل.');
+                }
+                if (!empty($locked_invoice['order_id'])) {
+                    $db->prepare('SELECT id FROM customer_orders WHERE id = ? FOR UPDATE')->execute([(int)$locked_invoice['order_id']]);
                 }
                 $locked_paid_stmt = $db->prepare("SELECT COALESCE(SUM(amount), 0) FROM customer_payments WHERE invoice_id = ?");
                 $locked_paid_stmt->execute([$payment_invoice_id]);
@@ -292,6 +292,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($locked_remaining <= 0 || $amount - $locked_remaining > 0.009) {
                     throw new Exception('مبلغ الدفعة يتجاوز المبلغ المتبقي على الفاتورة (' . number_format(max(0, $locked_remaining), 2) . ').');
                 }
+            }
+            if ($payment_method === 'customer_card') {
+                $card_lock = $db->prepare("SELECT id, current_balance, customer_id FROM customer_cards WHERE card_number = ? AND status = 'active' FOR UPDATE");
+                $card_lock->execute([$entered_card_number]);
+                $locked_card = $card_lock->fetch(PDO::FETCH_ASSOC);
+                if (!$locked_card || (float)$locked_card['current_balance'] + 0.009 < $amount) {
+                    throw new Exception('بطاقة العميل غير نشطة أو أن رصيدها لم يعد كافياً.');
+                }
+                if ($payment_customer_id > 0 && (int)$locked_card['customer_id'] !== $payment_customer_id) {
+                    throw new Exception('بطاقة العميل لا تخص العميل المحدد للدفعة.');
+                }
+                $customer_card_id = (int)$locked_card['id'];
             }
 
             // Handle Receipt Image Upload
@@ -318,13 +330,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $new_filename = 'receipt_' . time() . '_' . uniqid() . '.' . $file_ext;
                 if (move_uploaded_file($file['tmp_name'], $upload_dir . $new_filename)) {
                     $receipt_path_for_db = 'uploads/receipts/' . $new_filename;
+                    $uploaded_receipt_absolute_path = $upload_dir . $new_filename;
                 } else {
                     throw new Exception('فشل في رفع صورة الإيصال. يرجى التحقق من أذونات المجلد.');
                 }
             }
 
             // Insert Payment Record
-            $payment_number = 'PAY-' . date('Ymd') . '-' . rand(1000, 9999); // Generate a unique payment number
+            $payment_number = 'PAY-' . date('Ymd') . '-' . strtoupper(bin2hex(random_bytes(5)));
             // Ensure `customer_card_id` column exists in `customer_payments` table
             // Added `added_by` column
             $stmt = $db->prepare("INSERT INTO customer_payments (payment_number, customer_id, invoice_id, amount, currency, payment_method, bank_account_id, customer_card_id, payment_date, reference_number, notes, receipt_image_path, created_by, added_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())");
@@ -370,7 +383,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             // Update Invoice Status AND Order Paid Amount if a specific invoice was linked
             if ($payment_invoice_id > 0) {
-                $inv_detail_stmt = $db->prepare("SELECT total_amount, order_id FROM customer_invoices WHERE id = ?");
+                $inv_detail_stmt = $db->prepare("SELECT total_amount, order_id FROM customer_invoices WHERE id = ? FOR UPDATE");
                 $inv_detail_stmt->execute([$payment_invoice_id]);
                 $inv_details = $inv_detail_stmt->fetch(PDO::FETCH_ASSOC);
                 
@@ -387,14 +400,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 
                 // 1. Update Invoice Status
                 $new_status = 'pending'; // Default status
-                if ($new_total_paid_on_invoice >= ($invoice_total_amount - 0.5)) { // Fully paid (with tolerance)
+                if ($new_total_paid_on_invoice >= ($invoice_total_amount - 0.01)) { // Fully paid (with tolerance)
                     $new_status = 'paid';
                 } else { // Partially paid
                     $new_status = 'partially_paid';
                 }
 
-                $db->prepare("UPDATE customer_invoices SET status = ?, updated_at = NOW() WHERE id = ?")
-                   ->execute([$new_status, $payment_invoice_id]);
+                $db->prepare("UPDATE customer_invoices SET paid_amount = ?, remaining_amount = GREATEST(0, total_amount - ?), status = ?, updated_at = NOW() WHERE id = ?")
+                   ->execute([$new_total_paid_on_invoice, $new_total_paid_on_invoice, $new_status, $payment_invoice_id]);
 
                 // 2. UPDATE ORDER PAID_AMOUNT
                 if ($order_id_to_update > 0) {
@@ -444,9 +457,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 // Determine the receiving account based on payment method
                 if ($payment_method === 'transfer' && !empty($bank_account_id)) {
-                    $bank_stmt = $db->prepare("SELECT account_id FROM bank_accounts WHERE id = ?");
+                    $bank_stmt = $db->prepare("SELECT account_id, currency FROM bank_accounts WHERE id = ? AND is_active = 1 FOR UPDATE");
                     $bank_stmt->execute([$bank_account_id]);
-                    $receiving_account_id = $bank_stmt->fetchColumn();
+                    $bank_row = $bank_stmt->fetch(PDO::FETCH_ASSOC);
+                    if (!$bank_row || strtoupper((string)$bank_row['currency']) !== $currency || empty($bank_row['account_id'])) {
+                        throw new Exception('الحساب البنكي غير نشط أو لا يطابق عملة الدفعة أو غير مربوط بدليل الحسابات.');
+                    }
+                    $receiving_account_id = $bank_row['account_id'];
                 } elseif ($payment_method === 'cash') {
                     $receiving_account_id = $cash_account_id;
                 } elseif ($payment_method === 'customer_card') {
@@ -456,6 +473,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 if (empty($receiving_account_id) || empty($ar_account_id)) {
                     throw new Exception("إعدادات الحسابات المحاسبية (AR أو حساب الاستلام) مفقودة. لن يتم إنشاء قيد محاسبي.");
+                }
+                if ($payment_method === 'customer_card' && get_account_type($db, (int)$receiving_account_id) !== 'liability') {
+                    throw new Exception('حساب أرصدة العملاء المرتبطة بالبطاقات غير مضبوط كحساب التزام.');
                 }
 
                 $cust_stmt = $db->prepare("SELECT name FROM customers WHERE id = ?");
@@ -509,6 +529,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } catch (Exception $e) {
             if ($db->inTransaction()) {
                 $db->rollBack();
+            }
+            if ($uploaded_receipt_absolute_path && is_file($uploaded_receipt_absolute_path)) {
+                $project_root = realpath(__DIR__ . '/../..');
+                $uploaded_path = realpath($uploaded_receipt_absolute_path);
+                if ($project_root && $uploaded_path && str_starts_with($uploaded_path, $project_root . DIRECTORY_SEPARATOR)) {
+                    @unlink($uploaded_path);
+                }
             }
             $error_message = 'حدث خطأ: ' . $e->getMessage();
         }

@@ -19,6 +19,7 @@ $success_message = '';
 
 // Handle Form Submission
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
+    yaman_setup_gate_response($db);
     try {
         $db->beginTransaction();
 

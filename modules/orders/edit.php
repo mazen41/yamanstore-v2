@@ -103,6 +103,7 @@ try {
 // HANDLE FORM SUBMISSION
 // ---------------------------------------------------------
 if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
+    yaman_setup_gate_response($db);
 
     $notes        = trim($_POST['notes'] ?? '');
     $order_status = $order['status'];
@@ -252,6 +253,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
             $paid_amount = (float)($order['paid_amount'] ?? 0);
             if ($final_amount + 0.009 < $paid_amount) {
                 throw new Exception('لا يمكن خفض إجمالي الطلب إلى أقل من المبلغ المحصل. سجّل رد المبلغ الزائد أولاً.');
+            }
+            if (!$preserve_financial_values && abs($final_amount - (float)($order['final_amount'] ?? 0)) > 0.009 && $paid_amount > 0.009) {
+                throw new Exception('لا يمكن تعديل إجمالي طلب عليه دفعات؛ استخدم إجراء تسوية أو إشعار دائن حتى لا ينفصل القيد عن الدفعات المحصلة.');
             }
 
             // --- 2. Update Main Order ---

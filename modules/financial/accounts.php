@@ -49,6 +49,15 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
             if ($id <= 0) throw new Exception('معرف الحساب غير صالح.');
 
             $is_active = isset($_POST['is_active']) ? 1 : 0; // unchecked box = inactive (hidden from pickers)
+            $existingStmt = $db->prepare('SELECT type FROM accounts WHERE id = ? FOR UPDATE');
+            $existingStmt->execute([$id]);
+            $existingType = $existingStmt->fetchColumn();
+            if ($existingType === false) throw new Exception('الحساب المطلوب غير موجود.');
+            if ($type !== $existingType) {
+                $hasEntries = $db->prepare('SELECT EXISTS(SELECT 1 FROM journal_entry_items WHERE account_id = ?)');
+                $hasEntries->execute([$id]);
+                if ((int)$hasEntries->fetchColumn() === 1) throw new Exception('لا يمكن تغيير نوع حساب مرتبط بقيود. أنشئ حساباً جديداً ثم راجع الرصيد.');
+            }
             $stmt = $db->prepare("UPDATE accounts SET code = ?, name = ?, type = ?, parent_id = ?, is_active = ? WHERE id = ?");
             $stmt->execute([$code, $name, $type, $parent_id, $is_active, $id]);
             $success_message = 'تم تحديث الحساب بنجاح.';

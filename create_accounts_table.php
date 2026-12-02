@@ -17,7 +17,7 @@ try {
         name VARCHAR(100) NOT NULL,
         type ENUM('asset', 'liability', 'equity', 'revenue', 'expense') NOT NULL,
         parent_id INT NULL,
-        currency VARCHAR(3) NOT NULL DEFAULT 'SAR',
+        currency VARCHAR(3) NOT NULL DEFAULT 'YER',
         initial_balance DECIMAL(15,2) DEFAULT 0.00,
         current_balance DECIMAL(15,2) DEFAULT 0.00,
         description TEXT NULL,

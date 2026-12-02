@@ -66,6 +66,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'close
         }
         $from = sprintf('%04d-01-01', $post_year);
         $to = sprintf('%04d-01-01', $post_year + 1);
+        $unbalanced = $db->prepare("SELECT je.id FROM journal_entries je LEFT JOIN journal_entry_items jei ON jei.entry_id=je.id WHERE je.entry_date >= ? AND je.entry_date < ? GROUP BY je.id HAVING ABS(COALESCE(SUM(CASE WHEN jei.type='debit' THEN jei.amount ELSE 0 END),0)-COALESCE(SUM(CASE WHEN jei.type='credit' THEN jei.amount ELSE 0 END),0))>0.01 LIMIT 1");
+        $unbalanced->execute([$from, $to]);
+        if ($unbalanced->fetchColumn()) throw new RuntimeException('لا يمكن إقفال السنة لوجود قيد غير متوازن. راجع ميزان المراجعة وأصلح الفروقات أولاً.');
         $balances = $db->prepare("SELECT a.id, a.type, SUM(CASE WHEN jei.type = 'debit' THEN jei.amount ELSE -jei.amount END) AS debit_balance
             FROM accounts a JOIN journal_entry_items jei ON jei.account_id = a.id JOIN journal_entries je ON je.id = jei.entry_id
             WHERE a.type IN ('revenue','contra_revenue','expense') AND je.entry_date >= ? AND je.entry_date < ? AND COALESCE(je.source_module,'') <> 'year_close'
@@ -82,10 +85,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'close
             $items[] = ['account_id' => (int)$row['id'], 'type' => $closingType, 'amount' => $amount];
             $netDebit += $closingType === 'debit' ? $amount : -$amount;
         }
-        if (!$items) {
-            throw new RuntimeException('لا توجد أرصدة إيرادات أو مصروفات لإقفالها في هذه السنة.');
+        if (!$items) $items = [];
+        if (abs($netDebit) > 0.005) {
+            $items[] = ['account_id' => $retainedId, 'type' => $netDebit >= 0 ? 'credit' : 'debit', 'amount' => abs($netDebit)];
         }
-        $items[] = ['account_id' => $retainedId, 'type' => $netDebit >= 0 ? 'credit' : 'debit', 'amount' => abs($netDebit)];
+        if (!$items) throw new RuntimeException('لا توجد أرصدة إيرادات أو مصروفات لإقفالها في هذه السنة.');
         $entryId = create_journal_entry($db, $post_year . '-12-31', 'إقفال السنة المالية ' . $post_year, $items, 'year_close', $post_year, (int)$user_id);
         $lockInsert = $db->prepare('INSERT INTO accounting_period_closures (fiscal_year, close_date, closed_by, journal_entry_id) VALUES (?, ?, ?, ?)');
         $lockInsert->execute([$post_year, $post_year . '-12-31', $user_id, $entryId]);

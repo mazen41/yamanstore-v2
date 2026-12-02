@@ -22,6 +22,7 @@ $success_message = '';
 
 // Handle Form Submission
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
+    yaman_setup_gate_response($db);
     try {
         $card_number = trim($_POST['card_number']);
         $card_password = $_POST['card_password'];
@@ -46,6 +47,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
         if ($initial_balance < 0) {
             throw new Exception('الرصيد الأولي يجب أن يكون أكبر من أو يساوي صفر');
+        }
+        if (!is_finite($initial_balance) || !is_finite($bonus_balance) || $bonus_balance < 0) {
+            throw new Exception('الرصيد والمكافأة يجب أن يكونا قيماً موجبة أو صفراً.');
         }
 
         // Check if card number already exists
@@ -87,6 +91,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                     }
                 }
             }
+        }
+        if (!is_finite((float)$bonus_balance) || $bonus_balance < 0) {
+            throw new Exception('قيمة المكافأة غير صالحة.');
         }
 
         // Hash password

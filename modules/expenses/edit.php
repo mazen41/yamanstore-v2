@@ -43,6 +43,9 @@ try {
         header('Location: index.php');
         exit();
     }
+    if (in_array($expense['status'] ?? '', ['approved', 'paid'], true)) {
+        $error_message = 'لا يمكن تعديل مصروف معتمد أو مدفوع. ألغِه بعكس القيد ثم سجّل مصروفاً جديداً.';
+    }
 } catch (PDOException $e) {
     $error_message = 'حدث خطأ أثناء تحميل بيانات المصروف: ' . $e->getMessage();
 }

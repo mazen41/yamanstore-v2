@@ -9,6 +9,7 @@ if (!isset($_SESSION['user_id'])) {
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/financial_calc.php';
+require_once '../../includes/ledger_reports.php';
 
 // Check permission
 if (!hasPermission($_SESSION['user_id'], 'financial', 'view')) {
@@ -26,81 +27,42 @@ $to_date = $_GET['to_date'] ?? date('Y-m-d'); // Today
 // --- CORRECTED CALCULATION LOGIC ---
 
 // 1. Calculate Total Revenue (This part is correct and remains unchanged)
-$revenue_stmt = $db->prepare("
-    SELECT SUM(amount) as total_revenue 
-    FROM customer_payments 
-    WHERE payment_date BETWEEN ? AND ?
-");
-$revenue_stmt->execute([$from_date, $to_date]);
-$revenue_result = $revenue_stmt->fetch(PDO::FETCH_ASSOC);
-$total_revenue = calcOrdersRevenue($db, $from_date, $to_date); // P4: shared function (paid amount of all orders, same as P&L)
+$ledger_pl = yaman_ledger_profit_loss($db, $from_date, $to_date);
+$total_revenue = $ledger_pl['revenue'];
 
 
 // 2. CORRECTED: Calculate Total Expenses directly from the 'expenses' table with currency conversion.
 // ===============================================================================================
 
-// **IMPORTANT**: You must provide the current exchange rates.
-// Ideally, you would fetch these from a settings or exchange_rates table in your database.
-// For now, we will define them here. Please update these values regularly.
-$usd_to_yer_rate = 535; // Example: 1 USD = 535 YER
-$sar_to_yer_rate = 142; // Example: 1 SAR = 142 YER
-$base_currency = 'YER'; // The main currency of your report
-
-// This new query converts all amounts to the base currency BEFORE summing them.
-$expenses_stmt = $db->prepare("
-    SELECT SUM(
-        CASE
-            WHEN currency = :base_currency THEN amount
-            WHEN currency = 'USD' THEN amount * :usd_rate
-            WHEN currency = 'SAR' THEN amount * :sar_rate
-            ELSE amount -- Fallback for any other currency, assumes it's in the base currency
-        END
-    ) as total_expenses
-    FROM expenses
-    WHERE expense_date BETWEEN :from_date AND :to_date AND status = 'approved'
-");
-
-// Bind all necessary parameters to the prepared statement
-$expenses_stmt->execute([
-    ':base_currency' => $base_currency,
-    ':usd_rate'      => $usd_to_yer_rate,
-    ':sar_rate'      => $sar_to_yer_rate,
-    ':from_date'     => $from_date,
-    ':to_date'       => $to_date
-]);
-
-$expenses_result = $expenses_stmt->fetch(PDO::FETCH_ASSOC);
-$total_expenses = calcApprovedExpenses($db, $from_date, $to_date); // P4: shared function (approved only, same as expenses page)
-
-// ===============================================================================================
+$total_expenses = $ledger_pl['expenses'];
 
 
 // 3. Total Assets calculation (This is correct and remains unchanged)
-$assets_stmt = $db->prepare("
-    SELECT SUM(CASE WHEN fa.account_type = 'asset' OR fa.account_type = 'أصول' THEN ftd.debit_amount - ftd.credit_amount ELSE 0 END) as total_assets
-    FROM financial_transaction_details ftd
-    JOIN financial_accounts fa ON ftd.account_id = fa.id
-    JOIN financial_transactions ft ON ftd.transaction_id = ft.id
-    WHERE ft.transaction_date <= ?
-");
-$assets_stmt->execute([$to_date]);
-$assets_result = $assets_stmt->fetch(PDO::FETCH_ASSOC);
-$total_assets = $assets_result['total_assets'] ?? 0;
+$balance_sheet = yaman_ledger_balance_sheet($db, $to_date);
+$total_assets = $balance_sheet['assets_total'];
 
-// 4. Calculate Net Profit (This is correct and remains unchanged)
-$net_profit = $total_revenue - $total_expenses;
+// 4. P&L totals are from the same posted-ledger calculation.
+$net_profit = $ledger_pl['net_profit'];
 
-// This query for the recent transactions table is correct
+// Recent activity must use the same posted journal shown by the reports.
 $transactions_stmt = $db->prepare("
-    SELECT ft.*, u.full_name as created_by_name
-    FROM financial_transactions ft
-    LEFT JOIN users u ON ft.created_by = u.id
-    WHERE ft.transaction_date BETWEEN ? AND ?
-    ORDER BY ft.transaction_date DESC, ft.created_at DESC
+    SELECT je.id, je.transaction_number, je.entry_date AS transaction_date,
+           je.description, je.source_module AS reference_type, je.created_by,
+           u.full_name AS created_by_name,
+           (SELECT COALESCE(SUM(amount),0) FROM journal_entry_items WHERE entry_id=je.id AND type='debit') AS debit_total,
+           (SELECT COALESCE(SUM(amount),0) FROM journal_entry_items WHERE entry_id=je.id AND type='credit') AS credit_total
+    FROM journal_entries je
+    LEFT JOIN users u ON je.created_by = u.id
+    WHERE je.entry_date BETWEEN ? AND ?
+    ORDER BY je.entry_date DESC, je.id DESC
     LIMIT 10
 ");
 $transactions_stmt->execute([$from_date, $to_date]);
 $recent_transactions = $transactions_stmt->fetchAll();
+foreach ($recent_transactions as &$transaction) {
+    $transaction['total_amount'] = max((float)$transaction['debit_total'], (float)$transaction['credit_total']);
+}
+unset($transaction);
 
 include '../../includes/header.php';
 ?>
@@ -253,8 +215,8 @@ include '../../includes/header.php';
                                     <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500"><?php echo htmlspecialchars($transaction['created_by_name']); ?></td>
                                     <td class="px-6 py-4 whitespace-nowrap text-sm font-medium">
                                         <div class="flex space-x-2 space-x-reverse">
-                                            <a href="transaction-view.php?id=<?php echo $transaction['id']; ?>" class="text-blue-600 hover:text-blue-900" title="عرض"><i class="fas fa-eye"></i></a>
-                                            <a href="transaction-print.php?id=<?php echo $transaction['id']; ?>" class="text-purple-600 hover:text-purple-900" title="طباعة"><i class="fas fa-print"></i></a>
+                                            <a href="../reports/journal_entry_view.php?id=<?php echo (int)$transaction['id']; ?>" class="text-blue-600 hover:text-blue-900" title="عرض القيد"><i class="fas fa-eye"></i></a>
+                                            <a href="../reports/journal_entry_view.php?id=<?php echo (int)$transaction['id']; ?>&print=1" class="text-purple-600 hover:text-purple-900" title="طباعة القيد"><i class="fas fa-print"></i></a>
                                         </div>
                                     </td>
                                 </tr>

@@ -21,11 +21,9 @@ $user_id = $_SESSION['user_id'];
 $order_id = filter_input(INPUT_GET, 'id', FILTER_VALIDATE_INT);
 
 // Permissions check
-// CHANGE START: Separate permissions for view, approve, and reject
 $can_view = hasPermission($user_id, 'shop_orders', 'view');
 $can_approve = hasPermission($user_id, 'shop_orders', 'approve');
 $can_reject = hasPermission($user_id, 'shop_orders', 'reject');
-// CHANGE END
 
 // If user does not have view permission, they should not see anything
 if (!$can_view) {
@@ -41,6 +39,7 @@ $success_message = '';
 
 // --- 2. HANDLE POST ACTIONS (APPROVE / REJECT) ---
 if ($_SERVER['REQUEST_METHOD'] === 'POST') { // No global permission check here, specific checks inside
+    yaman_setup_gate_response($db);
     $action = $_POST['action'] ?? '';
     
     // --- APPROVE ACTION ---
@@ -96,11 +95,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') { // No global permission check here,
                 throw new Exception("الكمية غير كافية في متغير المنتج رقم #{$variant_id}.");
             }
         }
+        // total_quantity is authoritative for variant products; legacy products
+        // without variants still use product_quantity.
         $update_product_qty_stmt = $db->prepare("UPDATE products
-            SET total_quantity = IF(total_quantity > 0, total_quantity - ?, total_quantity),
-                product_quantity = IF(product_quantity > 0, GREATEST(0, product_quantity - ?), product_quantity)
-            WHERE id = ? AND GREATEST(total_quantity, product_quantity) >= ?");
-        $update_product_qty_stmt->execute([$quantity, $quantity, $item['product_id'], $quantity]);
+            SET total_quantity = CASE WHEN total_quantity > 0 THEN total_quantity - ? ELSE total_quantity END,
+                product_quantity = CASE WHEN total_quantity > 0 THEN product_quantity ELSE product_quantity - ? END
+            WHERE id = ? AND ((total_quantity > 0 AND total_quantity >= ?) OR (total_quantity = 0 AND product_quantity >= ?))");
+        $update_product_qty_stmt->execute([$quantity, $quantity, $item['product_id'], $quantity, $quantity]);
         if ($update_product_qty_stmt->rowCount() !== 1) {
             throw new Exception("الكمية غير كافية في المخزون للمنتج رقم #{$item['product_id']}.");
         }
@@ -117,6 +118,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') { // No global permission check here,
                     $discount_amount = (float)$shop_order['discount_amount'];
                     $tax_amount = (float)($shop_order['tax_amount'] ?? 0);
                     $net_sales_amount = max(0, $subtotal_amount - $discount_amount);
+                    $expectedTotal = $net_sales_amount + $shipping_cost + $tax_amount;
+                    if (abs($order_total_amount - $expectedTotal) > 0.01) {
+                        throw new Exception('إجمالي الطلب لا يطابق المنتجات والخصم والشحن والضريبة. أعد حساب الإجمالي قبل الاعتماد.');
+                    }
                     $generated_order_number = generateOrderNumber($db);
                     $invoice_number = 'inv-' . date('Y') . '-' . str_pad((string)$generated_order_number, 4, '0', STR_PAD_LEFT);
                     $create_customer_order = $db->prepare("INSERT INTO customer_orders
@@ -152,9 +157,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') { // No global permission check here,
                     $shipping_account_id = get_accounting_setting($db, 'default_shipping_revenue_id');
                     $discount_account_id = get_accounting_setting($db, 'default_sales_discount_id');
                     $tax_payable_id = get_accounting_setting($db, 'default_vat_payable_id');
-                    if (empty($bank_account['account_id']) || empty($ar_account_id) || empty($sales_account_id) || ($shipping_cost > 0 && empty($shipping_account_id)) || ($discount_amount > 0 && empty($discount_account_id)) || ($tax_amount > 0 && empty($tax_payable_id))) {
+                        if (empty($bank_account['account_id']) || empty($ar_account_id) || empty($sales_account_id) || ($shipping_cost > 0 && empty($shipping_account_id)) || ($discount_amount > 0 && empty($discount_account_id)) || ($tax_amount > 0 && empty($tax_payable_id))) {
                         throw new Exception('تأكد من ربط حساب البنك والإيرادات والخصومات في إعدادات الحسابات.');
                     }
+                        if (get_account_type($db, (int)$ar_account_id) !== 'asset'
+                            || get_account_type($db, (int)$sales_account_id) !== 'revenue'
+                            || ($shipping_cost > 0 && get_account_type($db, (int)$shipping_account_id) !== 'revenue')
+                            || ($discount_amount > 0 && get_account_type($db, (int)$discount_account_id) !== 'contra_revenue')
+                            || ($tax_amount > 0 && get_account_type($db, (int)$tax_payable_id) !== 'liability')) {
+                            throw new Exception('أحد الحسابات المرتبطة بطلب المتجر غير صالح محاسبياً.');
+                        }
                     $sale_items = [
                         ['account_id' => (int)$ar_account_id, 'type' => 'debit', 'amount' => $order_total_amount],
                         ['account_id' => (int)$discount_account_id, 'type' => 'debit', 'amount' => $discount_amount],

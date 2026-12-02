@@ -16,6 +16,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     exit('طريقة الطلب غير مسموحة.');
 }
 yaman_csrf_require_post();
+yaman_setup_gate_response($db);
 
 // Enforce permission: only users with payments_edit can delete
 if (!hasPermission($_SESSION['user_id'], 'payments', 'edit')) {

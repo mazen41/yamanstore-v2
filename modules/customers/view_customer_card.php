@@ -42,7 +42,8 @@ if ($card_id <= 0) {
 try {
     $stmt = $db->prepare("
         SELECT 
-            cc.*,
+            cc.id, cc.customer_id, cc.card_number, cc.current_balance, cc.status, cc.expiry_date,
+            cc.notes, cc.created_by, cc.created_at, cc.updated_at,
             c.name as customer_name,
             u.username as created_by_username
         FROM customer_cards cc
@@ -87,7 +88,8 @@ if (isset($_GET['success'])) {
     try {
         $stmt = $db->prepare("
             SELECT 
-                cc.*,
+                cc.id, cc.customer_id, cc.card_number, cc.current_balance, cc.status, cc.expiry_date,
+                cc.notes, cc.created_by, cc.created_at, cc.updated_at,
                 c.name as customer_name,
                 u.username as created_by_username
             FROM customer_cards cc

@@ -94,10 +94,35 @@ if (isset($_SESSION['user_id'])) {
     }
 }
 
+// Accounting setup must be completed before operational modules are enabled.
+$accounting_setup_ready = true;
+try {
+    require_once __DIR__ . '/accounting_setup.php';
+    $accounting_setup_ready = yaman_accounting_setup_status($db)['ready'];
+} catch (Throwable $e) {
+    error_log('Accounting setup status could not be checked: ' . $e->getMessage());
+    $accounting_setup_ready = false;
+}
+$accounting_routes = ['/modules/orders/', '/modules/purchases/', '/modules/purchase_cards/', '/modules/loyalty-cards/', '/modules/payments/', '/modules/expenses/', '/modules/shipping/', '/modules/financial/', '/modules/accounting/'];
+if (!$accounting_setup_ready) {
+    $all_sidebar_modules[] = ['name' => 'إكمال إعداد المحاسبة', 'route' => yaman_app_path('/modules/accounting/setup.php'), 'icon' => 'fas fa-exclamation-triangle', 'key' => 'accounting_setup', 'section' => 'main'];
+    $all_sidebar_modules[] = ['name' => 'إعدادات الحسابات', 'route' => yaman_app_path('/modules/accounting/settings.php'), 'icon' => 'fas fa-cogs', 'key' => 'accounting_setup', 'section' => 'main'];
+    $all_sidebar_modules[] = ['name' => 'تسجيل رأس المال الافتتاحي', 'route' => yaman_app_path('/modules/accounting/opening_balance.php'), 'icon' => 'fas fa-landmark', 'key' => 'accounting_setup', 'section' => 'main'];
+}
+
 // Filter modules based on permissions
 $visible_modules = [];
 foreach ($all_sidebar_modules as $module) {
+    $isAccountingRoute = false;
+    foreach ($accounting_routes as $routePrefix) {
+        if (strpos($module['route'], $routePrefix) !== false) { $isAccountingRoute = true; break; }
+    }
+    if (!$accounting_setup_ready && $isAccountingRoute && $module['key'] !== 'accounting_setup') $module['setup_disabled'] = true;
     // Admin sees everything
+    if ($module['key'] === 'accounting_setup') {
+        $visible_modules[] = $module;
+        continue;
+    }
     if ($is_admin) {
         $visible_modules[] = $module;
         continue;
@@ -110,7 +135,7 @@ foreach ($all_sidebar_modules as $module) {
     }
     
     // Check if user has permission for this module
-    if (in_array($module['key'], $user_permission_keys)) {
+    if (in_array($module['key'], $user_permission_keys) || $module['key'] === 'accounting_setup') {
         $visible_modules[] = $module;
     }
 }
@@ -134,8 +159,8 @@ foreach ($visible_modules as $module) {
     <!-- Main Section -->
     <?php if (!empty($grouped_modules['main'])): ?>
         <?php foreach ($grouped_modules['main'] as $module): ?>
-            <a href="<?php echo htmlspecialchars($module['route']); ?>" 
-               class="sidebar-link block w-full <?php echo strpos($_SERVER['PHP_SELF'], $module['route']) !== false ? 'active' : ''; ?>">
+            <a <?php echo !empty($module['setup_disabled']) ? 'href="#" aria-disabled="true" title="أكمل إعداد المحاسبة أولاً"' : 'href="' . htmlspecialchars($module['route'], ENT_QUOTES, 'UTF-8') . '"'; ?>
+               class="sidebar-link block w-full <?php echo !empty($module['setup_disabled']) ? 'opacity-40 cursor-not-allowed pointer-events-none' : (strpos($_SERVER['PHP_SELF'], $module['route']) !== false ? 'active' : ''); ?>">
                 <i class="<?php echo htmlspecialchars($module['icon']); ?> sidebar-icon"></i>
                 <span><?php echo htmlspecialchars($module['name']); ?></span>
             </a>
@@ -147,8 +172,8 @@ foreach ($visible_modules as $module) {
         <div class="pt-3 mt-3 border-t border-gray-200">
             <h3 class="text-xs uppercase text-gray-600 font-bold px-3 mb-3">الوحدات</h3>
             <?php foreach ($grouped_modules['modules'] as $module): ?>
-                <a href="<?php echo htmlspecialchars($module['route']); ?>" 
-                   class="sidebar-link block w-full <?php echo strpos($_SERVER['PHP_SELF'], $module['route']) !== false ? 'active' : ''; ?>">
+                <a <?php echo !empty($module['setup_disabled']) ? 'href="#" aria-disabled="true" title="أكمل إعداد المحاسبة أولاً"' : 'href="' . htmlspecialchars($module['route'], ENT_QUOTES, 'UTF-8') . '"'; ?>
+                   class="sidebar-link block w-full <?php echo !empty($module['setup_disabled']) ? 'opacity-40 cursor-not-allowed pointer-events-none' : (strpos($_SERVER['PHP_SELF'], $module['route']) !== false ? 'active' : ''); ?>">
                     <i class="<?php echo htmlspecialchars($module['icon']); ?> sidebar-icon"></i>
                     <span><?php echo htmlspecialchars($module['name']); ?></span>
                 </a>
@@ -161,8 +186,8 @@ foreach ($visible_modules as $module) {
         <div class="pt-3 mt-3 border-t border-gray-200">
             <h3 class="text-xs uppercase text-gray-600 font-bold px-3 mb-3">التقارير</h3>
             <?php foreach ($grouped_modules['reports'] as $module): ?>
-                <a href="<?php echo htmlspecialchars($module['route']); ?>" 
-                   class="sidebar-link block w-full <?php echo strpos($_SERVER['PHP_SELF'], $module['route']) !== false ? 'active' : ''; ?>">
+                <a <?php echo !empty($module['setup_disabled']) ? 'href="#" aria-disabled="true" title="أكمل إعداد المحاسبة أولاً"' : 'href="' . htmlspecialchars($module['route'], ENT_QUOTES, 'UTF-8') . '"'; ?>
+                   class="sidebar-link block w-full <?php echo !empty($module['setup_disabled']) ? 'opacity-40 cursor-not-allowed pointer-events-none' : (strpos($_SERVER['PHP_SELF'], $module['route']) !== false ? 'active' : ''); ?>">
                     <i class="<?php echo htmlspecialchars($module['icon']); ?> sidebar-icon"></i>
                     <span><?php echo htmlspecialchars($module['name']); ?></span>
                 </a>
@@ -175,8 +200,8 @@ foreach ($visible_modules as $module) {
         <div class="pt-3 mt-3 border-t border-gray-200">
             <h3 class="text-xs uppercase text-gray-600 font-bold px-3 mb-3">الإعدادات</h3>
             <?php foreach ($grouped_modules['settings'] as $module): ?>
-                <a href="<?php echo htmlspecialchars($module['route']); ?>" 
-                   class="sidebar-link block w-full <?php echo strpos($_SERVER['PHP_SELF'], $module['route']) !== false ? 'active' : ''; ?>">
+                <a <?php echo !empty($module['setup_disabled']) ? 'href="#" aria-disabled="true" title="أكمل إعداد المحاسبة أولاً"' : 'href="' . htmlspecialchars($module['route'], ENT_QUOTES, 'UTF-8') . '"'; ?>
+                   class="sidebar-link block w-full <?php echo !empty($module['setup_disabled']) ? 'opacity-40 cursor-not-allowed pointer-events-none' : (strpos($_SERVER['PHP_SELF'], $module['route']) !== false ? 'active' : ''); ?>">
                     <i class="<?php echo htmlspecialchars($module['icon']); ?> sidebar-icon"></i>
                     <span><?php echo htmlspecialchars($module['name']); ?></span>
                 </a>

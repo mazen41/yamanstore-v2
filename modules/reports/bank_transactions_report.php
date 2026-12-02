@@ -20,7 +20,7 @@ $type       = in_array($type_raw, ['all', 'deposit', 'withdrawal'], true) ? $typ
 $where  = [];
 $params = [];
 if ($type === 'all') {
-    $where[] = "t.transaction_type IN ('deposit','withdrawal')";
+    $where[] = "t.transaction_type IN ('deposit','withdrawal','transfer_in','transfer_out')";
 } else {
     $where[]  = "t.transaction_type = ?";
     $params[] = $type;
@@ -28,7 +28,14 @@ if ($type === 'all') {
 if ($date_from !== '') { $where[] = "DATE(t.created_at) >= ?"; $params[] = $date_from; }
 if ($date_to !== '')   { $where[] = "DATE(t.created_at) <= ?"; $params[] = $date_to; }
 if ($account_id > 0)   { $where[] = "t.account_id = ?";        $params[] = $account_id; }
-$where_sql = implode(' AND ', $where);
+$bankWhere = $where;
+$cashWhere = [];
+$cashParams = [];
+if ($type === 'deposit') $cashWhere[] = "t.type = 'in'";
+elseif ($type === 'withdrawal') $cashWhere[] = "t.type = 'out'";
+if ($date_from !== '') { $cashWhere[] = 'DATE(t.created_at) >= ?'; $cashParams[] = $date_from; }
+if ($date_to !== '') { $cashWhere[] = 'DATE(t.created_at) <= ?'; $cashParams[] = $date_to; }
+$where_sql = $bankWhere ? implode(' AND ', $bankWhere) : '1=1';
 
 $rows = [];
 $totals = ['deposits' => 0, 'withdrawals' => 0, 'deposit_count' => 0, 'withdrawal_count' => 0];
@@ -51,18 +58,71 @@ try {
     $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
     foreach ($rows as $r) {
-        if ($r['transaction_type'] === 'deposit') {
+        if (in_array($r['transaction_type'], ['deposit', 'transfer_in'], true)) {
             $totals['deposits'] += (float)$r['amount'];
             $totals['deposit_count']++;
-        } else {
+        } elseif (in_array($r['transaction_type'], ['withdrawal', 'transfer_out'], true)) {
             $totals['withdrawals'] += (float)$r['amount'];
             $totals['withdrawal_count']++;
         }
     }
 
+    $cashQuery = "SELECT t.id, CASE t.type WHEN 'in' THEN 'deposit' ELSE 'withdrawal' END AS transaction_type, t.amount, t.description, t.created_at, t.created_by, NULL AS balance_before, NULL AS balance_after, 'الخزينة (كاش)' AS bank_name, '' AS account_name, '' AS account_number, u.full_name, u.username FROM cash_transactions t LEFT JOIN users u ON u.id=t.created_by";
+    if ($cashWhere) $cashQuery .= ' WHERE ' . implode(' AND ', $cashWhere);
+    $cashStmt = $db->prepare($cashQuery . ' ORDER BY t.created_at DESC, t.id DESC');
+    $cashStmt->execute($cashParams);
+    foreach ($cashStmt->fetchAll(PDO::FETCH_ASSOC) as $cash) {
+        $rows[] = $cash;
+        if ($cash['transaction_type'] === 'deposit') { $totals['deposits'] += (float)$cash['amount']; $totals['deposit_count']++; }
+        else { $totals['withdrawals'] += (float)$cash['amount']; $totals['withdrawal_count']++; }
+    }
+
+    // Bank transaction rows already represent one side of these transfers.
+    // Add a money_transfers side only when that bank movement has no linked log.
+    $transferWhere = [];
+    $transferParams = [];
+    if ($date_from !== '') { $transferWhere[] = 'mt.transfer_date >= ?'; $transferParams[] = $date_from; }
+    if ($date_to !== '') { $transferWhere[] = 'mt.transfer_date <= ?'; $transferParams[] = $date_to; }
+    if ($account_id > 0) { $transferWhere[] = "((mt.from_type='bank' AND mt.from_id=?) OR (mt.to_type='bank' AND mt.to_id=?))"; $transferParams[] = $account_id; $transferParams[] = $account_id; }
+    $transferSql = "SELECT mt.id, mt.transfer_date AS created_at, mt.amount, mt.description, mt.from_name_snapshot, mt.to_name_snapshot, mt.from_type, mt.to_type, mt.from_id, mt.to_id FROM money_transfers mt";
+    if ($transferWhere) $transferSql .= ' WHERE ' . implode(' AND ', $transferWhere);
+    $transferStmt = $db->prepare($transferSql . ' ORDER BY mt.transfer_date DESC, mt.id DESC');
+    $transferStmt->execute($transferParams);
+    $linkedTransfers = $transferStmt->fetchAll(PDO::FETCH_ASSOC);
+    foreach ($linkedTransfers as $transfer) {
+        foreach (['from', 'to'] as $side) {
+            if ($transfer[$side . '_type'] !== 'bank') continue;
+            if ($account_id > 0 && (int)$transfer[$side . '_id'] !== $account_id) continue;
+            $isIncoming = $side === 'to';
+            if ($type === 'deposit' && !$isIncoming) continue;
+            if ($type === 'withdrawal' && $isIncoming) continue;
+            $movementType = $isIncoming ? 'transfer_in' : 'transfer_out';
+            $duplicate = $db->prepare('SELECT 1 FROM bank_account_transactions WHERE account_id=? AND transaction_type=? AND ABS(amount-?)<0.005 AND DATE(created_at)=DATE(?) AND description LIKE ? LIMIT 1');
+            $snapshotName = (string)$transfer[$side . '_name_snapshot'];
+            $duplicate->execute([(int)$transfer[$side . '_id'], $movementType, (float)$transfer['amount'], $transfer['created_at'], '%' . ($isIncoming ? $transfer['from_name_snapshot'] : $transfer['to_name_snapshot']) . '%']);
+            if ($duplicate->fetchColumn()) continue;
+            $rows[] = [
+                'id' => 'T' . $transfer['id'] . $side,
+                'account_id' => (int)$transfer[$side . '_id'],
+                'transaction_type' => $movementType,
+                'amount' => $transfer['amount'], 'balance_before' => null, 'balance_after' => null,
+                'description' => $transfer['description'] ?: ('تحويل: ' . $transfer['from_name_snapshot'] . ' ← ' . $transfer['to_name_snapshot']),
+                'created_at' => $transfer['created_at'], 'created_by' => null,
+                'bank_name' => $snapshotName, 'account_name' => '', 'account_number' => '',
+                'full_name' => '', 'username' => '',
+            ];
+            $key = $isIncoming ? 'deposits' : 'withdrawals';
+            $count = $isIncoming ? 'deposit_count' : 'withdrawal_count';
+            $totals[$key] += (float)$transfer['amount']; $totals[$count]++;
+        }
+    }
+
+    usort($rows, static fn($a, $b) => strtotime((string)$b['created_at']) <=> strtotime((string)$a['created_at']));
+
     $accounts = $db->query("SELECT id, bank_name, account_name, account_number FROM bank_accounts ORDER BY bank_name ASC")->fetchAll(PDO::FETCH_ASSOC);
 } catch (PDOException $e) {
-    $error_message = 'تعذر تحميل بيانات الإيداعات والسحوبات: ' . $e->getMessage();
+    error_log('Bank movement report failed: ' . $e->getMessage());
+    $error_message = 'تعذر تحميل بيانات الإيداعات والسحوبات. راجع سجل الأخطاء.';
 }
 
 $net = $totals['deposits'] - $totals['withdrawals'];
@@ -184,7 +244,8 @@ include '../../includes/header.php';
                             <tr><td colspan="9" class="text-center text-gray-500 py-10">لا توجد عمليات إيداع أو سحب ضمن الفلتر المحدد.</td></tr>
                         <?php endif; ?>
                         <?php foreach ($rows as $r):
-                            $is_dep = $r['transaction_type'] === 'deposit';
+            $is_dep = in_array($r['transaction_type'], ['deposit', 'transfer_in'], true);
+            $type_label = match ($r['transaction_type']) { 'transfer_in' => 'تحويل وارد', 'transfer_out' => 'تحويل صادر', 'withdrawal' => 'سحب', default => 'إيداع' };
                             $who = $r['full_name'] ?: ($r['username'] ?: 'مستخدم #' . $r['created_by']);
                         ?>
                         <tr>
@@ -194,10 +255,10 @@ include '../../includes/header.php';
                                 <div class="font-semibold text-gray-800"><?php echo htmlspecialchars($r['bank_name'] ?? '—'); ?></div>
                                 <div class="text-xs text-gray-500"><?php echo htmlspecialchars(($r['account_name'] ?? '') . ' · ' . ($r['account_number'] ?? '')); ?></div>
                             </td>
-                            <td><span class="br-badge <?php echo $is_dep ? 'deposit' : 'withdrawal'; ?>"><?php echo $is_dep ? 'إيداع' : 'سحب'; ?></span></td>
+                            <td><span class="br-badge <?php echo $is_dep ? 'deposit' : 'withdrawal'; ?>"><?php echo htmlspecialchars($type_label, ENT_QUOTES, 'UTF-8'); ?></span></td>
                             <td class="br-num font-bold <?php echo $is_dep ? 'text-green-700' : 'text-red-700'; ?>"><?php echo ($is_dep ? '+' : '−') . number_format((float)$r['amount'], 2); ?></td>
-                            <td class="br-num"><?php echo number_format((float)$r['balance_before'], 2); ?></td>
-                            <td class="br-num"><?php echo number_format((float)$r['balance_after'], 2); ?></td>
+                            <td class="br-num"><?php echo $r['balance_before'] === null ? '—' : number_format((float)$r['balance_before'], 2); ?></td>
+                            <td class="br-num"><?php echo $r['balance_after'] === null ? '—' : number_format((float)$r['balance_after'], 2); ?></td>
                             <td class="text-gray-700"><?php echo htmlspecialchars($r['description'] ?? ''); ?></td>
                             <td class="text-gray-700"><?php echo htmlspecialchars($who); ?></td>
                         </tr>

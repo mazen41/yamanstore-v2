@@ -27,6 +27,7 @@ if (!isset($_SESSION['user_id'])) {
 
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
+require_once '../../includes/accounting_setup.php';
 require_once '../../includes/csrf.php';
 yaman_csrf_require_post();
 if (!hasPermission($_SESSION['user_id'], 'payments', 'edit')) {
@@ -85,6 +86,7 @@ try {
 
 // Handle form submit
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && empty($error_message)) {
+    yaman_setup_gate_response($db);
     // --- Sanitize Inputs ---
     $new_amount        = isset($_POST['amount']) ? abs((float)$_POST['amount']) : 0; // Ensure amount is positive
     $new_payment_date  = trim($_POST['payment_date'] ?? '');

@@ -12,6 +12,7 @@ yaman_csrf_require_post();
 if (!hasPermission($_SESSION['user_id'], 'expenses', 'edit')) {
     http_response_code(403); echo json_encode(['success' => false, 'message' => 'ليس لديك صلاحية تعديل المصروفات.']); exit();
 }
+yaman_setup_gate_response($db, true);
 $id = filter_input(INPUT_POST, 'expense_id', FILTER_VALIDATE_INT);
 $newStatus = (string)($_POST['new_status'] ?? '');
 if (!$id || !in_array($newStatus, ['pending','approved','rejected'], true)) {
@@ -30,7 +31,8 @@ try {
     if ($amount <= 0) throw new RuntimeException('مبلغ المصروف غير صالح.');
 
     if ($wasApproved && !$willApprove) {
-        reverse_latest_journal_entry_by_source($db, 'expenses', (int)$id, date('Y-m-d'), 'عكس اعتماد المصروف ' . $expense['expense_number'], (int)$_SESSION['user_id']);
+        $reversal_id = reverse_latest_journal_entry_by_source($db, 'expenses', (int)$id, date('Y-m-d'), 'عكس اعتماد المصروف ' . $expense['expense_number'], (int)$_SESSION['user_id']);
+        if (!$reversal_id) throw new RuntimeException('لا يوجد قيد محاسبي لاعتماده سابقاً؛ لم يتم تغيير الحالة.');
         if ($expense['payment_method'] === 'bank_transfer' && !empty($expense['bank_account_id'])) {
             $bank = $db->prepare('SELECT current_balance FROM bank_accounts WHERE id = ? FOR UPDATE');
             $bank->execute([(int)$expense['bank_account_id']]);
@@ -46,6 +48,9 @@ try {
             if ($row) $db->prepare('UPDATE bank_accounts SET current_balance = current_balance + ? WHERE id = ?')->execute([$amount, $row['id']]);
         }
     } elseif (!$wasApproved && $willApprove) {
+        $prior_reversal = $db->prepare("SELECT rev.id FROM journal_entries rev JOIN journal_entries original ON rev.source_module = 'expenses_reversal' AND rev.source_id = original.id WHERE original.source_module = 'expenses' AND original.source_id = ? LIMIT 1 FOR UPDATE");
+        $prior_reversal->execute([(int)$id]);
+        if ($prior_reversal->fetchColumn()) throw new RuntimeException('سبق عكس قيد هذا المصروف؛ راجع الحسابات قبل إعادة اعتماده.');
         $category = $db->prepare('SELECT account_id FROM expense_categories WHERE id = ? AND is_active = 1');
         $category->execute([(int)$expense['category_id']]);
         $debitId = (int)$category->fetchColumn();
@@ -67,7 +72,8 @@ try {
         }
         $rate = 1.0;
         if ($expense['currency'] !== 'YER') {
-            $key = $expense['currency'] === 'SAR' ? 'exchange_rate_sar_yer' : 'exchange_rate_usd_yer';
+            if ($expense['currency'] !== 'SAR') throw new RuntimeException('عملة المصروف غير مدعومة.');
+            $key = 'exchange_rate_sar_yer';
             $rateStmt = $db->prepare('SELECT setting_value FROM system_settings WHERE setting_key = ?');
             $rateStmt->execute([$key]); $rate = (float)$rateStmt->fetchColumn();
             if ($rate <= 0) throw new RuntimeException('سعر صرف العملة غير مضبوط.');

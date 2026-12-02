@@ -43,6 +43,7 @@ try {
 
 // Handle form submission
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    yaman_setup_gate_response($db);
     $amount = floatval($_POST['amount'] ?? 0);
     $notes = trim($_POST['notes'] ?? '');
     

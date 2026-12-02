@@ -22,7 +22,7 @@ if (!$card_id) {
 
 // Fetch card details for the header
 try {
-    $card_stmt = $db->prepare("SELECT * FROM loyalty_cards WHERE id = ?");
+    $card_stmt = $db->prepare("SELECT id, card_number, card_type, customer_name, customer_phone, customer_email, current_balance, initial_balance, bonus_balance, total_spent, status, expiry_date, notes, created_at FROM loyalty_cards WHERE id = ?");
     $card_stmt->execute([$card_id]);
     $card = $card_stmt->fetch(PDO::FETCH_ASSOC);
 

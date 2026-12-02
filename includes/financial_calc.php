@@ -3,8 +3,8 @@
 // Read-only: these functions never change stored data.
 //
 // Owner decisions (27-11-2026):
-//   REVENUE  = paid_amount of ALL orders in the period, any status (cancelled/pending included), by order_date.
-//   EXPENSES = approved expenses only (status = 'approved'), by expense_date. Same total as modules/expenses/index.php "معتمد".
+//   REVENUE  = posted revenue and contra-revenue journal lines by entry date.
+//   EXPENSES = posted expense journal lines by entry date.
 //   BASKET PROFIT = sale value (final_amount of the basket's orders) minus purchase cost, per basket.
 //   COUPONS  = show both the discount given and the profit after coupons.
 //
@@ -14,7 +14,7 @@
 
 const PL_BASKET_EXCLUDED_STATUSES = ['cancelled', 'rejected'];
 
-/** Paid amount of all orders in the period (owner rule: revenue = paid, any status). */
+/** Net revenue and discounts posted to the general ledger for the period. */
 function calcOrdersRevenue(PDO $db, string $from, string $to): float
 {
     $stmt = $db->prepare("SELECT COALESCE(SUM(CASE
@@ -63,7 +63,7 @@ function calcShippingRevenue(PDO $db, string $from, string $to): float
     return (float)$stmt->fetchColumn();
 }
 
-/** Approved expenses in the period. Same total as the "معتمد" card on modules/expenses/index.php. */
+/** Expenses posted to the general ledger for the period. */
 function calcApprovedExpenses(PDO $db, string $from, string $to): float
 {
     $stmt = $db->prepare("SELECT COALESCE(SUM(CASE WHEN jei.type = 'debit' THEN jei.amount ELSE -jei.amount END), 0)
@@ -151,7 +151,7 @@ function getCouponRows(PDO $db, string $from, string $to): array
 
 /**
  * Full P&L numbers for one period. Every page that shows revenue, expenses or profit should use this.
- * Net profit = paid revenue - approved expenses. Basket profit and coupons are shown as detail,
+ * Net profit = posted revenue less posted expenses. Basket profit and coupons are shown as detail,
  * not added again, so nothing is counted twice.
  */
 function getProfitReport(PDO $db, string $from, string $to): array
@@ -160,7 +160,7 @@ function getProfitReport(PDO $db, string $from, string $to): array
     $expenses = calcApprovedExpenses($db, $from, $to);
     $net = $revenue - $expenses;
 
-    // Second reading (owner confirmed): net profit minus the purchase cost of the baskets in the period.
+    // Basket cost is supporting detail. If posted to ledger COGS, it is already reflected above.
     $basket_rows = getBasketProfitRows($db, $from, $to);
     $basket_cost = array_sum(array_column($basket_rows, 'purchase_cost'));
 

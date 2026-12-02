@@ -35,6 +35,8 @@ if (!$order) {
 
 // Handle form submission
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
+    require_once '../../includes/accounting_setup.php';
+    yaman_setup_gate_response($db);
     $amount = floatval($_POST['amount'] ?? 0);
     $payment_method = $_POST['payment_method'] ?? '';
     $payment_date = $_POST['payment_date'] ?? date('Y-m-d');

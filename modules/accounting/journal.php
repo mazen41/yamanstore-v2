@@ -25,6 +25,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !hasPermission($_SESSION['user_id']
 $page_title = 'القيود اليومية';
 $success_message = isset($_GET['success']) ? 'تم إنشاء القيد اليدوي بنجاح.' : '';
 $error_message = '';
+$accounting_setup_ready = true;
+try {
+    require_once '../../includes/accounting_setup.php';
+    $accounting_setup_ready = yaman_accounting_setup_status($db)['ready'];
+} catch (Throwable $e) {
+    error_log('Accounting readiness on journal page: ' . $e->getMessage());
+    $accounting_setup_ready = false;
+}
 
 // Handle Manual Entry Submission
 if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action']) && $_POST['action'] == 'add_manual_entry') {
@@ -119,6 +127,14 @@ include '../../includes/header.php';
         
         <?php if ($error_message): ?>
         <div class="bg-red-100 border-l-4 border-red-500 text-red-700 p-4 mb-6 rounded-md shadow-sm"><i class="fas fa-exclamation-circle mr-2"></i> <?php echo $error_message; ?></div>
+        <?php endif; ?>
+
+        <?php if (!$accounting_setup_ready): ?>
+        <div class="bg-amber-50 border border-amber-300 text-amber-900 p-4 mb-6 rounded-md">
+            <strong>إعداد المحاسبة مطلوب قبل بدء المعاملات.</strong>
+            <p class="mt-1">أكمل دليل الحسابات وربط الحسابات ثم أدخل قيد رأس المال أو الأرصدة الافتتاحية من هذه الصفحة. سيُعامل أول قيد متوازن كقيد افتتاحي.</p>
+            <a class="inline-block mt-2 underline font-bold" href="settings.php">فتح إعدادات الحسابات</a>
+        </div>
         <?php endif; ?>
 
         <!-- Manual Entry Form -->

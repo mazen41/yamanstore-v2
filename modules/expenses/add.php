@@ -65,12 +65,16 @@ try {
 
 // Handle form submission
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
+    yaman_setup_gate_response($db);
     // --- Step 1: Sanitize and capture all form data ---
     $expense_date = !empty($_POST['expense_date']) ? $_POST['expense_date'] : date('Y-m-d');
     $category_id = $_POST['category_id'] ?? '';
     $amount = floatval($_POST['amount'] ?? 0);
     $currency = $_POST['currency'] ?? 'YER';
-    if (!in_array($currency, ['YER', 'SAR'], true)) $currency = 'YER';
+    if (!in_array($currency, ['YER', 'SAR'], true)) {
+        $error_message = 'العملة المختارة غير مدعومة.';
+        $currency = 'YER';
+    }
     $payment_method = $_POST['payment_method'] ?? 'cash';
     $bank_account_id = ($payment_method === 'bank_transfer' && !empty($_POST['bank_account_id'])) ? intval($_POST['bank_account_id']) : null;
     $description = trim($_POST['description'] ?? '');
@@ -204,12 +208,15 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             // --- Step 5: Update the corresponding account balance ---
             // The original logic here seems to assume the expense is immediately approved and affects the balance,
             // which aligns with the 'approved' status in the insert.
+            $bank_accounting_id = null;
             if ($payment_method === 'bank_transfer' && $bank_account_id) {
-                $bank_lock = $db->prepare('SELECT current_balance, currency FROM bank_accounts WHERE id = ? AND is_active = 1 FOR UPDATE');
+                $bank_lock = $db->prepare('SELECT current_balance, currency, account_id FROM bank_accounts WHERE id = ? AND is_active = 1 FOR UPDATE');
                 $bank_lock->execute([$bank_account_id]);
                 $bank_row = $bank_lock->fetch(PDO::FETCH_ASSOC);
                 if (!$bank_row || (float)$bank_row['current_balance'] + 0.009 < $amount) throw new Exception('رصيد الحساب البنكي غير كافٍ.');
                 if (strtoupper((string)$bank_row['currency']) !== $currency) throw new Exception('عملة المصروف لا تطابق عملة الحساب البنكي.');
+                if (empty($bank_row['account_id'])) throw new Exception('اربط الحساب البنكي بدليل الحسابات أولاً.');
+                $bank_accounting_id = (int)$bank_row['account_id'];
                 $bank_after = (float)$bank_row['current_balance'] - $amount;
                 $db->prepare("UPDATE bank_accounts SET current_balance = ? WHERE id = ?")->execute([$bank_after, $bank_account_id]);
                 $db->prepare("INSERT INTO bank_account_transactions (account_id, transaction_type, amount, balance_before, balance_after, description, created_by) VALUES (?, 'withdrawal', ?, ?, ?, ?, ?)")
@@ -239,9 +246,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 }
 
                 if ($payment_method === 'bank_transfer' && $bank_account_id) {
-                    $bank_stmt = $db->prepare("SELECT account_id FROM bank_accounts WHERE id = ?");
-                    $bank_stmt->execute([$bank_account_id]); // Corrected: execute expects an array
-                    $credit_account_id = $bank_stmt->fetchColumn();
+                    $credit_account_id = $bank_accounting_id;
                 } else {
                     $credit_account_id = get_accounting_setting($db, 'default_cash_account_id');
                 }

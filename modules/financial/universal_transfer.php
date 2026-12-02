@@ -36,6 +36,7 @@ $currencyLabel = static function ($currency) {
 
 // Handle form submission for the transfer
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    yaman_setup_gate_response($db);
     $from_type = is_string($_POST['from_type'] ?? null) ? $_POST['from_type'] : '';
     $from_id_raw = $_POST['from_id'] ?? null;
     $to_type = is_string($_POST['to_type'] ?? null) ? $_POST['to_type'] : '';
@@ -106,8 +107,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $from_display_name = $from_account['display_name'];
         $to_display_name = $to_account['display_name'];
 
-        $from_table = $from_type === 'bank' ? 'bank_accounts' : 'accounts';
-        $to_table = $to_type === 'bank' ? 'bank_accounts' : 'accounts';
         // Bank balances live in bank_accounts. Chart balances are journal-based, so only the journal entry below moves them (P3).
         if ($from_type === 'bank') {
             $update_from = $db->prepare("UPDATE bank_accounts SET current_balance = current_balance - ? WHERE id = ? AND current_balance >= ?");
@@ -141,8 +140,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // --- P3: balanced journal entry. Receiver is debited, sender is credited. ---
         // A bank side posts to its linked chart account, or to 1202 if none is linked.
         $transfer_id = (int)$db->lastInsertId();
-        $from_chart_id = $from_type === 'account' ? (int)$from_id : getLinkedBankChartAccountId($db, (int)$from_id);
-        $to_chart_id = $to_type === 'account' ? (int)$to_id : getLinkedBankChartAccountId($db, (int)$to_id);
+        $from_chart_id = $from_type === 'account' ? (int)$from_id : resolveBankChartAccountId($db, (int)$from_id);
+        $to_chart_id = $to_type === 'account' ? (int)$to_id : resolveBankChartAccountId($db, (int)$to_id);
         if (!$from_chart_id || !$to_chart_id) throw new Exception('اربط كل حساب بنكي بحسابه المحاسبي قبل التحويل.');
         create_journal_entry(
             $db,

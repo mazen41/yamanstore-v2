@@ -6,6 +6,7 @@ session_start();
 require_once __DIR__ . '/../../includes/report_access.php';
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
+require_once '../../includes/customer_ledger_reconciliation.php';
 
 // Keep database failures in the server log rather than exposing internals.
 $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
@@ -126,7 +127,7 @@ if ($filter_date_to) {
 
 // Remaining amount HAVING filter (SAME as customers/index.php)
 if ($filter_remaining_from !== '' && is_numeric($filter_remaining_from)) {
-    $having_clauses[] = "COALESCE(SUM(co.final_amount - co.paid_amount), 0) >= ?";
+    $having_clauses[] = "COALESCE(SUM(CASE WHEN co.status NOT IN ('cancelled','canceled','rejected') THEN co.final_amount-co.paid_amount ELSE 0 END), 0) >= ?";
     $having_params[] = $filter_remaining_from;
 }
 
@@ -156,9 +157,9 @@ $stmt = $db->prepare("
            COALESCE(SUM(CASE WHEN co.status='delivered' THEN 1 ELSE 0 END),0) AS delivered_count,
            COALESCE(SUM(CASE WHEN co.status IN('ready','ready_to_deliver','جاهز للتسليم') THEN 1 ELSE 0 END),0) AS ready_count,
            COALESCE(SUM(CASE WHEN co.status NOT IN('delivered','cancelled','ready_to_deliver','ready','جاهز للتسليم') THEN 1 ELSE 0 END),0) AS other_count,
-           COALESCE(SUM(co.final_amount),0) AS total_amount,
-           COALESCE(SUM(co.paid_amount),0)  AS total_paid,
-           COALESCE(SUM(co.final_amount - co.paid_amount),0) AS total_remaining,
+           COALESCE(SUM(CASE WHEN co.status NOT IN ('cancelled','canceled','rejected') THEN co.final_amount ELSE 0 END),0) AS total_amount,
+           COALESCE(SUM(CASE WHEN co.status NOT IN ('cancelled','canceled','rejected') THEN co.paid_amount ELSE 0 END),0) AS total_paid,
+           COALESCE(SUM(CASE WHEN co.status NOT IN ('cancelled','canceled','rejected') THEN co.final_amount-co.paid_amount ELSE 0 END),0) AS total_remaining,
            (SELECT co2.order_number FROM customer_orders co2 WHERE co2.customer_id=c.id ORDER BY co2.created_at DESC LIMIT 1) AS last_order_number,
            (SELECT co2.final_amount  FROM customer_orders co2 WHERE co2.customer_id=c.id ORDER BY co2.created_at DESC LIMIT 1) AS last_order_amount
     FROM customers c
@@ -177,6 +178,7 @@ $ttl_orders    = array_sum(array_column($customers,'total_orders'));
 $ttl_paid      = array_sum(array_column($customers,'total_paid'));
 $ttl_remaining = array_sum(array_column($customers,'total_remaining'));
 $ttl_amount    = array_sum(array_column($customers,'total_amount'));
+$customer_ledger_reconciliation = yaman_customer_ledger_reconciliation($db);
 
 $page_title = 'ملخص العملاء';
 include '../../includes/header.php';
@@ -564,6 +566,12 @@ include '../../includes/header.php';
             <div class="val"><?= number_format($ttl_orders) ?></div>
         </div>
     </div>
+
+    <?php if (!$customer_ledger_reconciliation['available']): ?>
+        <div class="mb-4 rounded border border-amber-400 bg-amber-50 p-3 text-sm text-amber-900">تعذر مطابقة ملخص العملاء مع حساب الذمم المدينة في دفتر اليومية؛ تحقق من ربط حساب العملاء المستحق.</div>
+    <?php elseif (abs($customer_ledger_reconciliation['difference']) > 0.01): ?>
+        <div class="mb-4 rounded border border-amber-400 bg-amber-50 p-3 text-sm text-amber-900">فرق مطابقة دفتر العملاء والذمم المدينة: دفتر اليومية <?php echo number_format($customer_ledger_reconciliation['ledger'],2); ?>، الطلبات غير الملغاة <?php echo number_format($customer_ledger_reconciliation['subledger'],2); ?>، الفرق <?php echo number_format($customer_ledger_reconciliation['difference'],2); ?>. راجع القيود والمدفوعات القديمة قبل التسوية.</div>
+    <?php endif; ?>
 
     <!-- Print-only title -->
     <div class="print-title-bar">ملخص العملاء — تاريخ الطباعة: <?= date('Y/m/d') ?></div>

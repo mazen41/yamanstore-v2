@@ -7,13 +7,19 @@ if (!isset($_SESSION['user_id'])) {
 
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
+require_once '../../includes/ledger_reports.php';
 
 $report_type = $_GET['type'] ?? '';
-$format = $_GET['format'] ?? 'pdf';
+$format = strtolower(trim((string)($_GET['format'] ?? 'pdf')));
 
 if (empty($report_type)) {
     die('نوع التقرير غير محدد');
 }
+if (!in_array($format, ['pdf', 'excel'], true)) {
+    http_response_code(400);
+    exit('صيغة التصدير غير مدعومة.');
+}
+if ($format === 'excel') $format = 'xlsx';
 
 $report_permissions = [
     'orders' => ['orders', 'view'], 'purchase_groups' => ['purchase_groups', 'view'],
@@ -241,123 +247,29 @@ try {
 
         case 'balance_sheet':
             $report_title = 'الميزانية العمومية';
-            $params = [];
-            $date_filter_sql_payments = "";
-            $date_filter_sql_orders = "";
-            $date_filter_sql_bank = "";
-            $date_filter_sql_purchase_cards = "";
-
-            if (!empty($start_date) && !empty($end_date)) {
-                $date_filter_sql_payments = " AND DATE(payment_date) BETWEEN ? AND ?";
-                $date_filter_sql_orders = " AND DATE(order_date) BETWEEN ? AND ?";
-                $date_filter_sql_bank = " AND DATE(created_at) BETWEEN ? AND ?";
-                $date_filter_sql_purchase_cards = " AND DATE(created_at) BETWEEN ? AND ?";
-                $params_dates = [$start_date, $end_date];
-            }
-
-            $payment_query = "
-                SELECT 
-                    COALESCE(SUM(CASE WHEN payment_method = 'cash' THEN amount ELSE 0 END), 0) as total_cash,
-                    COALESCE(SUM(CASE WHEN payment_method NOT IN ('cash', 'transfer', 'credit_card', 'check') THEN amount ELSE 0 END), 0) as total_other
-                FROM customer_payments WHERE 1=1 {$date_filter_sql_payments}
-            ";
-            $payment_stmt = $db->prepare($payment_query);
-            if (!empty($params_dates)) {
-                $payment_stmt->execute($params_dates);
-            } else {
-                $payment_stmt->execute();
-            }
-            $payment_data = $payment_stmt->fetch(PDO::FETCH_ASSOC);
-            $daily_cash_balance = $payment_data['total_cash'];
-            $daily_other_balance = $payment_data['total_other'];
-
-            $bank_balance_query = "SELECT COALESCE(SUM(current_balance), 0) FROM bank_accounts WHERE 1=1 {$date_filter_sql_bank}";
-            $bank_balance_stmt = $db->prepare($bank_balance_query);
-            if (!empty($params_dates)) {
-                $bank_balance_stmt->execute($params_dates);
-            } else {
-                $bank_balance_stmt->execute();
-            }
-            $daily_bank_balance = $bank_balance_stmt->fetchColumn();
-
-            $prepaid_cards_balance_query = "SELECT COALESCE(SUM(balance), 0) FROM purchase_cards WHERE balance > 0 {$date_filter_sql_purchase_cards}";
-            $prepaid_cards_balance_stmt = $db->prepare($prepaid_cards_balance_query);
-            if (!empty($params_dates)) {
-                $prepaid_cards_balance_stmt->execute($params_dates);
-            } else {
-                $prepaid_cards_balance_stmt->execute();
-            }
-            $prepaid_cards_balance = $prepaid_cards_balance_stmt->fetchColumn();
-
-            $total_assets = $daily_cash_balance + $daily_bank_balance + $daily_other_balance + $prepaid_cards_balance;
-
-            $orders_query = "SELECT COALESCE(SUM(final_amount - paid_amount), 0) as total_remaining FROM customer_orders WHERE (final_amount - paid_amount) > 0.01 {$date_filter_sql_orders}";
-            $orders_stmt = $db->prepare($orders_query);
-            if (!empty($params_dates)) {
-                $orders_stmt->execute($params_dates);
-            } else {
-                $orders_stmt->execute();
-            }
-            $customer_outstanding_balance = $orders_stmt->fetchColumn();
-
-            $accounts_payable = 0.00;
-            $total_liabilities = $accounts_payable + $customer_outstanding_balance;
-            $total_equity = $total_assets - $total_liabilities;
-
-            $report_data = [
-                'assets_items' => [
-                    ['description' => 'الرصيد النقدي (كاش)', 'value' => $daily_cash_balance],
-                    ['description' => 'أرصدة الحسابات البنكية', 'value' => $daily_bank_balance],
-                    ['description' => 'طرق دفع أخرى', 'value' => $daily_other_balance],
-                    ['description' => 'أرصدة بطاقات الشراء', 'value' => $prepaid_cards_balance]
-                ],
-                'liabilities_items' => [
-                    ['description' => 'أرصدة العملاء الدائنة (متبقي)', 'value' => $customer_outstanding_balance],
-                    ['description' => 'الذمم الدائنة (الموردون)', 'value' => $accounts_payable]
-                ],
-                'equity_items' => [['description' => 'الفرق (حقوق الملكية)', 'value' => $total_equity]]
-            ];
+            $asOf = $end_date ?: date('Y-m-d');
+            $statement = yaman_ledger_balance_sheet($db, $asOf);
+            $toReportItems = static function (array $rows): array { return array_map(static fn($row) => ['description'=>trim(($row['code'] ?? '') . ' ' . $row['name']), 'value'=>(float)$row['value']], $rows); };
+            $report_data = ['assets_items'=>$toReportItems($statement['assets']), 'liabilities_items'=>$toReportItems($statement['liabilities']),
+                'equity_items'=>$toReportItems($statement['equity']), 'difference'=>$statement['difference'],
+                'unbalanced_entries'=>$statement['unbalanced_entries'], 'as_of'=>$asOf];
             break;
 
         case 'profit_loss':
             $report_title = 'تقرير الأرباح والخسائر';
             
-            $revenue_query = "SELECT COALESCE(SUM(final_amount), 0) as total_revenue FROM customer_orders WHERE status NOT IN ('cancelled', 'rejected')";
-            $expenses_query = "SELECT COALESCE(SUM(amount), 0) as total_expenses FROM expenses WHERE 1=1";
-            $expenses_by_category_query = "
-                SELECT ec.category_name, COALESCE(SUM(e.amount), 0) as category_total
-                FROM expenses e LEFT JOIN expense_categories ec ON e.category_id = ec.id
-                WHERE 1=1
-            ";
-            
-            $params = [];
-            if (!empty($start_date) && !empty($end_date)) {
-                $revenue_query .= " AND order_date BETWEEN ? AND ?";
-                $expenses_query .= " AND expense_date BETWEEN ? AND ?";
-                $expenses_by_category_query .= " AND e.expense_date BETWEEN ? AND ?";
-                $params = [$start_date, $end_date];
-            }
-            
-            $expenses_by_category_query .= " GROUP BY e.category_id, ec.category_name ORDER BY category_total DESC";
-
-            $revenue_stmt = $db->prepare($revenue_query);
-            $revenue_stmt->execute($params);
-            $total_revenue = $revenue_stmt->fetchColumn();
-            
-            $expenses_stmt = $db->prepare($expenses_query);
-            $expenses_stmt->execute($params);
-            $total_expenses = $expenses_stmt->fetchColumn();
-            
-            $expenses_cat_stmt = $db->prepare($expenses_by_category_query);
-            $expenses_cat_stmt->execute($params);
-            $expenses_by_category = $expenses_cat_stmt->fetchAll(PDO::FETCH_ASSOC);
-            
-            $net_profit = floatval($total_revenue) - floatval($total_expenses);
+            $from = $start_date ?: '2000-01-01'; $to = $end_date ?: date('Y-m-d');
+            $pl = yaman_ledger_profit_loss($db, $from, $to);
+            $cat = $db->prepare("SELECT a.name AS category_name, SUM(CASE WHEN jei.type='debit' THEN jei.amount ELSE -jei.amount END) category_total
+                FROM accounts a JOIN journal_entry_items jei ON jei.account_id=a.id JOIN journal_entries je ON je.id=jei.entry_id
+                WHERE a.type='expense' AND je.entry_date BETWEEN ? AND ? GROUP BY a.id,a.name ORDER BY category_total DESC");
+            $cat->execute([$from,$to]);
+            $expenses_by_category = $cat->fetchAll(PDO::FETCH_ASSOC);
             
             $report_data = [
-                'total_revenue' => $total_revenue,
-                'total_expenses' => $total_expenses,
-                'net_profit' => $net_profit,
+                'total_revenue' => $pl['revenue'],
+                'total_expenses' => $pl['expenses'],
+                'net_profit' => $pl['net_profit'],
                 'expenses_by_category' => $expenses_by_category
             ];
             break;
@@ -748,150 +660,116 @@ try {
             die('نوع تقرير غير معروف');
     }
 } catch (PDOException $e) {
-    die('خطأ في جلب البيانات: ' . $e->getMessage());
+    error_log('Report export query failed (' . $report_type . '): ' . $e->getMessage());
+    http_response_code(500);
+    exit('تعذر إنشاء التقرير حالياً.');
 }
 
-if ($format === 'excel') {
-    exportToExcel($report_data, $report_title, $report_type);
-} else {
+if ($format === 'xlsx') {
+    exportToXlsx($report_data, $report_title, $report_type);
+} elseif ($format === 'pdf') {
     exportToPDF($report_data, $report_title, $report_type);
+} else {
+    http_response_code(400);
+    exit('صيغة التصدير غير مدعومة.');
 }
 
 // ─────────────────────────────────────────────
 //  EXCEL EXPORT
 // ─────────────────────────────────────────────
-function exportToExcel($data, $title, $type) {
-    $filename = str_replace(' ', '_', $title) . '_' . date('Y-m-d') . '.xls';
-
-    header('Content-Type: application/vnd.ms-excel; charset=utf-8');
-    header('Content-Disposition: attachment; filename="' . $filename . '"');
-    echo "\xEF\xBB\xBF"; // UTF-8 BOM for Arabic support
-
-    $base_style = '
-        <style>
-            body  { font-family: "Segoe UI", Tahoma, sans-serif; direction: rtl; }
-            table { border-collapse: collapse; width: 100%; margin-bottom: 20px; }
-            th    { background-color: #f2f2f2; font-weight: bold; border: 1px solid #ccc; padding: 8px; text-align: right; }
-            td    { border: 1px solid #ccc; padding: 8px; text-align: right; }
-            .title        { font-size: 20px; font-weight: bold; text-align: center; margin-bottom: 10px; }
-            .section-head { font-size: 15px; font-weight: bold; background: #dde8f7; padding: 6px 10px; margin-top: 16px; margin-bottom: 4px; }
-            .total-row td { font-weight: bold; background: #e5e7eb; }
-        </style>
-    ';
-
-    echo '<html dir="rtl"><head><meta charset="UTF-8">' . $base_style . '</head><body>';
-    echo '<div class="title">' . htmlspecialchars($title) . '</div>';
-    echo '<p style="text-align:center;">تاريخ التصدير: ' . date('Y-m-d H:i:s') . '</p>';
-
-    // ── Special: Balance Sheet ──────────────────────────────────────────
-    if ($type === 'balance_sheet') {
-
-        // Assets
-        echo '<div class="section-head">المقبوضات والأصول</div>';
-        echo '<table><thead><tr><th>البيان</th><th>المبلغ (ر.ي)</th></tr></thead><tbody>';
-        $total_assets = 0;
-        foreach ($data['assets_items'] as $row) {
-            echo '<tr><td>' . htmlspecialchars($row['description']) . '</td>'
-               . '<td>' . number_format((float)$row['value'], 2) . '</td></tr>';
-            $total_assets += $row['value'];
-        }
-        echo '<tr class="total-row"><td>إجمالي الأصول</td>'
-           . '<td>' . number_format($total_assets, 2) . '</td></tr>';
-        echo '</tbody></table>';
-
-        // Liabilities
-        echo '<div class="section-head">الالتزامات والمتبقي</div>';
-        echo '<table><thead><tr><th>البيان</th><th>المبلغ (ر.ي)</th></tr></thead><tbody>';
-        $total_liabilities = 0;
-        foreach ($data['liabilities_items'] as $row) {
-            echo '<tr><td>' . htmlspecialchars($row['description']) . '</td>'
-               . '<td>' . number_format((float)$row['value'], 2) . '</td></tr>';
-            $total_liabilities += $row['value'];
-        }
-        echo '<tr class="total-row"><td>إجمالي الالتزامات</td>'
-           . '<td>' . number_format($total_liabilities, 2) . '</td></tr>';
-        echo '</tbody></table>';
-
-        // Equity
-        echo '<div class="section-head">صافي المركز (Equity)</div>';
-        echo '<table><thead><tr><th>البيان</th><th>المبلغ (ر.ي)</th></tr></thead><tbody>';
-        $total_equity = 0;
-        foreach ($data['equity_items'] as $row) {
-            echo '<tr><td>' . htmlspecialchars($row['description']) . '</td>'
-               . '<td>' . number_format((float)$row['value'], 2) . '</td></tr>';
-            $total_equity += $row['value'];
-        }
-        $grand_total = $total_liabilities + $total_equity;
-        echo '<tr class="total-row"><td>الإجمالي العام</td>'
-           . '<td>' . number_format($grand_total, 2) . '</td></tr>';
-        echo '</tbody></table>';
-
-    // ── Special: Profit & Loss ─────────────────────────────────────────
-    } elseif ($type === 'profit_loss') {
-
-        // Summary table
-        echo '<div class="section-head">ملخص الأرباح والخسائر</div>';
-        echo '<table><thead><tr><th>البيان</th><th>المبلغ (ر.ي)</th></tr></thead><tbody>';
-        echo '<tr><td>إجمالي الإيرادات</td>'
-           . '<td>' . number_format((float)$data['total_revenue'], 2) . '</td></tr>';
-        echo '<tr><td>إجمالي المصروفات</td>'
-           . '<td>' . number_format((float)$data['total_expenses'], 2) . '</td></tr>';
-
-        $profit_style = ((float)$data['net_profit'] >= 0)
-            ? 'color:#16a34a;'
-            : 'color:#dc2626;';
-        echo '<tr class="total-row"><td>صافي الربح / الخسارة</td>'
-           . '<td style="' . $profit_style . '">'
-           . number_format((float)$data['net_profit'], 2) . '</td></tr>';
-        echo '</tbody></table>';
-
-        // Expenses by category
-        if (!empty($data['expenses_by_category'])) {
-            echo '<div class="section-head">المصروفات حسب الفئة</div>';
-            echo '<table><thead><tr><th>الفئة</th><th>الإجمالي (ر.ي)</th></tr></thead><tbody>';
-            foreach ($data['expenses_by_category'] as $row) {
-                echo '<tr><td>' . htmlspecialchars($row['category_name'] ?: 'غير مصنف') . '</td>'
-                   . '<td>' . number_format((float)$row['category_total'], 2) . '</td></tr>';
-            }
-            echo '</tbody></table>';
-        }
-
-    // ── Default: flat array of rows ────────────────────────────────────
-    } else {
-
-        if (!empty($data)) {
-            echo '<table><thead><tr>';
-            foreach (array_keys($data[0]) as $header) {
-                echo '<th>' . htmlspecialchars($header) . '</th>';
-            }
-            echo '</tr></thead><tbody>';
-
-            foreach ($data as $row) {
-                echo '<tr>';
-                foreach ($row as $key => $cell) {
-                    $is_numeric = is_numeric($cell)
-                        && !preg_match('/(رقم|كود|ID|code|phone|هاتف|جوال)/i', $key);
-                    if ($is_numeric) {
-                        echo '<td>' . number_format((float)$cell, 2, '.', '') . '</td>';
-                    } else {
-                        echo '<td>' . htmlspecialchars($cell ?? '-') . '</td>';
-                    }
-                }
-                echo '</tr>';
-            }
-            echo '</tbody></table>';
-        } else {
-            echo '<p style="text-align:center;">لا توجد بيانات متاحة لهذا التقرير.</p>';
-        }
+function exportToXlsx($data, $title, $type) {
+    if (!class_exists('ZipArchive')) {
+        http_response_code(500);
+        exit('مكتبة ZIP المطلوبة لإنشاء ملف Excel غير متاحة.');
     }
+    if (is_array($data) && array_is_list($data) && count($data) > 200000) {
+        http_response_code(413);
+        exit('عدد الصفوف أكبر من الحد المسموح لملف Excel. قلّص الفترة أو أضف مرشحاً.');
+    }
+    if ($type === 'expenses' && $data) {
+        // Do not expose internal IDs, account IDs, approval metadata or other
+        // schema-only fields that are not part of the expense report.
+        $allowed = ['expense_date' => 'التاريخ', 'amount' => 'المبلغ', 'currency' => 'العملة',
+            'category_name' => 'الفئة', 'description' => 'الوصف', 'payment_method' => 'طريقة الدفع',
+            'created_by_name' => 'الموظف'];
+        $data = array_map(static function (array $row) use ($allowed): array {
+            $safe = [];
+            foreach ($allowed as $key => $label) if (array_key_exists($key, $row)) $safe[$label] = $row[$key];
+            return $safe;
+        }, $data);
+    }
+    $rows = [];
+    if ($type === 'balance_sheet') {
+        foreach ([['المقبوضات والأصول', $data['assets_items'] ?? []], ['الالتزامات والمتبقي', $data['liabilities_items'] ?? []], ['صافي المركز (حقوق الملكية)', $data['equity_items'] ?? []]] as [$section, $items]) {
+            $rows[] = [$section];
+            $rows[] = ['البيان', 'المبلغ (ر.ي)'];
+            $total = 0.0;
+            foreach ($items as $item) { $amount = (float)($item['value'] ?? 0); $total += $amount; $rows[] = [$item['description'] ?? '', $amount]; }
+            $rows[] = ['الإجمالي', $total];
+            $rows[] = [];
+        }
+    } elseif ($type === 'profit_loss') {
+        $rows = [['ملخص الأرباح والخسائر'], ['البيان', 'المبلغ (ر.ي)'],
+            ['إجمالي الإيرادات', (float)($data['total_revenue'] ?? 0)],
+            ['إجمالي المصروفات', (float)($data['total_expenses'] ?? 0)],
+            ['صافي الربح / الخسارة', (float)($data['net_profit'] ?? 0)], [],
+            ['المصروفات حسب الفئة'], ['الفئة', 'الإجمالي (ر.ي)']];
+        foreach (($data['expenses_by_category'] ?? []) as $item) $rows[] = [$item['category_name'] ?? 'غير مصنف', (float)($item['category_total'] ?? 0)];
+    } elseif (is_array($data) && $data) {
+        $rows[] = array_keys($data[0]);
+        foreach ($data as $row) $rows[] = array_values($row);
+    } else {
+        $rows[] = ['لا توجد بيانات متاحة لهذا التقرير.'];
+    }
+    array_unshift($rows, ['تاريخ التصدير', date('Y-m-d H:i:s')], [$title]);
 
-    echo '</body></html>';
+    $columnName = static function (int $index): string {
+        $name = '';
+        while ($index > 0) { $remainder = ($index - 1) % 26; $name = chr(65 + $remainder) . $name; $index = intdiv($index - 1, 26); }
+        return $name;
+    };
+    $xmlCell = static function ($value, string $ref, bool $forceText = false): string {
+        if ($value === null) return '<c r="' . $ref . '" t="inlineStr"><is><t></t></is></c>';
+        if (!$forceText && (is_int($value) || is_float($value) || (is_string($value) && $value !== '' && is_numeric($value) && !preg_match('/^0\d+$/', $value)))) {
+            return '<c r="' . $ref . '"><v>' . htmlspecialchars((string)$value, ENT_XML1 | ENT_QUOTES, 'UTF-8') . '</v></c>';
+        }
+        return '<c r="' . $ref . '" t="inlineStr"><is><t xml:space="preserve">' . htmlspecialchars((string)$value, ENT_XML1 | ENT_QUOTES, 'UTF-8') . '</t></is></c>';
+    };
+    $sheetRows = '';
+    foreach ($rows as $rowIndex => $row) {
+        $cells = '';
+        foreach (array_values($row) as $colIndex => $value) {
+            $heading = (string)($rows[2][$colIndex] ?? '');
+            $forceText = preg_match('/(?:رقم|كود|\bID\b|code|phone|هاتف|جوال|التاريخ)/iu', $heading) === 1;
+            $cells .= $xmlCell($value, $columnName($colIndex + 1) . ($rowIndex + 1), $forceText);
+        }
+        $sheetRows .= '<row r="' . ($rowIndex + 1) . '">' . $cells . '</row>';
+    }
+    $sheet = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetViews><sheetView rightToLeft="1" workbookViewId="0"/></sheetViews><sheetData>' . $sheetRows . '</sheetData></worksheet>';
+    $workbook = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Report" sheetId="1" r:id="rId1"/></sheets></workbook>';
+    $files = [
+        '[Content_Types].xml' => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
+        '_rels/.rels' => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+        'xl/workbook.xml' => $workbook,
+        'xl/_rels/workbook.xml.rels' => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+        'xl/worksheets/sheet1.xml' => $sheet,
+    ];
+    $temp = tempnam(sys_get_temp_dir(), 'yaman-xlsx-');
+    $zip = new ZipArchive();
+    if ($temp === false || $zip->open($temp, ZipArchive::OVERWRITE) !== true) { http_response_code(500); exit('تعذر إنشاء ملف Excel.'); }
+    foreach ($files as $path => $contents) $zip->addFromString($path, $contents);
+    $zip->close();
+    $safeTitle = preg_replace('/[^\pL\pN_-]+/u', '_', $title) ?: 'report';
+    $filename = $safeTitle . '_' . date('Y-m-d') . '.xlsx';
+    header('X-Content-Type-Options: nosniff');
+    header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    header('Content-Disposition: attachment; filename="' . $filename . '"');
+    header('Content-Length: ' . filesize($temp));
+    readfile($temp);
+    @unlink($temp);
     exit;
 }
 
-// ─────────────────────────────────────────────
-//  PDF / HTML EXPORT  (unchanged)
-// ─────────────────────────────────────────────
 function exportToPDF($data, $title, $type) {
     $autoload = __DIR__ . '/../../vendor/autoload.php';
     if (!is_file($autoload)) {
@@ -899,6 +777,10 @@ function exportToPDF($data, $title, $type) {
         exit('مكتبة إنشاء PDF غير مثبتة. شغّل composer install في مجلد المشروع.');
     }
     require_once $autoload;
+    if (!class_exists('\\Mpdf\\Mpdf')) {
+        http_response_code(500);
+        exit('مكتبة إنشاء PDF غير متاحة.');
+    }
     ob_start();
     echo '<!DOCTYPE html><html dir="rtl"><head>';
     echo '<meta charset="UTF-8"><title>' . htmlspecialchars($title) . '</title>';

@@ -15,6 +15,9 @@ ini_set('display_errors', 0); // Don't display errors in JSON output for product
 error_reporting(E_ALL);
 
 session_start();
+require_once '../../../../config/database.php';
+require_once '../../../../includes/accounting_setup.php';
+yaman_setup_gate_response($db, true);
 if (!isset($_SESSION['user_id'])) {
     http_response_code(401); // Unauthorized
     echo json_encode(['success' => false, 'message' => 'غير مصرح لك بالقيام بهذا الإجراء']);

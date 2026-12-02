@@ -22,6 +22,7 @@ $success_message = '';
 
 // Handle form submission
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    yaman_setup_gate_response($db);
     $from_card_id = filter_input(INPUT_POST, 'from_card_id', FILTER_VALIDATE_INT);
     $to_card_id = filter_input(INPUT_POST, 'to_card_id', FILTER_VALIDATE_INT);
     $amount = filter_input(INPUT_POST, 'amount', FILTER_VALIDATE_FLOAT);
@@ -29,7 +30,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     try {
         // --- Validation ---
-        if (!$from_card_id || !$to_card_id || !$amount) {
+        if (!$from_card_id || !$to_card_id || $amount === false || !is_finite((float)$amount)) {
             throw new Exception('يرجى ملء جميع الحقول المطلوبة.');
         }
         if ($from_card_id === $to_card_id) {
@@ -52,12 +53,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         // 2. Check for sufficient balance
-        if ($from_card['current_balance'] < $amount) {
+        if ((float)$from_card['current_balance'] + 0.000001 < (float)$amount) {
             throw new Exception('الرصيد في البطاقة المصدر غير كافٍ. الرصيد الحالي: ' . $from_card['current_balance']);
         }
 
         // 3. Get the destination card
-        $stmt_to = $db->prepare("SELECT id, card_number FROM loyalty_cards WHERE id = ? AND status = 'active'");
+        // Lock both cards in id order to serialize concurrent transfers and
+        // avoid deadlocks when two operators transfer in opposite directions.
+        $stmt_to = $db->prepare("SELECT id, card_number, current_balance FROM loyalty_cards WHERE id = ? AND status = 'active' FOR UPDATE");
         $stmt_to->execute([$to_card_id]);
         $to_card = $stmt_to->fetch(PDO::FETCH_ASSOC);
 
@@ -67,12 +70,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         // 4. Deduct amount from source card
         $new_from_balance = $from_card['current_balance'] - $amount;
-        $update_from = $db->prepare("UPDATE loyalty_cards SET current_balance = ? WHERE id = ?");
-        $update_from->execute([$new_from_balance, $from_card_id]);
+        $update_from = $db->prepare("UPDATE loyalty_cards SET current_balance = current_balance - ? WHERE id = ? AND current_balance >= ?");
+        $update_from->execute([$amount, $from_card_id, $amount]);
+        if ($update_from->rowCount() !== 1) throw new Exception('تعذر خصم المبلغ. راجع رصيد البطاقة وحاول مرة أخرى.');
 
         // 5. Add amount to destination card
-        $update_to = $db->prepare("UPDATE loyalty_cards SET current_balance = current_balance + ? WHERE id = ?");
+        $update_to = $db->prepare("UPDATE loyalty_cards SET current_balance = current_balance + ? WHERE id = ? AND status = 'active' AND is_active = 1");
         $update_to->execute([$amount, $to_card_id]);
+        if ($update_to->rowCount() !== 1) throw new Exception('تعذر إضافة الرصيد إلى البطاقة الهدف.');
 
         // 6. Log transaction for the source card (transfer_out)
         $log_from = $db->prepare(
@@ -83,10 +88,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $log_from->execute([$from_card_id, $amount, $from_card['current_balance'], $new_from_balance, $description_from, $to_card_id, $_SESSION['user_id']]);
 
         // 7. Log transaction for the destination card (transfer_in)
-        $stmt_to_balance = $db->prepare("SELECT current_balance FROM loyalty_cards WHERE id = ?");
-        $stmt_to_balance->execute([$to_card_id]);
-        $to_card_new_balance = $stmt_to_balance->fetchColumn();
-        $to_card_old_balance = $to_card_new_balance - $amount;
+        $to_card_new_balance = (float)$to_card['current_balance'] + (float)$amount;
+        $to_card_old_balance = (float)$to_card['current_balance'];
         
         $log_to = $db->prepare(
             "INSERT INTO loyalty_card_transactions (card_id, transaction_type, amount, balance_before, balance_after, description, created_by) 
@@ -112,7 +115,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         
         $success_message = "تم تحويل مبلغ " . number_format($amount, 0, '', '') . " ر.ي بنجاح من بطاقة {$from_card['card_number']} إلى بطاقة {$to_card['card_number']}.";
 
-    } catch (Exception $e) {
+    } catch (Throwable $e) {
         // Rollback transaction on error
         if ($db->inTransaction()) {
             $db->rollBack();

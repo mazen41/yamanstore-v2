@@ -7,6 +7,7 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once '../../config/database.php';
+require_once '../../includes/accounting_setup.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/csrf.php';
 yaman_csrf_require_post();
@@ -20,6 +21,7 @@ $error_message = '';
 $success_message = '';
 
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
+    yaman_setup_gate_response($db);
     $from_card_id = filter_var($_POST['from_card'] ?? '', FILTER_VALIDATE_INT);
     $to_card_id = filter_var($_POST['to_card'] ?? '', FILTER_VALIDATE_INT);
     $amount = filter_var($_POST['amount'] ?? '', FILTER_VALIDATE_FLOAT);

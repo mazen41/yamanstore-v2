@@ -1,4 +1,16 @@
 <?php
+// Configure session cookie protections before any module starts a session.
+// This file is also required by legacy pages after session_start(), so use
+// session ini settings while PHP still allows them to be changed.
+if (session_status() !== PHP_SESSION_ACTIVE) {
+    ini_set('session.use_strict_mode', '1');
+    ini_set('session.use_only_cookies', '1');
+    ini_set('session.cookie_httponly', '1');
+    ini_set('session.cookie_samesite', 'Lax');
+    if (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') {
+        ini_set('session.cookie_secure', '1');
+    }
+}
 // Force all PHP date/time functions to use Yemen local time
 date_default_timezone_set('Asia/Aden');
 

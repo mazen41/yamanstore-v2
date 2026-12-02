@@ -28,7 +28,7 @@ if (!isset($_GET['id']) || !is_numeric($_GET['id'])) {
 $id = (int) $_GET['id'];
 
 try {
-    $stmt = $db->prepare('SELECT * FROM loyalty_cards WHERE id = ?');
+    $stmt = $db->prepare('SELECT id, card_number, card_type, customer_name, customer_phone, customer_email, current_balance, initial_balance, bonus_balance, total_spent, status, expiry_date, notes, created_at FROM loyalty_cards WHERE id = ?');
     $stmt->execute([$id]);
     $card = $stmt->fetch(PDO::FETCH_ASSOC);
 

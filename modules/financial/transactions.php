@@ -8,6 +8,7 @@ if (!isset($_SESSION['user_id'])) {
 
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
+require_once '../../includes/ledger_reports.php';
 
 // Check permission
 if (!hasPermission($_SESSION['user_id'], 'financial', 'view')) {
@@ -34,7 +35,7 @@ $offset = ($page - 1) * $records_per_page;
 // --- 2. BUILD DYNAMIC QUERY ---
 
 $base_query = "
-    FROM financial_transactions ft
+    FROM journal_entries ft
     LEFT JOIN users u ON ft.created_by = u.id
 ";
 $where_clauses = [];
@@ -46,15 +47,15 @@ if (!empty($search_term)) {
     $params[':search'] = '%' . $search_term . '%';
 }
 if (!empty($from_date)) {
-    $where_clauses[] = "ft.transaction_date >= :from_date";
+    $where_clauses[] = "ft.entry_date >= :from_date";
     $params[':from_date'] = $from_date;
 }
 if (!empty($to_date)) {
-    $where_clauses[] = "ft.transaction_date <= :to_date";
+    $where_clauses[] = "ft.entry_date <= :to_date";
     $params[':to_date'] = $to_date;
 }
 if (!empty($type_filter)) {
-    $where_clauses[] = "ft.reference_type = :type";
+    $where_clauses[] = "ft.source_module = :type";
     $params[':type'] = $type_filter;
 }
 
@@ -73,9 +74,12 @@ $total_pages = ceil($total_records / $records_per_page);
 
 // Get the actual transaction data for the current page
 $transactions_query = "
-    SELECT ft.*, u.full_name as created_by_name
+    SELECT ft.id, ft.transaction_number, ft.entry_date AS transaction_date, ft.description,
+           ft.source_module AS reference_type, ft.source_id, u.full_name as created_by_name,
+           (SELECT COALESCE(SUM(amount),0) FROM journal_entry_items WHERE entry_id=ft.id AND type='debit') AS debit_total,
+           (SELECT COALESCE(SUM(amount),0) FROM journal_entry_items WHERE entry_id=ft.id AND type='credit') AS credit_total
     " . $base_query . $where_sql . "
-    ORDER BY ft.transaction_date DESC, ft.created_at DESC
+    ORDER BY ft.entry_date DESC, ft.id DESC
     LIMIT :limit OFFSET :offset
 ";
 
@@ -92,10 +96,14 @@ foreach ($params as $key => &$val) {
 
 $transactions_stmt->execute();
 $transactions = $transactions_stmt->fetchAll(PDO::FETCH_ASSOC);
+foreach ($transactions as &$transaction) {
+    $transaction['total_amount'] = max((float)$transaction['debit_total'], (float)$transaction['credit_total']);
+}
+unset($transaction);
 
 
 // Fetch distinct transaction types for the filter dropdown
-$types_stmt = $db->query("SELECT DISTINCT reference_type FROM financial_transactions ORDER BY reference_type");
+$types_stmt = $db->query("SELECT DISTINCT source_module FROM journal_entries WHERE source_module IS NOT NULL ORDER BY source_module");
 $transaction_types = $types_stmt->fetchAll(PDO::FETCH_COLUMN);
 
 include '../../includes/header.php';
@@ -139,7 +147,7 @@ include '../../includes/header.php';
                         <select name="type" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-yellow-500">
                             <option value="">الكل</option>
                             <?php 
-                                $type_labels = ['sale' => 'مبيعات', 'purchase' => 'مشتريات', 'payment' => 'دفع', 'receipt' => 'استلام', 'adjustment' => 'تسوية', 'expense' => 'مصروف'];
+                                $type_labels = ['orders' => 'مبيعات', 'purchase' => 'مشتريات', 'payments' => 'دفعة', 'receipt' => 'استلام', 'adjustment' => 'تسوية', 'expenses' => 'مصروف', 'manual' => 'قيد يدوي', 'universal_transfer' => 'تحويل', 'bank_deposit' => 'إيداع بنكي', 'bank_withdrawal' => 'سحب بنكي'];
                                 foreach ($transaction_types as $type): ?>
                                 <option value="<?php echo htmlspecialchars($type); ?>" <?php if ($type_filter == $type) echo 'selected'; ?>>
                                     <?php echo $type_labels[$type] ?? htmlspecialchars($type); ?>
@@ -190,14 +198,14 @@ include '../../includes/header.php';
                                         $type_colors = ['sale' => 'bg-green-100 text-green-800', 'purchase' => 'bg-blue-100 text-blue-800', 'payment' => 'bg-red-100 text-red-800', 'receipt' => 'bg-yellow-100 text-yellow-800', 'adjustment' => 'bg-gray-100 text-gray-800', 'expense' => 'bg-purple-100 text-purple-800'];
                                         ?>
                                         <span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full <?php echo $type_colors[$transaction['reference_type']] ?? 'bg-gray-100 text-gray-800'; ?>">
-                                            <?php echo $type_labels[$transaction['reference_type']] ?? $transaction['reference_type']; ?>
+                                        <?php echo htmlspecialchars($type_labels[$transaction['reference_type']] ?? $transaction['reference_type'], ENT_QUOTES, 'UTF-8'); ?>
                                         </span>
                                     </td>
                                     <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500"><?php echo htmlspecialchars($transaction['created_by_name']); ?></td>
                                     <td class="px-6 py-4 whitespace-nowrap text-sm font-medium">
                                         <div class="flex space-x-2 space-x-reverse">
-                                            <a href="transaction-view.php?id=<?php echo $transaction['id']; ?>" class="text-blue-600 hover:text-blue-900" title="عرض"><i class="fas fa-eye"></i></a>
-                                            <a href="transaction-print.php?id=<?php echo $transaction['id']; ?>" class="text-purple-600 hover:text-purple-900" title="طباعة"><i class="fas fa-print"></i></a>
+                                            <a href="../../modules/reports/journal_entry_view.php?id=<?php echo (int)$transaction['id']; ?>" class="text-blue-600 hover:text-blue-900" title="عرض القيد"><i class="fas fa-eye"></i></a>
+                                            <a href="../../modules/reports/journal_entry_view.php?id=<?php echo (int)$transaction['id']; ?>&print=1" class="text-purple-600 hover:text-purple-900" title="طباعة القيد"><i class="fas fa-print"></i></a>
                                         </div>
                                     </td>
                                 </tr>

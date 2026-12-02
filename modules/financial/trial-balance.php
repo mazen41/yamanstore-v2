@@ -7,6 +7,7 @@ if (!isset($_SESSION['user_id'])) {
 
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
+require_once '../../includes/ledger_reports.php';
 if (!hasPermission($_SESSION['user_id'], 'financial', 'view')) {
     http_response_code(403);
     exit('ليس لديك صلاحية لعرض ميزان المراجعة.');
@@ -23,44 +24,27 @@ $accounts_balances = [];
 $total_debit = 0;
 $total_credit = 0;
 $error_message = '';
+$unbalanced_entries = [];
 
 try {
-    // هذه الاستعلامة هي قلب التقرير
-    // تقوم بحساب إجمالي الحركات المدينة والدائنة لكل حساب حتى تاريخ التقرير
-    $stmt = $db->prepare("
-        SELECT 
-            a.code,
-            a.name,
-            COALESCE(SUM(CASE WHEN je.id IS NOT NULL AND jei.type = 'debit' THEN jei.amount ELSE 0 END), 0) as total_debit,
-            COALESCE(SUM(CASE WHEN je.id IS NOT NULL AND jei.type = 'credit' THEN jei.amount ELSE 0 END), 0) as total_credit
-        FROM 
-            accounts a
-        LEFT JOIN journal_entry_items jei ON a.id = jei.account_id
-        LEFT JOIN journal_entries je ON jei.entry_id = je.id AND je.entry_date <= :report_date
-        WHERE a.is_active = 1
-        GROUP BY 
-            a.id, a.code, a.name
-        HAVING -- نستخدم HAVING لاستبعاد الحسابات التي ليس لها رصيد
-            total_debit > 0 OR total_credit > 0
-        ORDER BY 
-            a.code ASC
-    ");
-
-    $stmt->execute([':report_date' => $report_date]);
-    $results = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    $results = yaman_ledger_account_balances($db, $report_date);
+    $unbalanced_entries = yaman_ledger_unbalanced_entries($db, $report_date);
 
     // معالجة النتائج لتحديد الرصيد النهائي لكل حساب
     foreach ($results as $row) {
-        $balance = $row['total_debit'] - $row['total_credit'];
+        // Put each ledger balance in its normal debit/credit column. Contra
+        // asset and contra revenue accounts carry credit balances.
+        $debitNormal = in_array($row['type'], ['asset', 'expense', 'contra_revenue'], true);
+        $balance = $debitNormal ? $row['debit'] - $row['credit'] : $row['credit'] - $row['debit'];
         $debit_balance = 0;
         $credit_balance = 0;
 
         if ($balance > 0.005) { // استخدام هامش صغير لتجنب أخطاء الفاصلة العائمة
-            $debit_balance = $balance;
-            $total_debit += $debit_balance;
+            if ($debitNormal) { $debit_balance = $balance; $total_debit += $balance; }
+            else { $credit_balance = $balance; $total_credit += $balance; }
         } elseif ($balance < -0.005) {
-            $credit_balance = abs($balance);
-            $total_credit += $credit_balance;
+            if ($debitNormal) { $credit_balance = abs($balance); $total_credit += abs($balance); }
+            else { $debit_balance = abs($balance); $total_debit += abs($balance); }
         }
 
         $accounts_balances[] = [
@@ -111,6 +95,14 @@ include '../../includes/header.php';
 
         <?php if ($error_message): ?>
             <div class="bg-red-100 border-l-4 border-red-500 text-red-700 p-4 mb-6 rounded-md shadow-sm"><i class="fas fa-exclamation-circle mr-2"></i> <?php echo $error_message; ?></div>
+        <?php endif; ?>
+
+        <?php if ($unbalanced_entries): ?>
+            <div class="bg-amber-50 border border-amber-400 text-amber-900 p-4 mb-6 rounded-md shadow-sm">
+                <strong><?php echo count($unbalanced_entries); ?> قيداً غير متوازن حتى تاريخ التقرير.</strong>
+                <span> إجمالي أرصدة ميزان المراجعة لن يتساوى حتى تُراجع هذه القيود.</span>
+                <ul class="mt-2 list-disc pr-5"><?php foreach (array_slice($unbalanced_entries, 0, 20) as $entry): ?><li><?php echo htmlspecialchars(($entry['transaction_number'] ?: '#' . $entry['id']) . ' · ' . $entry['entry_date'] . ' · ' . $entry['description'], ENT_QUOTES, 'UTF-8'); ?> (مدين <?php echo number_format((float)$entry['debit'],2); ?> / دائن <?php echo number_format((float)$entry['credit'],2); ?>)</li><?php endforeach; ?></ul>
+            </div>
         <?php endif; ?>
 
         <!-- Report Table -->

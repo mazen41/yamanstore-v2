@@ -46,12 +46,30 @@ FROM (
 ) mapping
 JOIN accounts a ON a.code = mapping.code;
 
+-- Repair only an absent, invalid, or placeholder customer-deposit mapping.
+-- Keep any valid custom liability account selected by an installation admin.
+UPDATE accounting_settings s
+JOIN accounts a ON a.code = '2200' AND a.type = 'liability' AND a.is_active = 1
+SET s.setting_value = CAST(a.id AS CHAR)
+WHERE s.setting_key = 'default_customer_deposit_liability_id'
+  AND (
+      TRIM(COALESCE(s.setting_value, '')) = ''
+      OR UPPER(TRIM(s.setting_value)) LIKE 'YOUR_%'
+      OR NOT EXISTS (
+          SELECT 1 FROM accounts current_account
+          WHERE current_account.id = CAST(s.setting_value AS UNSIGNED)
+            AND current_account.type = 'liability'
+            AND current_account.is_active = 1
+      )
+  );
+
 INSERT IGNORE INTO customer_types (name, discount_percentage, is_active)
 VALUES ('عميل تجزئة', 0, 1), ('عميل جملة', 0, 1);
 
-INSERT IGNORE INTO expense_categories (category_name, account_id, category_code, description, is_active)
+INSERT INTO expense_categories (category_name, account_id, category_code, description, is_active)
 SELECT 'مصروفات تشغيلية عامة', id, 'GEN-OPS', 'فئة افتراضية للمصروفات التشغيلية', 1
-FROM accounts WHERE code = '5200' LIMIT 1;
+FROM accounts a WHERE code = '5200'
+AND NOT EXISTS (SELECT 1 FROM expense_categories ec WHERE ec.category_code='GEN-OPS' OR ec.category_name='مصروفات تشغيلية عامة');
 
 INSERT INTO cities (name, is_active, shipping_cost, currency)
 SELECT seed.name, 1, 0, 'YER'
@@ -71,6 +89,6 @@ VALUES ('base_currency', 'YER');
 
 -- The audited deployment is operated in Yemeni riyals; align its display
 -- currency setting with that base unit instead of the previously saved SAR.
-UPDATE system_settings SET setting_value = 'YER' WHERE setting_key = 'base_currency' AND setting_value = 'SAR';
+UPDATE system_settings SET setting_value = 'YER' WHERE setting_key = 'base_currency';
 UPDATE system_settings SET setting_value = 'ريال يمني' WHERE setting_key = 'currency' AND setting_value = 'ريال سعودي';
 INSERT IGNORE INTO system_settings (setting_key, setting_value) VALUES ('timezone', 'Asia/Aden');

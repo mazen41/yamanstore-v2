@@ -11,6 +11,7 @@ set_time_limit(300);
 
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
+require_once '../../includes/customer_ledger_reconciliation.php';
 
 $user_id = $_SESSION['user_id'] ?? 0;
 if (!hasPermission($user_id, 'customer_summary', 'view')) {
@@ -93,7 +94,7 @@ if (!$selected_ids && $filter_order_status && isset($order_status_groups[$filter
 if ($filter_date_from) { $where_clauses[] = "DATE(c.created_at) >= ?"; $params[] = $filter_date_from; }
 if ($filter_date_to)   { $where_clauses[] = "DATE(c.created_at) <= ?"; $params[] = $filter_date_to; }
 if ($filter_remaining_from !== '' && is_numeric($filter_remaining_from)) {
-    $having_clauses[] = "COALESCE(SUM(co.final_amount - co.paid_amount), 0) >= ?";
+    $having_clauses[] = "COALESCE(SUM(CASE WHEN co.status NOT IN ('cancelled','canceled','rejected') THEN co.final_amount-co.paid_amount ELSE 0 END), 0) >= ?";
     $having_params[]  = $filter_remaining_from;
 }
 
@@ -120,9 +121,9 @@ $stmt = $db->prepare("
            COALESCE(SUM(CASE WHEN co.status='delivered' THEN 1 ELSE 0 END),0) AS delivered_count,
            COALESCE(SUM(CASE WHEN co.status IN('ready','ready_to_deliver','جاهز للتسليم') THEN 1 ELSE 0 END),0) AS ready_count,
            COALESCE(SUM(CASE WHEN co.status NOT IN('delivered','cancelled','ready_to_deliver','ready','جاهز للتسليم') THEN 1 ELSE 0 END),0) AS other_count,
-           COALESCE(SUM(co.final_amount),0) AS total_amount,
-           COALESCE(SUM(co.paid_amount),0)  AS total_paid,
-           COALESCE(SUM(co.final_amount - co.paid_amount),0) AS total_remaining
+           COALESCE(SUM(CASE WHEN co.status NOT IN ('cancelled','canceled','rejected') THEN co.final_amount ELSE 0 END),0) AS total_amount,
+           COALESCE(SUM(CASE WHEN co.status NOT IN ('cancelled','canceled','rejected') THEN co.paid_amount ELSE 0 END),0) AS total_paid,
+           COALESCE(SUM(CASE WHEN co.status NOT IN ('cancelled','canceled','rejected') THEN co.final_amount-co.paid_amount ELSE 0 END),0) AS total_remaining
     FROM customers c
     LEFT JOIN customer_types ct ON c.customer_type_id = ct.id
     LEFT JOIN cities city ON c.city_id = city.id
@@ -140,6 +141,12 @@ $ttl_paid      = array_sum(array_column($customers, 'total_paid'));
 $ttl_remaining = array_sum(array_column($customers, 'total_remaining'));
 $count         = count($customers);
 $generated_at  = date('Y/m/d H:i:s');
+$customer_ledger_reconciliation = yaman_customer_ledger_reconciliation($db);
+$reconciliation_html = !$customer_ledger_reconciliation['available']
+    ? '<div style="margin:4px 0 10px;padding:7px;background:#fffbeb;border:1px solid #f59e0b;color:#92400e">تعذر مطابقة ملخص العملاء مع حساب الذمم المدينة في دفتر اليومية.</div>'
+    : (abs($customer_ledger_reconciliation['difference']) > 0.01
+        ? '<div style="margin:4px 0 10px;padding:7px;background:#fffbeb;border:1px solid #f59e0b;color:#92400e">فرق المطابقة — دفتر اليومية: ' . number_format((float)$customer_ledger_reconciliation['ledger'],2) . '، الطلبات غير الملغاة: ' . number_format((float)$customer_ledger_reconciliation['subledger'],2) . '، الفرق: ' . number_format((float)$customer_ledger_reconciliation['difference'],2) . '.</div>'
+        : '');
 
 // ── Batch-load per-status financials and order lines (2 queries total, not 2 per customer) ──
 $fin_by_cust    = [];
@@ -364,7 +371,7 @@ table.main-tbl tfoot td { padding:6px 5px;border:1px solid #e2e8f0;font-weight:7
     <div class="filters">الفلتر: ' . h($filter_text) . '</div>
 </div>
 
-' . $summary_html . '
+' . $summary_html . $reconciliation_html . '
 
 <table class="main-tbl">
 <thead>

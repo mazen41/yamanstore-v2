@@ -34,6 +34,7 @@ if (!$shipment) {
 
 // Handle Update
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
+    yaman_setup_gate_response($db);
     // WRAP YOUR LOGIC IN A TRANSACTION
     $db->beginTransaction();
     try {
@@ -62,10 +63,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         // START: accounting audit trail (reverse then post)
         // ===================================================================
         try {
-            reverse_latest_journal_entry_by_source(
+            $reversal_id = reverse_latest_journal_entry_by_source(
                 $db, 'shipping', $shipment_id, date('Y-m-d'),
                 'عكس القيد السابق لتعديل الشحنة ' . $shipment['shipment_number'], (int)$_SESSION['user_id']
             );
+            if (!$reversal_id && (float)($shipment['shipping_cost'] ?? 0) > 0.009) {
+                throw new Exception('لا يوجد قيد محاسبي سابق لعكسه؛ لم يتم تعديل مصروف الشحنة.');
+            }
 
             // 2. Create a new journal entry ONLY if the new shipping cost is greater than zero.
             if ($shipping_cost > 0) {

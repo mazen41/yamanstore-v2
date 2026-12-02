@@ -60,6 +60,7 @@ try {
 // Handle POST actions: add, update, deposit
 // =============================================
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
+    yaman_setup_gate_response($db);
     $required_permission = $_POST['action'] === 'add' ? 'add' : 'edit';
     if (!hasPermission($_SESSION['user_id'], 'bank_accounts', $required_permission)) {
         http_response_code(403);
@@ -84,7 +85,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $iban                = trim($_POST['iban'] ?? '') ?: null;
             $initial_balance     = filter_input(INPUT_POST, 'initial_balance', FILTER_VALIDATE_FLOAT, ['options' => ['default' => 0]]);
             $show_in_checkout    = isset($_POST['show_in_checkout']) ? 1 : 0;
-            $currency             = in_array($_POST['currency'] ?? '', ['YER', 'SAR', 'USD'], true) ? $_POST['currency'] : 'YER';
+            $currency             = in_array($_POST['currency'] ?? '', ['YER', 'SAR'], true) ? $_POST['currency'] : 'YER';
             $chart_account_id     = filter_var($_POST['account_id'] ?? '', FILTER_VALIDATE_INT);
 
             if (empty($bank_name) || empty($account_name) || empty($account_holder_name) || empty($account_number)) {
@@ -124,7 +125,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $account_number      = trim($_POST['account_number'] ?? '');
             $iban                = trim($_POST['iban'] ?? '') ?: null;
             $show_in_checkout    = isset($_POST['show_in_checkout']) ? 1 : 0;
-            $currency             = in_array($_POST['currency'] ?? '', ['YER', 'SAR', 'USD'], true) ? $_POST['currency'] : 'YER';
+            $currency             = in_array($_POST['currency'] ?? '', ['YER', 'SAR'], true) ? $_POST['currency'] : 'YER';
             $chart_account_id     = filter_var($_POST['account_id'] ?? '', FILTER_VALIDATE_INT);
 
             if (empty($bank_name) || empty($account_name) || empty($account_holder_name) || empty($account_number)) {
@@ -265,7 +266,7 @@ function yamanBankBaseAmount(PDO $db, float $amount, string $currency): float
 {
     $currency = strtoupper(trim($currency));
     if ($currency === 'YER') return round($amount, 2);
-    $setting_key = $currency === 'SAR' ? 'exchange_rate_sar_yer' : ($currency === 'USD' ? 'exchange_rate_usd_yer' : null);
+    $setting_key = $currency === 'SAR' ? 'exchange_rate_sar_yer' : null;
     if ($setting_key === null) throw new Exception('عملة الحساب البنكي غير مدعومة في القيود المحاسبية.');
     $stmt = $db->prepare('SELECT setting_value FROM system_settings WHERE setting_key = ? LIMIT 1');
     $stmt->execute([$setting_key]);
@@ -1201,7 +1202,7 @@ include '../../includes/header.php';
                     </div>
                     <div class="form-group">
                         <label for="add_currency">عملة الحساب</label>
-                        <select id="add_currency" name="currency" class="form-control"><option value="YER">YER - ريال يمني</option><option value="SAR">SAR - ريال سعودي</option><option value="USD">USD - دولار أمريكي</option></select>
+                        <select id="add_currency" name="currency" class="form-control"><option value="YER" selected>YER - ريال يمني</option><option value="SAR">SAR - ريال سعودي</option></select>
                     </div>
                     <div class="form-group">
                         <label for="add_account_id">حساب دليل الحسابات المرتبط</label>
@@ -1276,7 +1277,7 @@ include '../../includes/header.php';
                     </div>
                     <div class="form-group">
                         <label for="edit_currency">عملة الحساب</label>
-                        <select id="edit_currency" name="currency" class="form-control"><option value="YER">YER - ريال يمني</option><option value="SAR">SAR - ريال سعودي</option><option value="USD">USD - دولار أمريكي</option></select>
+                        <select id="edit_currency" name="currency" class="form-control"><option value="YER">YER - ريال يمني</option><option value="SAR">SAR - ريال سعودي</option></select>
                     </div>
                     <div class="form-group">
                         <label for="edit_account_id">حساب دليل الحسابات المرتبط</label>

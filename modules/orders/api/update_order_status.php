@@ -33,6 +33,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     http_response_code(405);
     exit();
 }
+yaman_setup_gate_response($db, true);
 
 // --- 2. INPUT & VALIDATION ---
 try {
@@ -71,9 +72,9 @@ try {
             // Reverse the original order posting instead of deleting it, keeping
             // the audit trail intact and preventing a cancelled invoice from
             // remaining due. Collected funds become a customer credit balance.
-            $already_reversed = $db->prepare("SELECT id FROM journal_entries WHERE source_module = 'order_cancel_reversal' AND source_id = ? LIMIT 1");
+            $already_reversed = $db->prepare("SELECT id FROM journal_entries WHERE source_module = 'order_cancel_reversal' AND source_id = ? LIMIT 1 FOR UPDATE");
             $already_reversed->execute([$order_id]);
-            if ($already_reversed->fetchColumn()) throw new Exception('تم إلغاء الطلب محاسبياً من قبل.');
+            $reversal_exists = (bool)$already_reversed->fetchColumn();
 
             $original_lines = $db->prepare("SELECT jei.account_id, jei.type, jei.amount
                 FROM journal_entries je
@@ -90,7 +91,7 @@ try {
             }
 
             $paid_amount = max(0, (float)$order_row['paid_amount']);
-            if ($paid_amount > 0.009) {
+            if ($paid_amount > 0.009 && !$reversal_exists) {
                 $ar_id = get_accounting_setting($db, 'default_accounts_receivable_id');
                 $customer_credit_id = get_accounting_setting($db, 'default_customer_deposit_liability_id');
                 if (empty($ar_id) || empty($customer_credit_id)) {
@@ -100,7 +101,7 @@ try {
                 $reversal_items[] = ['account_id' => (int)$customer_credit_id, 'type' => 'credit', 'amount' => $paid_amount];
             }
 
-            if ($reversal_items) {
+            if ($reversal_items && !$reversal_exists) {
                 create_journal_entry(
                     $db,
                     date('Y-m-d'),

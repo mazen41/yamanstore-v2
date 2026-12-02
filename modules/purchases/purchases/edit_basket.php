@@ -160,6 +160,7 @@ function deductFromSource(PDO $db, $source_type, $source_id, $amount, $basket_id
 
 // Handle form submission
 if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
+    yaman_setup_gate_response($db);
     try {
         $db->beginTransaction();
 

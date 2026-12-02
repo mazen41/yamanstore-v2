@@ -69,6 +69,7 @@ try {
 
 // Handle form submission
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
+    yaman_setup_gate_response($db);
     $customer_id = intval($_POST['customer_id'] ?? 0);
     $items = $_POST['items'] ?? [];
     $notes = trim($_POST['notes'] ?? '');

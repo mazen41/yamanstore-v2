@@ -29,6 +29,7 @@ $card_purchase_amount = $_POST['card_purchase_amount'] ?? '';
 $initial_balance = $_POST['initial_balance'] ?? '';
 
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
+    yaman_setup_gate_response($db);
     $errors = [];
 
     // Basic validation

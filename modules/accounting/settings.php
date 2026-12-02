@@ -11,7 +11,7 @@ if (!isset($_SESSION['user_id'])) {
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/csrf.php';
-yaman_csrf_require_post();
+if ($_SERVER['REQUEST_METHOD'] === 'POST') yaman_csrf_require_post();
 
 if (!hasPermission($_SESSION['user_id'], 'accounting_settings', 'view')) {
     http_response_code(403);
@@ -42,6 +42,23 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action']) && $_POST['a
         foreach ($settings_to_save as $key => $value) {
             // Only save if a value is selected
             if (!empty($value)) {
+                $allowedKeys = ['default_accounts_receivable_id','default_sales_revenue_id','default_shipping_revenue_id','default_sales_discount_id','default_purchases_account_id','default_accounts_payable_id','default_shipping_expense_id','default_purchase_card_asset_id','default_cash_account_id','default_customer_deposit_liability_id','default_owner_equity_id','default_retained_earnings_id','default_shipping_expense_account_id','default_shipping_payment_account_id'];
+                if (!in_array((string)$key, $allowedKeys, true)) throw new RuntimeException('مفتاح إعداد غير صالح.');
+                $selectedAccount = null;
+                foreach (getAccountsForSelect($db) as $candidate) if ((int)$candidate['id'] === (int)$value) { $selectedAccount = $candidate; break; }
+                if (!$selectedAccount) throw new RuntimeException('يجب اختيار حساب نشط من دليل الحسابات.');
+                $validType = match ((string)$key) {
+                    'default_accounts_receivable_id' => ['asset'],
+                    'default_sales_revenue_id', 'default_shipping_revenue_id' => ['revenue'],
+                    'default_sales_discount_id' => ['contra_revenue','expense'],
+                    'default_purchases_account_id' => ['asset','expense'],
+                    'default_accounts_payable_id', 'default_customer_deposit_liability_id' => ['liability'],
+                    'default_shipping_expense_id', 'default_shipping_expense_account_id' => ['expense'],
+                    'default_purchase_card_asset_id', 'default_cash_account_id', 'default_shipping_payment_account_id' => ['asset'],
+                    'default_owner_equity_id', 'default_retained_earnings_id' => ['equity'],
+                    default => [],
+                };
+                if (!in_array($selectedAccount['type'], $validType, true)) throw new RuntimeException('نوع الحساب المختار لا يناسب هذا الربط.');
                 $stmt->bindParam(':key', $key);
                 $stmt->bindParam(':value', $value);
                 $stmt->execute();

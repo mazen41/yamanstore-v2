@@ -1,7 +1,7 @@
 <?php
 /**
  * Profit & Loss Report (P4, one complete page)
- * All numbers come from includes/financial_calc.php, the same functions used by financial/index.php.
+ * Headline numbers come from posted general-ledger entries.
  * Read-only.
  */
 
@@ -16,6 +16,7 @@ if (!isset($_SESSION['user_id'])) {
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/financial_calc.php';
+require_once '../../includes/ledger_reports.php';
 
 $page_title = 'تقرير الأرباح والخسائر';
 
@@ -32,16 +33,28 @@ foreach (['date_from' => 'date_from', 'date_to' => 'date_to'] as $k => $_) {
 $error_message = '';
 try {
     $pl = getProfitReport($db, $date_from, $date_to);
+    $ledger_pl = yaman_ledger_profit_loss($db, $date_from, $date_to);
+    $pl['revenue'] = $ledger_pl['revenue'];
+    $pl['expenses'] = $ledger_pl['expenses'];
+    $pl['net_profit'] = $ledger_pl['net_profit'];
+    $pl['margin'] = $pl['revenue'] > 0 ? ($pl['net_profit'] / $pl['revenue']) * 100 : 0;
+    // Basket values are shown as supporting information, not deducted outside the ledger.
+    $pl['net_after_basket_cost'] = $pl['net_profit'];
     $basket_rows = getBasketProfitRows($db, $date_from, $date_to);
     $coupon_rows = getCouponRows($db, $date_from, $date_to);
 
-    // Category totals are supporting detail; the headline report is based on ledger postings.
+    // Category detail is grouped from journal expense lines, matching the headline ledger total.
     $cat_stmt = $db->prepare("
-        SELECT ec.category_name, COALESCE(SUM(e.amount), 0) AS category_total
-        FROM expenses e
-        LEFT JOIN expense_categories ec ON e.category_id = ec.id
-        WHERE e.expense_date BETWEEN ? AND ? AND e.status = 'approved'
-        GROUP BY e.category_id, ec.category_name
+        SELECT COALESCE(ec.category_name, a.name, 'مصروف غير مصنف') AS category_name,
+               SUM(CASE WHEN jei.type='debit' THEN jei.amount ELSE -jei.amount END) AS category_total
+        FROM journal_entries je
+        JOIN journal_entry_items jei ON jei.entry_id=je.id
+        JOIN accounts a ON a.id=jei.account_id AND a.type='expense'
+        LEFT JOIN expenses e ON je.source_module='expenses' AND e.id=je.source_id
+        LEFT JOIN expense_categories ec ON ec.id=e.category_id
+        WHERE je.entry_date BETWEEN ? AND ? AND COALESCE(je.source_module,'') <> 'year_close'
+        GROUP BY COALESCE(ec.category_name, a.name, 'مصروف غير مصنف')
+        HAVING ABS(category_total) > 0.005
         ORDER BY category_total DESC
     ");
     $cat_stmt->execute([$date_from, $date_to]);
@@ -57,9 +70,8 @@ try {
 }
 
 // Reconciliation: each figure is produced by the shared function, so the pages must agree.
-$recon_expenses_page = calcApprovedExpenses($db, $date_from, $date_to); // "معتمد" card on expenses page
-$recon_fin_revenue = calcOrdersRevenue($db, $date_from, $date_to);      // financial/index.php revenue
-$recon_ok = abs($pl['revenue'] - $recon_fin_revenue) < 0.01 && abs($pl['expenses'] - $recon_expenses_page) < 0.01;
+$unbalanced_entries = yaman_ledger_unbalanced_entries($db, $date_to, $date_from);
+$recon_ok = count($unbalanced_entries) === 0;
 
 function fmt($n) { return number_format((float)$n, 2); }
 
@@ -121,9 +133,9 @@ include '../../includes/header.php';
                 <div class="text-2xl font-bold mt-1 <?php echo $pl['net_profit'] >= 0 ? 'text-emerald-600' : 'text-red-600'; ?>"><?php echo fmt($pl['net_profit']); ?> ر.ي</div>
                 <p class="text-xs text-gray-500 mt-2">= الإيرادات (المدفوع) − المصروفات المعتمدة</p>
                 <div class="mt-3 pt-3 border-t">
-                    <div class="text-xs font-semibold text-gray-600">الربح بعد تكلفة شراء السلال</div>
+                    <div class="text-xs font-semibold text-gray-600">صافي الربح من القيود المحاسبية</div>
                     <div class="text-lg font-bold mt-1 <?php echo $pl['net_after_basket_cost'] >= 0 ? 'text-emerald-600' : 'text-red-600'; ?>"><?php echo fmt($pl['net_after_basket_cost']); ?> ر.ي</div>
-                    <p class="text-xs text-gray-500">= صافي الربح − تكلفة شراء السلال (<?php echo fmt($pl['basket_cost']); ?>)</p>
+                    <p class="text-xs text-gray-500">لا تُخصم تكلفة السلال مرة ثانية خارج دفتر اليومية.</p>
                 </div>
             </div>
             <div class="bg-white rounded-2xl shadow-md p-5 border-r-4 border-amber-500">
@@ -135,7 +147,8 @@ include '../../includes/header.php';
 
         <!-- Info lines (not added to profit) -->
         <div class="bg-white rounded-2xl shadow-md p-5">
-            <h3 class="font-bold text-gray-800 mb-3"><i class="fas fa-info-circle text-gray-500 ml-1"></i> معلومات إضافية (لا تُضاف إلى الربح)</h3>
+            <h3 class="font-bold text-gray-800 mb-3"><i class="fas fa-info-circle text-gray-500 ml-1"></i> مؤشرات تشغيلية (ليست أرقاماً دفترية)</h3>
+            <p class="mb-3 text-xs text-amber-800">هذه الأرقام مأخوذة من سجلات الطلبات والكوبونات للمراجعة فقط. الأرقام المحاسبية المعتمدة هي الإيرادات والمصروفات وصافي الربح من دفتر اليومية أعلاه.</p>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
                 <div class="flex justify-between border-b py-2"><span>إجمالي الطلبات بعد الخصم</span><span class="font-semibold"><?php echo fmt($pl['orders_final_total']); ?> ر.ي</span></div>
                 <div class="flex justify-between border-b py-2"><span>الخصومات (يدوي + إضافي)</span><span class="font-semibold"><?php echo fmt($pl['discounts']); ?> ر.ي</span></div>
@@ -147,7 +160,7 @@ include '../../includes/header.php';
         <!-- Expenses by category (approved only) -->
         <?php if (!empty($expenses_by_category)): ?>
         <div class="bg-white rounded-2xl shadow-md p-5">
-            <h3 class="font-bold text-gray-800 mb-3">المصروفات المعتمدة حسب الفئة</h3>
+            <h3 class="font-bold text-gray-800 mb-3">مصروفات دفتر اليومية حسب الفئة</h3>
             <div class="divide-y divide-gray-200">
                 <?php foreach ($expenses_by_category as $category): ?>
                 <div class="flex justify-between py-2 text-sm">
@@ -161,8 +174,8 @@ include '../../includes/header.php';
 
         <!-- Purchase baskets: sale value minus purchase cost -->
         <div class="bg-white rounded-2xl shadow-md p-5 overflow-x-auto">
-            <h3 class="font-bold text-gray-800 mb-1">ربح سلال الشراء</h3>
-            <p class="text-xs text-gray-500 mb-3">الربح = قيمة البيع (مجموع الطلبات المرتبطة بالسلة) − تكلفة الشراء</p>
+            <h3 class="font-bold text-gray-800 mb-1">مؤشرات تشغيلية للسلال (ليست قيوداً محاسبية)</h3>
+            <p class="text-xs text-gray-500 mb-3">قيمة الطلبات المرتبطة بالسلال ناقص تكلفة الشراء وفق سجلات التشغيل. لا تستخدم هذه الأرقام بديلاً عن الربح المسجل في دفتر اليومية أعلاه.</p>
             <table class="min-w-full text-sm">
                 <thead class="bg-gray-50 text-gray-600">
                     <tr>
@@ -236,32 +249,16 @@ include '../../includes/header.php';
             <p class="mt-3 text-sm font-semibold">صافي الربح بعد الكوبونات: <span class="<?php echo $pl['net_profit'] >= 0 ? 'text-emerald-600' : 'text-red-600'; ?>"><?php echo fmt($pl['net_profit']); ?> ر.ي</span></p>
         </div>
 
-        <!-- Reconciliation -->
+        <!-- Ledger integrity -->
         <div class="bg-white rounded-2xl shadow-md p-5 border-r-4 <?php echo $recon_ok ? 'border-emerald-500' : 'border-red-500'; ?>">
             <h3 class="font-bold text-gray-800 mb-3">
                 <?php if ($recon_ok): ?>
-                    <i class="fas fa-check-circle text-emerald-600 ml-1"></i> المطابقة: الأرقام متطابقة
+                    <i class="fas fa-check-circle text-emerald-600 ml-1"></i> سلامة القيود: كل القيود متوازنة
                 <?php else: ?>
-                    <i class="fas fa-times-circle text-red-600 ml-1"></i> المطابقة: يوجد فرق
+                    <i class="fas fa-times-circle text-red-600 ml-1"></i> سلامة القيود: توجد قيود غير متوازنة
                 <?php endif; ?>
             </h3>
-            <table class="min-w-full text-sm">
-                <thead class="text-gray-600"><tr><th class="py-1 text-right">البند</th><th class="py-1 text-right">هذه الصفحة</th><th class="py-1 text-right">المصدر الآخر</th><th class="py-1 text-right">الفرق</th></tr></thead>
-                <tbody>
-                    <tr>
-                        <td class="py-1">الإيرادات (المدفوع) ← المالية</td>
-                        <td class="py-1"><?php echo fmt($pl['revenue']); ?></td>
-                        <td class="py-1"><?php echo fmt($recon_fin_revenue); ?></td>
-                        <td class="py-1"><?php echo fmt($pl['revenue'] - $recon_fin_revenue); ?></td>
-                    </tr>
-                    <tr>
-                        <td class="py-1">المصروفات المعتمدة ← صفحة المصروفات</td>
-                        <td class="py-1"><?php echo fmt($pl['expenses']); ?></td>
-                        <td class="py-1"><?php echo fmt($recon_expenses_page); ?></td>
-                        <td class="py-1"><?php echo fmt($pl['expenses'] - $recon_expenses_page); ?></td>
-                    </tr>
-                </tbody>
-            </table>
+            <?php if ($unbalanced_entries): ?><ul class="list-disc pr-5 text-sm"><?php foreach (array_slice($unbalanced_entries, 0, 20) as $entry): ?><li><?php echo htmlspecialchars(($entry['transaction_number'] ?: '#' . $entry['id']) . ' · ' . $entry['entry_date'] . ' · ' . $entry['description'], ENT_QUOTES, 'UTF-8'); ?> — مدين <?php echo fmt($entry['debit']); ?> / دائن <?php echo fmt($entry['credit']); ?></li><?php endforeach; ?></ul><?php endif; ?>
         </div>
 
         <div class="pt-2 text-center">

@@ -10,6 +10,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     exit;
 }
 yaman_csrf_require_post();
+yaman_setup_gate_response($db, true);
 if (!hasPermission($_SESSION['user_id'], 'orders', 'edit')) {
     http_response_code(403);
     echo json_encode(['success' => false, 'error' => 'ليس لديك صلاحية تعديل الطلبات']);
@@ -130,6 +131,9 @@ try {
     $final_amount = $taxable_amount + $tax_amount;
     if ($final_amount + 0.009 < (float)($order_before['paid_amount'] ?? 0)) {
         throw new Exception('لا يمكن خفض إجمالي الطلب عن المبلغ المدفوع.');
+    }
+    if (abs($final_amount - (float)($order_before['final_amount'] ?? 0)) > 0.009 && (float)($order_before['paid_amount'] ?? 0) > 0.009) {
+        throw new Exception('لا يمكن تعديل إجمالي طلب عليه دفعات؛ استخدم إجراء تسوية أو إشعار دائن.');
     }
 
     $net_total = max(0, $subtotal - $damaged_discount - $additional_discount);

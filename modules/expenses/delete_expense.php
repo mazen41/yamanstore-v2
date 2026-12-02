@@ -5,6 +5,7 @@ require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/csrf.php';
 require_once '../../includes/accounting_functions.php';
+yaman_setup_gate_response($db, true);
 yaman_csrf_require_post();
 if (!hasPermission($_SESSION['user_id'], 'expenses', 'delete')) {
     http_response_code(403);

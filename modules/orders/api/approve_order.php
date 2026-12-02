@@ -17,6 +17,11 @@ if (!isset($_SESSION['user_id']) || !isset($_POST['approval_id'])) {
     exit();
 }
 
+$new_proof_absolute_path = null;
+$delete_old_proof_after_commit = null;
+$new_approval_image_paths = [];
+$migrated_order_image_paths = [];
+
 require_once '../../../config/database.php';
 require_once '../../../includes/check_permissions.php';
 require_once '../../../includes/csrf.php';
@@ -29,6 +34,7 @@ if (!canApproveOrderApprovals($_SESSION['user_id'])) {
     header('Location: ../approvals.php');
     exit();
 }
+yaman_setup_gate_response($db, true);
 
 $approval_id = (int)$_POST['approval_id'];
 $user_id = $_SESSION['user_id'];
@@ -40,7 +46,7 @@ try {
     }
 
     // --- 1. FETCH ORIGINAL APPROVAL DATA ---
-    $app_stmt = $db->prepare("SELECT * FROM order_approvals WHERE id = ? AND status = 'pending'");
+    $app_stmt = $db->prepare("SELECT * FROM order_approvals WHERE id = ? AND status = 'pending' FOR UPDATE");
     $app_stmt->execute([$approval_id]);
     $approval = $app_stmt->fetch(PDO::FETCH_ASSOC);
 
@@ -129,6 +135,10 @@ try {
         throw new Exception('المبلغ المدفوع لا يمكن أن يتجاوز إجمالي الطلب.');
     }
     
+    $allowed_payment_methods = ['cash', 'transfer', 'customer_card'];
+    if ($final_data['paid_amount'] > 0.009 && !in_array($final_data['payment_method'], $allowed_payment_methods, true)) {
+        throw new Exception('طريقة الدفع المحددة غير مدعومة.');
+    }
     if (empty($final_data['payment_method'])) {
         throw new Exception('يرجى اختيار طريقة الدفع قبل الموافقة.');
     }
@@ -142,19 +152,16 @@ try {
             if (empty($final_data['customer_card_number'])) {
                 throw new Exception('يرجى إدخال رقم بطاقة العميل عند استخدام طريقة "بطاقة العميل" ودفع مبلغ.');
             }
-            $card_check_stmt = $db->prepare("SELECT id, current_balance, customer_id FROM customer_cards WHERE card_number = ? AND status = 'active'");
+            $card_check_stmt = $db->prepare("SELECT id, current_balance, customer_id FROM customer_cards WHERE card_number = ? AND status = 'active' FOR UPDATE");
             $card_check_stmt->execute([$final_data['customer_card_number']]);
             $card_data = $card_check_stmt->fetch(PDO::FETCH_ASSOC);
 
             if (!$card_data) {
                 throw new Exception('رقم بطاقة العميل المحدد غير صالح أو غير نشط.');
             }
-            // Optional: If you want to enforce card ownership, uncomment this
-            /*
-            elseif ($card_data['customer_id'] != $approval['customer_id']) {
+            elseif ((int)$card_data['customer_id'] !== (int)$approval['customer_id']) {
                 throw new Exception('بطاقة العميل هذه لا تنتمي للعميل المحدد للطلب.');
             }
-            */
             elseif ($final_data['paid_amount'] > $card_data['current_balance']) {
                 throw new Exception('المبلغ المدفوع يتجاوز الرصيد المتاح في البطاقة.');
             } else {
@@ -177,23 +184,14 @@ try {
         
         if (move_uploaded_file($_FILES['new_payment_proof_image']['tmp_name'], $upload_dir . $new_filename)) {
             $new_payment_proof_path_for_order = 'uploads/payment_proofs/' . $new_filename;
-            $old_proof_path_full = !empty($approval['payment_proof_path']) ? '../../../' . $approval['payment_proof_path'] : null;
-            // Update the approval record's payment_proof_path immediately for future reference if something goes wrong
-            $db->prepare("UPDATE order_approvals SET payment_proof_path = ? WHERE id = ?")->execute([$new_payment_proof_path_for_order, $approval_id]);
-            if ($old_proof_path_full && file_exists($old_proof_path_full)) {
-                unlink($old_proof_path_full); // Delete old file
-            }
+            $new_proof_absolute_path = $upload_dir . $new_filename;
         } else {
              throw new Exception('فشل رفع إيصال الدفع الجديد.');
         }
     } 
     elseif (isset($_POST['delete_payment_proof']) && $_POST['delete_payment_proof'] === 'on') {
-        $old_proof_path_full = !empty($approval['payment_proof_path']) ? '../../../' . $approval['payment_proof_path'] : null;
-        $db->prepare("UPDATE order_approvals SET payment_proof_path = NULL WHERE id = ?")->execute([$approval_id]);
-        if ($old_proof_path_full && file_exists($old_proof_path_full)) {
-            unlink($old_proof_path_full); // Delete old file
-        }
         $new_payment_proof_path_for_order = null; // Mark as deleted for the new order
+        $delete_old_proof_after_commit = !empty($approval['payment_proof_path']) ? realpath('../../../' . $approval['payment_proof_path']) : null;
     }
 
     // ===================================================================
@@ -342,8 +340,12 @@ try {
 
             if ($image_to_delete) {
                 $full_path = '../../../' . $image_to_delete;
-                if (file_exists($full_path)) { unlink($full_path); }
-                $db->prepare("DELETE FROM order_approvals_images WHERE id = ?")->execute([$img_id]);
+                $safe_project_root = realpath(__DIR__ . '/../../..');
+                $safe_image_path = realpath($full_path);
+                if ($safe_project_root && $safe_image_path && str_starts_with($safe_image_path, $safe_project_root . DIRECTORY_SEPARATOR)) {
+                    $db->prepare("DELETE FROM order_approvals_images WHERE id = ? AND approval_id = ?")->execute([(int)$img_id, $approval_id]);
+                    $delete_approval_image_paths[] = $safe_image_path;
+                }
             }
         }
     }
@@ -363,6 +365,7 @@ try {
                 $new_filename = 'approval_' . $approval_id . '_' . $customer['id'] . '_' . time() . '_' . $key . '.' . $file_ext;
                 
                 if (move_uploaded_file($file_tmp, $upload_dir_approval_images . $new_filename)) {
+                    $new_approval_image_paths[] = $upload_dir_approval_images . $new_filename;
                     $image_insert_stmt->execute([$approval_id, 'uploads/order_approval_images/' . $new_filename, $filename, $file_type, $file_size, $key]);
                 }
             }
@@ -393,14 +396,13 @@ try {
             $destination_file = $destination_dir_base . $new_filename;
             
             if (file_exists($source_file) && rename($source_file, $destination_file)) {
+                $migrated_order_image_paths[] = ['source' => $source_file, 'destination' => $destination_file];
                 $order_image_stmt->execute([$order_id, $db_path_prefix . $new_filename, $image['image_name'], $image['image_type'], $image['image_size'], $image['display_order'], $user_id]);
                 $db->prepare("DELETE FROM order_approvals_images WHERE id = ?")->execute([$image['id']]);
             } else {
                 error_log("Approval Image Migration FAILED: Could not find or move file: " . $source_file);
-                // Even if move fails, delete the approval image record to keep database clean
-                $db->prepare("DELETE FROM order_approvals_images WHERE id = ?")->execute([$image['id']]);
-            }
-        }
+                throw new Exception('تعذر نقل إحدى صور الطلب؛ تم إلغاء الاعتماد للحفاظ على الملفات المرتبطة.');
+            }        }
     }
 
     // --- 10. CREATE INVOICE AND PAYMENT ---
@@ -418,9 +420,7 @@ try {
         // ======================= Payment Number Generation FIX ==========================
         // This payment number generation is self-contained and seems to be working,
         // so we'll keep it here, but simplify the logic slightly to remove race condition attempts.
-        $pay_num_query = $db->query("SELECT COALESCE(MAX(CAST(SUBSTRING(payment_number, 5) AS UNSIGNED)), 0) + 1 as next_num FROM customer_payments WHERE payment_number LIKE 'PAY-%'");
-        $next_payment_sequential_num = (int)$pay_num_query->fetchColumn();
-        $payment_number = 'PAY-' . str_pad($next_payment_sequential_num, 5, '0', STR_PAD_LEFT);
+        $payment_number = 'PAY-' . date('Ymd') . '-' . strtoupper(bin2hex(random_bytes(5)));
         // Removed the loop as generateOrderNumber is already ensuring uniqueness for orders,
         // and this one is less critical for a primary key conflict if it's based on MAX.
         // If PAY-NNNNN can genuinely collide often, consider a more robust unique ID method.
@@ -445,6 +445,10 @@ try {
             $new_payment_proof_path_for_order // Use the potentially updated path
         ]);
         $payment_id = $db->lastInsertId();
+        if ($final_data['payment_method'] === 'customer_card') {
+            $db->prepare('UPDATE customer_payments SET review_status = \'reviewed\', reviewed_by = ?, reviewed_at = NOW() WHERE id = ?')
+                ->execute([$user_id, $payment_id]);
+        }
 
         // NEW: Update Customer Card Balance and Log Transaction
         if ($final_data['payment_method'] === 'customer_card' && !empty($customer_card_id)) {
@@ -463,22 +467,15 @@ try {
                 $db->prepare("UPDATE customer_cards SET status = 'inactive' WHERE id = ?")->execute([$customer_card_id]);
             }
         }
-        // NEW: Update Bank/Cash Account Balance
-        elseif ($final_data['payment_method'] === 'transfer' && !empty($final_data['bank_account_id'])) {
-            $db->prepare("UPDATE bank_accounts SET current_balance = COALESCE(current_balance, 0) + ? WHERE id = ?")
-               ->execute([$final_data['paid_amount'], $final_data['bank_account_id']]);
-        } elseif ($final_data['payment_method'] === 'cash') {
-            // This assumes there's a specific bank_account entry for 'الصندوق' (Cash Register)
-            // It might be better to explicitly fetch its ID from a settings table if it's dynamic
-            $db->prepare("UPDATE bank_accounts SET current_balance = COALESCE(current_balance, 0) + ? WHERE bank_name = 'الصندوق'")
-               ->execute([$final_data['paid_amount']]);
-        }
-
         // --- UPDATE INVOICE PAID AMOUNT AND STATUS ---
         // Fetch current invoice total and update paid amount
-        $db->prepare("UPDATE customer_invoices SET paid_amount = paid_amount + ? WHERE id = ?")->execute([$final_data['paid_amount'], $invoice_id]);
-        $current_invoice_total = (float)$db->query("SELECT total_amount FROM customer_invoices WHERE id = $invoice_id")->fetchColumn();
-        $total_paid_on_invoice = (float)$db->query("SELECT paid_amount FROM customer_invoices WHERE id = $invoice_id")->fetchColumn();
+        $db->prepare("UPDATE customer_invoices SET paid_amount = (SELECT COALESCE(SUM(amount), 0) FROM customer_payments WHERE invoice_id = ?), remaining_amount = GREATEST(0, total_amount - (SELECT COALESCE(SUM(amount), 0) FROM customer_payments WHERE invoice_id = ?)), updated_at = NOW() WHERE id = ?")
+            ->execute([$invoice_id, $invoice_id, $invoice_id]);
+        $invoice_state = $db->prepare('SELECT total_amount, paid_amount FROM customer_invoices WHERE id = ?');
+        $invoice_state->execute([$invoice_id]);
+        $invoice_row = $invoice_state->fetch(PDO::FETCH_ASSOC);
+        $current_invoice_total = (float)$invoice_row['total_amount'];
+        $total_paid_on_invoice = (float)$invoice_row['paid_amount'];
         
         $new_invoice_status = 'pending';
         if ($total_paid_on_invoice >= $current_invoice_total - 0.01) { // Use a small tolerance for float comparison
@@ -500,13 +497,18 @@ try {
 
     if (empty($ar_account_id) || empty($sales_account_id)
         || ($total_discount_amount > 0 && empty($discount_account_id))
-        || ($final_data['shipping_cost'] > 0 && empty($shipping_account_id))) {
+        || ($final_data['shipping_cost'] > 0 && empty($shipping_account_id))
+        || ($final_data['paid_amount'] > 0 && $final_data['payment_method'] === 'customer_card' && empty($customer_deposit_liability_id))) {
         throw new Exception('إعدادات حسابات العملاء والمبيعات والخصومات والشحن غير مكتملة؛ لم تتم الموافقة على الطلب.');
+    }
+    if ($final_data['paid_amount'] > 0 && $final_data['payment_method'] === 'customer_card'
+        && get_account_type($db, (int)$customer_deposit_liability_id) !== 'liability') {
+        throw new Exception('حساب أرصدة العملاء المرتبطة بالبطاقات غير مضبوط كحساب التزام.');
     }
     {
         // Journal entry for the order itself (Revenue, AR, Discounts, Shipping)
         $order_entry_items = [
-            ['account_id' => $ar_account_id, 'type' => 'debit', 'amount' => $final_amount], 
+            ['account_id' => $ar_account_id, 'type' => 'debit', 'amount' => max(0, $final_amount - $final_data['paid_amount'])],
             ['account_id' => $sales_account_id, 'type' => 'credit', 'amount' => $subtotal_amount]
         ];
         if ($total_discount_amount > 0 && $discount_account_id) { $order_entry_items[] = ['account_id' => $discount_account_id, 'type' => 'debit', 'amount' => $total_discount_amount]; }
@@ -519,21 +521,32 @@ try {
         }
         
         create_journal_entry($db, date('Y-m-d'), "إيراد الطلب رقم " . $order_number, $order_entry_items, 'orders', $order_id, $user_id);
+        $db->prepare('UPDATE order_approvals SET final_order_id = ? WHERE id = ?')->execute([$order_id, $approval_id]);
+
+        if ($final_data['paid_amount'] > 0 && isset($payment_id)) {
+            $db->prepare('UPDATE customer_orders SET paid_amount = ? WHERE id = ?')->execute([$final_data['paid_amount'], $order_id]);
+        }
         
         // Journal entry for the initial payment, if any
         if ($final_data['paid_amount'] > 0 && isset($payment_id)) {
             $payment_receiving_account_id = null;
+            $payment_bank = null;
             if ($final_data['payment_method'] === 'transfer' && !empty($final_data['bank_account_id'])) {
-                $bank_stmt = $db->prepare("SELECT account_id FROM bank_accounts WHERE id = ?");
+                $bank_stmt = $db->prepare("SELECT id, account_id, currency, current_balance FROM bank_accounts WHERE id = ? AND is_active = 1 FOR UPDATE");
                 $bank_stmt->execute([$final_data['bank_account_id']]);
-                $payment_receiving_account_id = $bank_stmt->fetchColumn();
+                $payment_bank = $bank_stmt->fetch(PDO::FETCH_ASSOC);
+                if (!$payment_bank || strtoupper((string)$payment_bank['currency']) !== strtoupper((string)$approval['currency'])) {
+                    throw new Exception('حساب البنك المحدد غير نشط أو لا يطابق عملة الطلب.');
+                }
+                $payment_receiving_account_id = $payment_bank['account_id'];
             } elseif ($final_data['payment_method'] === 'cash') {
                 $payment_receiving_account_id = $cash_account_id;
             } elseif ($final_data['payment_method'] === 'customer_card') {
                 $payment_receiving_account_id = $customer_deposit_liability_id;
             }
 
-            if (!empty($payment_receiving_account_id)) {
+            if (!empty($payment_receiving_account_id) || ($final_data['payment_method'] === 'customer_card' && !empty($customer_deposit_liability_id))) {
+                if ($final_data['payment_method'] === 'customer_card') $payment_receiving_account_id = $customer_deposit_liability_id;
                 $payment_entry_items = [];
                 if ($final_data['payment_method'] === 'customer_card') {
                     // Debit: Customer Deposit Liability (reduces liability)
@@ -551,6 +564,23 @@ try {
                     ];
                 }
                 create_journal_entry($db, date('Y-m-d'), "تحصيل دفعة للطلب رقم " . $order_number . " (بطريقة " . $final_data['payment_method'] . ")", $payment_entry_items, 'payments', $payment_id, $user_id);
+                if ($payment_bank) {
+                    $balance_before = (float)$payment_bank['current_balance'];
+                    $db->prepare('UPDATE bank_accounts SET current_balance = current_balance + ? WHERE id = ?')
+                        ->execute([$final_data['paid_amount'], $payment_bank['id']]);
+                    $bank_balance = $db->prepare('SELECT current_balance FROM bank_accounts WHERE id = ?');
+                    $bank_balance->execute([$payment_bank['id']]);
+                    $balance_after = (float)$bank_balance->fetchColumn();
+                    $db->prepare("INSERT INTO bank_account_transactions (account_id, transaction_type, amount, balance_before, balance_after, description, created_by) VALUES (?, 'deposit', ?, ?, ?, ?, ?)")
+                        ->execute([$payment_bank['id'], $final_data['paid_amount'], $balance_before, $balance_after, 'دفعة أولية لطلب ' . $order_number, $user_id]);
+                } elseif ($final_data['payment_method'] === 'cash') {
+                    $cash_box = $db->prepare("SELECT id FROM bank_accounts WHERE bank_name = 'الصندوق' AND is_active = 1 ORDER BY id LIMIT 1 FOR UPDATE");
+                    $cash_box->execute();
+                    $cash_box_id = (int)$cash_box->fetchColumn();
+                    if ($cash_box_id > 0) $db->prepare('UPDATE bank_accounts SET current_balance = COALESCE(current_balance, 0) + ? WHERE id = ?')->execute([$final_data['paid_amount'], $cash_box_id]);
+                    $db->prepare("INSERT INTO cash_transactions (amount, type, description, created_by) VALUES (?, 'in', ?, ?)")
+                        ->execute([$final_data['paid_amount'], 'دفعة أولية لطلب ' . $order_number, $user_id]);
+                }
             } else {
                 throw new Exception('تعذر تحديد حساب استلام الدفعة؛ لم تتم الموافقة على الطلب.');
             }
@@ -558,7 +588,7 @@ try {
     }
     
     // --- 12. UPDATE APPROVAL & HISTORY ---
-    $db->prepare("UPDATE order_approvals SET status = 'approved', approved_by = ?, approved_at = NOW(), final_order_id = ?, notes = ?, admin_notes = ?, shipping_cost = ?, expected_delivery_date = ?, coupon_code = ?, paid_amount = ?, automatic_discount_percentage = ?, automatic_discount_amount = ?, coupon_discount_amount = ?, payment_proof_path = ? WHERE id = ?")->execute([
+    $db->prepare("UPDATE order_approvals SET status = 'approved', approved_by = ?, approved_at = NOW(), final_order_id = ?, notes = ?, admin_notes = ?, shipping_cost = ?, expected_delivery_date = ?, coupon_code = ?, paid_amount = ?, automatic_discount_percentage = ?, automatic_discount_amount = ?, coupon_discount_amount = ?, payment_proof_path = ? WHERE id = ? AND status = 'pending'")->execute([
         $user_id, 
         $order_id, 
         $final_data['notes'], 
@@ -614,6 +644,26 @@ try {
 
     // COMMIT
     if ($db->inTransaction()) { $db->commit(); }
+    if (!empty($delete_old_proof_after_commit) && is_file($delete_old_proof_after_commit)) {
+        $project_root = realpath(__DIR__ . '/../../..');
+        if ($project_root && str_starts_with($delete_old_proof_after_commit, $project_root . DIRECTORY_SEPARATOR)) {
+            @unlink($delete_old_proof_after_commit);
+        }
+    }
+    if (!empty($new_proof_absolute_path) && !empty($approval['payment_proof_path'])) {
+        $project_root = realpath(__DIR__ . '/../../..');
+        $old_proof = realpath('../../../' . $approval['payment_proof_path']);
+        if ($project_root && $old_proof && str_starts_with($old_proof, $project_root . DIRECTORY_SEPARATOR)) @unlink($old_proof);
+    }
+    foreach (($delete_approval_image_paths ?? []) as $path) {
+        if (is_file($path)) @unlink($path);
+    }
+    foreach ($migrated_order_image_paths as $migrated_image) {
+        if (!empty($migrated_image['source']) && !empty($migrated_image['destination'])
+            && is_file($migrated_image['destination']) && !file_exists($migrated_image['source'])) {
+            @unlink($migrated_image['source']);
+        }
+    }
 
     // Build WhatsApp message and redirect with WA send option (matching rejection flow)
     $currency_symbol = in_array(strtoupper((string)($approval['currency'] ?? 'YER')), ['YER', 'SAR'], true)
@@ -646,6 +696,30 @@ try {
 
 } catch (Exception $e) {
     if ($db->inTransaction()) { $db->rollBack(); }
+    if (!empty($new_proof_absolute_path) && is_file($new_proof_absolute_path)) {
+        $project_root = realpath(__DIR__ . '/../../..');
+        $uploaded_path = realpath($new_proof_absolute_path);
+        if ($project_root && $uploaded_path && str_starts_with($uploaded_path, $project_root . DIRECTORY_SEPARATOR)) @unlink($uploaded_path);
+    }
+    foreach ($new_approval_image_paths as $path) {
+        if (!is_file($path)) continue;
+        $project_root = realpath(__DIR__ . '/../../..');
+        $uploaded_path = realpath($path);
+        if ($project_root && $uploaded_path && str_starts_with($uploaded_path, $project_root . DIRECTORY_SEPARATOR)) @unlink($uploaded_path);
+    }
+    foreach ($migrated_order_image_paths as $migrated_image) {
+        $source = $migrated_image['source'] ?? '';
+        $destination = $migrated_image['destination'] ?? '';
+        if ($source === '' || $destination === '' || !is_file($destination)) continue;
+        $project_root = realpath(__DIR__ . '/../../..');
+        $source_real = realpath($source);
+        $destination_real = realpath($destination);
+        if ($project_root && $source_real && $destination_real
+            && str_starts_with($source_real, $project_root . DIRECTORY_SEPARATOR)
+            && str_starts_with($destination_real, $project_root . DIRECTORY_SEPARATOR)) {
+            @rename($destination_real, $source_real);
+        }
+    }
     error_log("Approval Error for ID $approval_id: " . $e->getMessage());
     $_SESSION['error_message'] = 'فشل إجراء الموافقة: ' . $e->getMessage();
     header('Location: ../view_approval.php?id=' . $approval_id);

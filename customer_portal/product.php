@@ -104,7 +104,9 @@ try {
     }
 
 } catch (PDOException $e) {
-    die("خطأ في قاعدة البيانات: " . $e->getMessage());
+    error_log('Customer portal product load failed for product ID ' . (int)$product_id . ': ' . $e->getMessage());
+    http_response_code(500);
+    die('<div class="p-10 text-center text-red-600 text-xl font-bold">تعذر تحميل بيانات المنتج حالياً. حاول مرة أخرى لاحقاً.</div>');
 }
 
 $base_price = (float)$product['price'];

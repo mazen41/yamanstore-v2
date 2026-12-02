@@ -19,7 +19,7 @@ $stmt = $db->prepare("
            COALESCE((SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = co.id), 0) AS piece_count
     FROM customer_orders co
     JOIN customers c ON c.id = co.customer_id
-    WHERE co.id IN ($placeholders) AND COALESCE(co.status, '') NOT IN ('cancelled', 'canceled')
+    WHERE co.id IN ($placeholders) AND LOWER(COALESCE(co.status, '')) NOT IN ('cancelled', 'canceled', 'rejected')
     ORDER BY co.order_number ASC
 ");
 $stmt->execute($ids);
