@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from shein_cart_parser import extract_quantity, split_attributes
+from shein_cart_parser import extract_cart_display_metadata, extract_quantity, split_attributes
 
 
 class SheinCartParserTest(unittest.TestCase):
@@ -27,6 +27,24 @@ class SheinCartParserTest(unittest.TestCase):
         self.assertEqual(
             split_attributes("أزرق / L / تفاصيل إضافية"),
             {"color": "أزرق", "size": "L", "details": "أزرق / L / تفاصيل إضافية"},
+        )
+
+    def test_shein_display_metadata_uses_only_visible_api_fields(self):
+        self.assertEqual(
+            extract_cart_display_metadata({
+                "storeName": "MAYBEESALE",
+                "actTag": {"actionDataTagShow": "1", "tagName": "أقل من 85% مدفوع"},
+                "productTips": [{"text": "ينفد قريباً"}],
+            }),
+            {"seller_name": "MAYBEESALE", "short_note": "أقل من 85% مدفوع · ينفد قريباً"},
+        )
+        self.assertEqual(
+            extract_cart_display_metadata({
+                "store_code": "1860200689",
+                "actTag": {"actionDataTagShow": "0", "tagName": "hidden tag"},
+                "soldOutStatus": False,
+            }),
+            {"seller_name": None, "short_note": None},
         )
 
 

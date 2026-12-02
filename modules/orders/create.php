@@ -195,6 +195,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 'color' => (string)($item['color'] ?? ''),
                 'size' => (string)($item['size'] ?? ''),
                 'details' => (string)($item['attributes'] ?? ''),
+                'seller_name' => (string)($item['seller_name'] ?? ''),
+                'short_note' => (string)($item['short_note'] ?? ''),
             ];
         }, $cart_import['items']);
     }
@@ -522,8 +524,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             if (!empty($shein_items)) {
                 $shein_item_stmt = $db->prepare("
                     INSERT INTO order_items (
-                        order_id, product_name, shein_product_id, shein_sku, shein_image_url, shein_color, shein_size, shein_details, unit_price_sar, shein_imported_unit_price_sar, shein_original_unit_price_sar, status, quantity, unit_price, total_price, notes, product_link, product_status
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)
+                        order_id, product_name, shein_product_id, shein_sku, shein_image_url, shein_color, shein_size, shein_details, shein_store_name, shein_short_note, unit_price_sar, shein_imported_unit_price_sar, shein_original_unit_price_sar, status, quantity, unit_price, total_price, notes, product_link, product_status
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)
                 ");
 
                 foreach ($shein_items as $index => $shein_item) {
@@ -536,6 +538,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                         $shein_item_stmt->execute([
                             $order_id,
                             $fallback_name,
+                            null,
+                            null,
                             null,
                             null,
                             null,
@@ -584,6 +588,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                         $cart_import ? ($shein_item['color'] !== '' ? $shein_item['color'] : null) : null,
                         $cart_import ? ($shein_item['size'] !== '' ? $shein_item['size'] : null) : null,
                         $cart_import ? ($shein_item['details'] !== '' ? $shein_item['details'] : null) : null,
+                        $cart_import ? ($shein_item['seller_name'] !== '' ? mb_substr($shein_item['seller_name'], 0, 255, 'UTF-8') : null) : null,
+                        $cart_import ? ($shein_item['short_note'] !== '' ? mb_substr($shein_item['short_note'], 0, 255, 'UTF-8') : null) : null,
                         $cart_import ? $shein_item['price_sar'] : null,
                         $cart_import ? $shein_item['imported_price_sar'] : null,
                         $cart_import ? $shein_item['original_price_sar'] : null,

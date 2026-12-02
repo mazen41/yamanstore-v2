@@ -300,8 +300,8 @@ try {
     $shein_item_stmt = $db->prepare("
         INSERT INTO order_items (
             order_id, product_name, shein_sku, shein_image_url, shein_color, shein_size,
-            shein_details, unit_price_sar, shein_imported_unit_price_sar, shein_original_unit_price_sar, quantity, unit_price, total_price, notes, product_link, product_status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'available')
+            shein_details, shein_store_name, shein_short_note, unit_price_sar, shein_imported_unit_price_sar, shein_original_unit_price_sar, quantity, unit_price, total_price, notes, product_link, product_status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'available')
     ");
 
     foreach ($final_data['items'] as $key => $item_data) {
@@ -328,6 +328,8 @@ try {
                 $storedItem['shein_color'] ?: null,
                 $storedItem['shein_size'] ?: null,
                 $storedItem['shein_details'] ?: null,
+                $storedItem['shein_store_name'] ?: null,
+                $storedItem['shein_short_note'] ?: null,
                 $storedItem['unit_price_sar'] ?? null,
                 $storedItem['shein_imported_unit_price_sar'] ?? $storedItem['unit_price_sar'] ?? null,
                 $storedItem['shein_original_unit_price_sar'] ?? null,

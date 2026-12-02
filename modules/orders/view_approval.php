@@ -15,6 +15,7 @@ require_once '../../includes/csrf.php';
 require_once '../../includes/accounting_functions.php';
 require_once '../../includes/auto_generate_helpers.php';
 require_once '../../includes/status_helpers.php'; // Added for getOrderStatusBadge
+require_once '../../includes/shein_cart_item_view.php';
 
 if (!canOpenOrderApprovalDetail($_SESSION['user_id'])) {
     $_SESSION['error_message'] = 'ليس لديك صلاحية لتعديل/الموافقة على الطلبات.';
@@ -52,6 +53,8 @@ if (!$approval || $approval['status'] !== 'pending') {
 $items_stmt = $db->prepare("SELECT * FROM order_approval_items WHERE approval_id = ?");
 $items_stmt->execute([$approval_id]);
 $items = $items_stmt->fetchAll(PDO::FETCH_ASSOC);
+$isSheinApproval = ($approval['shein_exchange_rate_sar_yer'] ?? null) !== null
+    || (bool)array_filter($items, static fn($item) => !empty($item['shein_sku']));
 
 if (empty($items)) {
     $items[] = ['product_link' => '', 'additional_link' => '', 'item_count' => 1, 'total' => 0, 'notes' => ''];
@@ -254,6 +257,46 @@ include '../../includes/header.php';
                         </div>
                         <div id="itemsContainer" class="space-y-4">
                             <?php foreach($items as $i => $item): ?>
+                            <?php if ($isSheinApproval && !empty($item['shein_sku'])): ?>
+                            <?php
+                                $reviewImage = (string)($item['shein_image_url'] ?? '');
+                                $reviewImageHost = strtolower((string)parse_url($reviewImage, PHP_URL_HOST));
+                                $reviewImageOk = parse_url($reviewImage, PHP_URL_SCHEME) === 'https' && in_array($reviewImageHost, ['img.ltwebstatic.com', 'img.shein.com'], true);
+                                $reviewCurrentSar = (float)($item['unit_price_sar'] ?? 0);
+                                $reviewOriginalSar = (float)($item['shein_original_unit_price_sar'] ?? $reviewCurrentSar);
+                                $reviewDiscount = yaman_shein_card_discount_percent($reviewCurrentSar, $reviewOriginalSar);
+                                $reviewQuantity = max(1, (int)($item['item_count'] ?? 1));
+                            ?>
+                            <div class="item-row" data-index="<?php echo $i; ?>">
+                                <input type="hidden" name="items[<?php echo $i; ?>][product_link]" value="<?php echo htmlspecialchars($item['product_link'] ?? '', ENT_QUOTES, 'UTF-8'); ?>">
+                                <article class="shein-cart-card">
+                                    <?php if ($reviewImageOk): ?><img class="shein-cart-image" src="<?php echo htmlspecialchars($reviewImage, ENT_QUOTES, 'UTF-8'); ?>" alt="<?php echo htmlspecialchars($item['shein_product_name'] ?? '', ENT_QUOTES, 'UTF-8'); ?>" loading="lazy"><?php endif; ?>
+                                    <div class="shein-cart-content">
+                                        <h4 class="shein-cart-title" title="<?php echo htmlspecialchars($item['shein_product_name'] ?? '', ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($item['shein_product_name'] ?? ''); ?></h4>
+                                        <?php if (!empty($item['shein_store_name'])): ?><div class="shein-cart-seller"><?php echo htmlspecialchars($item['shein_store_name']); ?></div><?php endif; ?>
+                                        <?php $reviewVariant = trim((string)($item['shein_details'] ?? '')); if ($reviewVariant === '') $reviewVariant = trim(implode(' / ', array_filter([$item['shein_color'] ?? '', $item['shein_size'] ?? '']))); ?>
+                                        <?php if ($reviewVariant !== ''): ?><div class="shein-cart-variant"><?php echo htmlspecialchars($reviewVariant); ?></div><?php endif; ?>
+                                        <?php if (!empty($item['shein_short_note'])): ?><div class="shein-cart-note"><?php echo htmlspecialchars($item['shein_short_note']); ?></div><?php endif; ?>
+                                        <div class="shein-cart-price-line">
+                                            <strong class="shein-cart-current-price"><?php echo number_format($reviewCurrentSar, 2, '.', ','); ?> <span>SAR</span></strong>
+                                            <?php if ($reviewOriginalSar > $reviewCurrentSar): ?><s class="shein-cart-original-price"><?php echo number_format($reviewOriginalSar, 2, '.', ','); ?> SAR</s><span class="shein-cart-discount">−<?php echo $reviewDiscount; ?>%</span><?php endif; ?>
+                                        </div>
+                                        <label class="shein-cart-yer-line">الإجمالي YER
+                                            <input type="number" name="items[<?php echo $i; ?>][total]" value="<?php echo number_format((float)($item['total'] ?? 0), 2, '.', ''); ?>" min="0" step="0.01" class="item-total-input shein-review-line-total">
+                                        </label>
+                                        <div class="shein-cart-quantity-selector">
+                                            <button type="button" class="shein-review-quantity-step" data-delta="-1" aria-label="تقليل الكمية">−</button>
+                                            <input type="number" name="items[<?php echo $i; ?>][item_count]" value="<?php echo $reviewQuantity; ?>" min="1" max="10000" class="item-quantity shein-review-quantity" aria-label="الكمية" oninput="updateTotals()">
+                                            <button type="button" class="shein-review-quantity-step" data-delta="1" aria-label="زيادة الكمية">+</button>
+                                        </div>
+                                        <details class="shein-cart-secondary-fields"><summary>حقول المراجعة</summary>
+                                            <input type="text" name="items[<?php echo $i; ?>][additional_link]" value="<?php echo htmlspecialchars($item['additional_link'] ?? '', ENT_QUOTES, 'UTF-8'); ?>" class="modern-input" placeholder="رابط إضافي">
+                                            <textarea name="items[<?php echo $i; ?>][notes]" rows="2" class="modern-input" placeholder="ملاحظات المراجعة"><?php echo htmlspecialchars($item['notes'] ?? ''); ?></textarea>
+                                        </details>
+                                    </div>
+                                </article>
+                            </div>
+                            <?php else: ?>
                             <div class="item-card item-row" data-index="<?php echo $i; ?>">
                                 <div class="item-card-header">
                                     <h4 class="item-number">المنتج #<span><?php echo $i + 1; ?></span></h4>
@@ -300,6 +343,7 @@ include '../../includes/header.php';
                                     </div>
                                 </div>
                             </div>
+                            <?php endif; ?>
                             <?php endforeach; ?>
                         </div>
 
@@ -632,6 +676,21 @@ include '../../includes/header.php';
         document.getElementById('paidAmountDisplay').textContent = paidAmount.toFixed(2);
         document.getElementById('finalTotalDisplay').textContent = finalAmountAfterPaid.toFixed(2);
     }
+
+    document.getElementById('itemsContainer')?.addEventListener('click', event => {
+        const button = event.target.closest('.shein-review-quantity-step');
+        if (!button) return;
+        const row = button.closest('.item-row');
+        const quantityInput = row?.querySelector('.shein-review-quantity');
+        const totalInput = row?.querySelector('.shein-review-line-total');
+        if (!quantityInput || !totalInput) return;
+        const previousQuantity = Math.max(1, parseInt(quantityInput.value, 10) || 1);
+        const nextQuantity = Math.max(1, Math.min(10000, previousQuantity + Number(button.dataset.delta || 0)));
+        const unitTotal = (parseFloat(totalInput.value) || 0) / previousQuantity;
+        quantityInput.value = String(nextQuantity);
+        totalInput.value = (Math.round(unitTotal * nextQuantity * 100) / 100).toFixed(2);
+        updateTotals();
+    });
 
     function previewNewImages(input) {
         const container = document.getElementById('newImagePreviewContainer');
