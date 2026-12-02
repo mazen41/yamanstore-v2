@@ -131,6 +131,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $can_add) {
         $error_message = 'الرجاء ملء الحقول الأساسية المطلوبة للمنتج.';
     } elseif (!is_numeric($price) || (trim((string)$discount_price) !== '' && !is_numeric($discount_price)) || !is_numeric($purchase_amount) || !is_numeric($product_quantity)) {
         $error_message = 'السعر وسعر الخصم ومبلغ الشراء وكمية المنتج يجب أن تكون أرقامًا.';
+    } elseif (trim((string)$discount_price) !== '' && (float)$discount_price > (float)$price) {
+        $error_message = 'سعر الخصم يجب أن يكون أقل من أو يساوي السعر الأساسي.';
     } elseif ($product_type === 'mandub' && empty($mandub_name)) {
         $error_message = 'الرجاء إدخال اسم المندوب لنوع المنتج "مندوب".';
     } else {
@@ -254,7 +256,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $can_add) {
                 unset($uploaded_image_urls_for_repopulate[$key]); 
             }
             if (empty($error_message)) { 
-                $error_message = 'حدث خطأ أثناء إضافة المنتج: ' . $e->getMessage();
+                if ($e instanceof PDOException && (string)$e->getCode() === '23000' && stripos($e->getMessage(), 'Duplicate entry') !== false) {
+                $error_message = stripos($e->getMessage(), 'sku') !== false
+                    ? 'رمز المنتج (SKU) مستخدم بالفعل لمنتج آخر. اختر رمزًا مختلفًا.'
+                    : 'توجد بيانات مكررة تمنع الحفظ. راجع الاسم والرمز.';
+            } else {
+                $error_message = 'حدث خطأ أثناء إضافة المنتج. راجع البيانات وحاول مرة أخرى.';
+                error_log('Product add failed: ' . $e->getMessage());
+            }
             }
         }
     }

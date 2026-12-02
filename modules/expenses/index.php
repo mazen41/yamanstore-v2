@@ -10,7 +10,8 @@ if (!isset($_SESSION['user_id'])) {
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/csrf.php';
-if (!hasPermission($_SESSION['user_id'], 'expenses', 'view')) {
+$canManageExpenseStatus = hasPermission($_SESSION['user_id'], 'expenses', 'edit') || isUserAdmin($_SESSION['user_id'], $db);
+if (!hasPermission($_SESSION['user_id'], 'expenses', 'view') && !isUserAdmin($_SESSION['user_id'], $db)) {
     http_response_code(403);
     exit('ليس لديك صلاحية لعرض المصروفات.');
 }
@@ -304,7 +305,7 @@ include '../../includes/header.php';
                                                 echo $status_classes[$expense['status']] ?? 'border-gray-300';
                                             ?>" 
                                             data-expense-id="<?php echo $expense['id']; ?>"
-                                            <?php echo $expense['status'] === 'approved' ? 'disabled' : ''; ?>
+                                            <?php echo ($expense['status'] === 'approved' || !$canManageExpenseStatus) ? 'disabled' : ''; ?>
                                         >
                                             <option value="pending" <?php echo $expense['status'] == 'pending' ? 'selected' : ''; ?>>قيد الانتظار</option>
                                             <option value="approved" <?php echo $expense['status'] == 'approved' ? 'selected' : ''; ?>>معتمد</option>

@@ -63,6 +63,7 @@ try {
         $today_orders = $db->query("
             SELECT COUNT(*) FROM customer_orders
             WHERE DATE(created_at) = CURDATE()
+            AND LOWER(COALESCE(status,'')) NOT IN ('cancelled','canceled','rejected')
         ")->fetchColumn();
 
         // Pending orders (new, pending, processing)

@@ -1211,7 +1211,7 @@ include '../../includes/header.php';
         container.innerHTML = '';
         for (let i = 0; i < count; i++) {
             const data = (sheinImportedProducts ? sheinImportedProducts[i] : null) || existing[i] || {};
-            const fetched = data.name !== '';
+            const fetched = !!(sheinImportedProducts && data.name);
 
             const group = document.createElement('div');
             group.className = 'border border-gray-200 rounded-lg p-3 bg-gray-50';

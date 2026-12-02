@@ -10,7 +10,7 @@ require_once '../../includes/csrf.php';
 require_once '../../includes/accounting_functions.php';
 require_once '../../includes/account_helpers.php';
 yaman_csrf_require_post();
-if (!hasPermission($_SESSION['user_id'], 'expenses', 'edit')) {
+if (!hasPermission($_SESSION['user_id'], 'expenses', 'edit') && !isUserAdmin($_SESSION['user_id'], $db)) {
     http_response_code(403); echo json_encode(['success' => false, 'message' => 'ليس لديك صلاحية تعديل المصروفات.']); exit();
 }
 yaman_setup_gate_response($db, true);

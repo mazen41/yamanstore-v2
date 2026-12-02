@@ -24,6 +24,13 @@ $customer_id = $customer['id'];
 $customer_name = $customer['name'];
 $customer_city_name = $customer['city_name'];
 $customer_currency = $customer['currency'] ?? 'YER';
+$cart_tax_rate = 0.0;
+try {
+    $cart_tax_rate_stmt = $db->query("SELECT setting_value FROM system_settings WHERE setting_key = 'tax_rate' LIMIT 1");
+    $cart_tax_rate = max(0.0, min(100.0, (float)$cart_tax_rate_stmt->fetchColumn()));
+} catch (Throwable $e) {
+    error_log('Customer cart tax-rate lookup failed: ' . $e->getMessage());
+}
 
 // 2. Fetch Necessary Data
 $categories_flat = [];
@@ -462,9 +469,10 @@ foreach ($products as $key => $product) {
         <div id="cart-items-container" class="flex-grow overflow-y-auto p-4 space-y-3 bg-gray-50/60"></div>
         <div class="p-5 bg-white border-t border-gray-100">
             <div class="space-y-2 mb-4 text-sm font-semibold">
-                <div class="flex justify-between text-gray-500"><span>المجموع الفرعي</span><span id="cart-subtotal" class="text-gray-800">0 <?php echo $customer_currency; ?></span></div>
+                <div class="flex justify-between text-gray-500"><span>المجموع الفرعي</span><span id="cart-subtotal" class="text-gray-800">0.00 <?php echo $customer_currency; ?></span></div>
                 
-                <div class="flex justify-between text-gray-500 pb-3 border-b border-dashed border-gray-200"><span>رسوم التوصيل</span><span class="text-[#C7A46D]"><?php echo formatPrice($shipping_cost); ?> <?php echo $customer_currency; ?></span></div>
+                <div class="flex justify-between text-gray-500 pb-3 border-b border-dashed border-gray-200"><span>رسوم التوصيل</span><span class="text-[#C7A46D]"><?php echo number_format((float)$shipping_cost, 2, '.', ','); ?> <?php echo $customer_currency; ?></span></div>
+                <div class="flex justify-between text-amber-700"><span>ضريبة القيمة المضافة التقديرية (<?php echo number_format($cart_tax_rate, 2); ?>%)</span><span id="cart-tax">0.00 <?php echo $customer_currency; ?></span></div>
                 
                 <!-- Final Total: two modes -->
                 <div class="flex justify-between items-end pt-1">
@@ -505,6 +513,7 @@ foreach ($products as $key => $product) {
         const ALL_ATTRIBUTES        = <?php echo json_encode($attributes); ?>;
         const ALL_ATTRIBUTE_VALUES  = <?php echo json_encode($attribute_values_flat); ?>;
         const SHIPPING_COST         = <?php echo (float)$shipping_cost; ?>;
+        const CART_TAX_RATE         = <?php echo json_encode($cart_tax_rate); ?>;
         const productImagesMap      = <?php echo json_encode($product_images); ?>;
         const CURRENCY              = "<?php echo $customer_currency; ?>";
         const CUSTOMER_ID           = <?php echo (int)$customer_id; ?>;
@@ -729,6 +738,9 @@ foreach ($products as $key => $product) {
             return number.toLocaleString('en-US');
         }
         function fmt(number) { return formatPrice(number); }
+        function fmtCurrencyExact(number) {
+            return (Number(number) || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+        }
 
         function openProductModal(productId) {
             const product = ALL_PRODUCTS.find(p => p.id == productId);
@@ -1157,7 +1169,8 @@ foreach ($products as $key => $product) {
 
             if (cart.length === 0) {
                 container.innerHTML = `<div class="h-full flex flex-col items-center justify-center text-gray-400 mt-16"><div class="w-20 h-20 bg-gray-100 rounded-full flex items-center justify-center mb-4"><i class="fas fa-shopping-bag text-3xl text-gray-300"></i></div><p class="font-bold text-gray-500">السلة فارغة</p></div>`;
-                badge.innerText = '0'; headerCount.innerText = '0'; subtotalEl.innerText = `0 ${CURRENCY}`;
+                badge.innerText = '0'; headerCount.innerText = '0'; subtotalEl.innerText = `0.00 ${CURRENCY}`;
+                document.getElementById('cart-tax').innerText = `0.00 ${CURRENCY}`;
                 withDiscountBox.classList.add('hidden');
                 noDiscountBox.classList.remove('hidden');
                 totalPlainEl.innerText = '0';
@@ -1209,7 +1222,7 @@ foreach ($products as $key => $product) {
                             ${discountHtml}
 
                             <div class="flex items-center justify-between mt-auto pt-2">
-                                <span class="text-sm font-black text-gray-900">${fmt(item.price)} <span class="text-[9px] text-gray-400">${CURRENCY}</span></span>
+                                <span class="text-sm font-black text-gray-900">${fmtCurrencyExact(item.price)} <span class="text-[9px] text-gray-400">${CURRENCY}</span></span>
                                 <div class="flex items-center border border-gray-200 rounded-xl overflow-hidden h-7">
                                     <button onclick="updateCartQty('${item.cartKey}',-1)" class="w-7 h-full flex items-center justify-center text-gray-500 hover:bg-gray-100 transition text-xs">−</button>
                                     <span class="w-6 text-center text-xs font-bold text-gray-800">${item.qty}</span>
@@ -1223,22 +1236,26 @@ foreach ($products as $key => $product) {
             const totalDiscountAmount = sumOfOriginalPrices - sumOfFinalPrices;
             // Pre-discount total = original subtotal + shipping (what would be paid without any discount)
             const preDiscountTotal = sumOfOriginalPrices + SHIPPING_COST;
-            const finalTotal = sumOfFinalPrices + SHIPPING_COST;
+            const taxableTotal = Math.max(0, sumOfFinalPrices + SHIPPING_COST);
+            const cartTax = Math.round(taxableTotal * CART_TAX_RATE) / 100;
+            const finalTotal = taxableTotal + cartTax;
+            document.getElementById('cart-tax').innerText = `${fmtCurrencyExact(cartTax)} ${CURRENCY}`;
 
             badge.innerText = totalQty; headerCount.innerText = totalQty;
-            subtotalEl.innerText = `${fmt(sumOfOriginalPrices)} ${CURRENCY}`; 
+            subtotalEl.innerText = `${fmtCurrencyExact(sumOfOriginalPrices)} ${CURRENCY}`;
 
             // Toggle between the two total display modes
             if (totalDiscountAmount > 0.01) { 
                 withDiscountBox.classList.remove('hidden');
                 noDiscountBox.classList.add('hidden');
-                preDiscountTotalEl.innerText = fmt(preDiscountTotal);
-                discountInlineEl.innerText = fmt(totalDiscountAmount);
-                totalEl.innerText = fmt(finalTotal);
+                const preDiscountTax = Math.round(Math.max(0, preDiscountTotal) * CART_TAX_RATE) / 100;
+                preDiscountTotalEl.innerText = fmtCurrencyExact(preDiscountTotal + preDiscountTax);
+                discountInlineEl.innerText = fmtCurrencyExact(totalDiscountAmount + (preDiscountTax - cartTax));
+                totalEl.innerText = fmtCurrencyExact(finalTotal);
             } else { 
                 withDiscountBox.classList.add('hidden');
                 noDiscountBox.classList.remove('hidden');
-                totalPlainEl.innerText = fmt(finalTotal);
+                totalPlainEl.innerText = fmtCurrencyExact(finalTotal);
             }
         }
 

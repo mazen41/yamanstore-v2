@@ -503,6 +503,28 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                 }
             }
 
+            // Item-level changes (name, quantity, line total) so the log never says "no changes" when items changed
+            foreach ($posted_items as $pi) {
+                $pi_id = intval($pi['id'] ?? 0);
+                if ($pi_id > 0 && isset($existing_items_map[$pi_id])) {
+                    $oi = $existing_items_map[$pi_id];
+                    $oi_name = (string)($oi['product_name'] ?? '');
+                    $pi_name = trim((string)($pi['name'] ?? ''));
+                    $pi_qty = intval($pi['quantity'] ?? 0);
+                    $pi_total = floatval($pi['total'] ?? 0);
+                    $oi_total = floatval($oi['total_price'] ?? 0);
+                    if ($pi_name !== '' && $pi_name !== trim($oi_name)) {
+                        $change_descriptions[] = "تم تغيير اسم المنتج من \"{$oi_name}\" إلى \"{$pi_name}\".";
+                    }
+                    if ($pi_qty !== intval($oi['quantity'] ?? 0)) {
+                        $change_descriptions[] = "تم تغيير كمية \"{$oi_name}\" من " . intval($oi['quantity'] ?? 0) . " إلى {$pi_qty}.";
+                    }
+                    if (abs($pi_total - $oi_total) > 0.001) {
+                        $change_descriptions[] = "تم تغيير سعر \"{$oi_name}\" من " . number_format($oi_total, 2) . " ريال إلى " . number_format($pi_total, 2) . " ريال.";
+                    }
+                }
+            }
+
             // Financial / admin changes
             if (abs(floatval($order['shipping_cost']) - $shipping_cost) > 0.001) {
                 $change_descriptions[] = "تم تغيير تكلفة الشحن من " . number_format(floatval($order['shipping_cost']), 2) . " ريال إلى " . number_format($shipping_cost, 2) . " ريال.";
@@ -672,7 +694,7 @@ include '../../includes/header.php';
                                             <input type="number" name="items[<?php echo $index; ?>][quantity]" value="<?php echo $item['quantity'] ?? 1; ?>" min="1" class="form-input text-center item-quantity text-sm">
                                         </td>
                                         <td class="p-2">
-                                            <input type="number" name="items[<?php echo $index; ?>][total]" value="<?php echo number_format(floatval($item['total_price'] ?? 0), 2, '.', ''); ?>" step="0.01" class="form-input text-center dir-ltr item-total text-sm">
+                                            <input type="number" name="items[<?php echo $index; ?>][total]" value="<?php echo number_format(floatval($item['total_price'] ?? 0) ?: (floatval($item['unit_price'] ?? 0) * max(1, intval($item['quantity'] ?? 1))), 2, '.', ''); ?>" step="0.01" class="form-input text-center dir-ltr item-total text-sm">
                                         </td>
                                         <td class="p-2">
                                             <input type="text" name="items[<?php echo $index; ?>][sku]" value="<?php echo htmlspecialchars($item['shein_sku'] ?? ''); ?>" class="form-input text-sm dir-ltr" placeholder="SKU" autocomplete="off" spellcheck="false">

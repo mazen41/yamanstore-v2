@@ -741,8 +741,8 @@ include '../../includes/header.php';
                                     <?php echo !empty($order['manager_notes']) ? htmlspecialchars((string)$order['manager_notes'], ENT_QUOTES, 'UTF-8') : '<span style="color: #9ca3af;">-</span>'; ?>
                                 </td>
                                 <td><span style="background: #eff6ff; color: #1d4ed8; padding: 4px 10px; border-radius: 20px; font-size: 11px;"><?php echo htmlspecialchars($order['currency']); ?></span></td>
-                                <td style="color: #3b82f6;"><strong><?php echo number_format($order['subtotal_amount'], 0); ?></strong></td>
-                                <td style="color: #f59e0b; font-weight: 600;"><?php echo number_format($order['discount_amount'], 0); ?></td>
+                                <td style="color: #3b82f6;"><strong><?php echo number_format($order['subtotal_amount'], 2, '.', ','); ?></strong></td>
+                                <td style="color: #f59e0b; font-weight: 600;"><?php echo number_format($order['discount_amount'], 2, '.', ','); ?></td>
                                 <td style="color: #d97706; font-weight: 600; text-align: center;">
                                     <?php
                                     $discount_percentage = floatval($order['display_discount_percentage'] ?? 0);
@@ -756,10 +756,10 @@ include '../../includes/header.php';
                                     }
                                     ?>
                                 </td>
-                                <td style="color: #dc2626; font-weight: 700;"><?php echo number_format($order['damaged_amount'], 0); ?></td> <!-- New column display -->
-                                <td style="color: #059669; font-weight: 700;"><?php echo number_format($order['final_amount'], 0); ?></td>
-                                <td style="color: #10b981;"><?php echo number_format($order['paid_amount'], 0); ?></td>
-                                <td style="color: <?php echo ($remaining_amount > 0.01) ? '#ef4444' : '#6b7280'; ?>;"><?php echo number_format($remaining_amount, 0); ?></td>
+                                <td style="color: #dc2626; font-weight: 700;"><?php echo number_format($order['damaged_amount'], 2, '.', ','); ?></td>
+                                <td style="color: #059669; font-weight: 700;"><?php echo number_format($order['final_amount'], 2, '.', ','); ?></td>
+                                <td style="color: #10b981;"><?php echo number_format($order['paid_amount'], 2, '.', ','); ?></td>
+                                <td style="color: <?php echo ($remaining_amount > 0.01) ? '#ef4444' : '#6b7280'; ?>;"><?php echo number_format($remaining_amount, 2, '.', ','); ?></td>
                                 <td>
                                     <?php if (!empty($order['invoice_data'])): $invoices = explode(';', $order['invoice_data']);
                                         foreach ($invoices as $invoice_str): list($invoice_id, $invoice_number) = explode(':', $invoice_str, 2); ?>
@@ -806,13 +806,13 @@ include '../../includes/header.php';
                             <td colspan="4" style="text-align: right; padding: 12px;"><i class="fas fa-calculator"></i> إجمالي الصفحة (<?php echo $page_totals['total_count']; ?>)</td>
                             <td><?php echo number_format($page_totals['total_quantity_sum'], 0); ?></td>
                             <td colspan="7"></td>
-                            <td style="color: #3b82f6;"><?php echo number_format($page_totals['total_subtotal_sum'], 0); ?></td>
-                            <td style="color: #f59e0b;"><?php echo number_format($page_totals['total_discount_sum'], 0); ?></td>
+                            <td style="color: #3b82f6;"><?php echo number_format($page_totals['total_subtotal_sum'], 2, '.', ','); ?></td>
+                            <td style="color: #f59e0b;"><?php echo number_format($page_totals['total_discount_sum'], 2, '.', ','); ?></td>
                             <td></td>
-                            <td style="color: #ef4444;"><?php echo number_format($page_totals['total_damaged_sum'], 0); ?></td>
-                            <td style="color: #059669;"><?php echo number_format($page_totals['total_amount_sum'], 0); ?></td>
-                            <td style="color: #10b981;"><?php echo number_format($page_totals['total_paid_sum'], 0); ?></td>
-                            <td style="color: #ef4444;"><?php echo number_format($page_totals['total_remaining_sum'], 0); ?></td>
+                            <td style="color: #ef4444;"><?php echo number_format($page_totals['total_damaged_sum'], 2, '.', ','); ?></td>
+                            <td style="color: #059669;"><?php echo number_format($page_totals['total_amount_sum'], 2, '.', ','); ?></td>
+                            <td style="color: #10b981;"><?php echo number_format($page_totals['total_paid_sum'], 2, '.', ','); ?></td>
+                            <td style="color: #ef4444;"><?php echo number_format($page_totals['total_remaining_sum'], 2, '.', ','); ?></td>
                             <td colspan="3"></td>
                         </tr>
                     </tfoot>

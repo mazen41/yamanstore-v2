@@ -216,7 +216,7 @@ include '../../includes/header.php';
                     <tr class="hover:bg-gray-50">
                         <td class="px-6 py-4 font-bold">#<?php echo $entry['id']; ?></td>
                         <td class="px-6 py-4"><?php echo $entry['entry_date']; ?></td>
-                        <td class="px-6 py-4"><?php echo htmlspecialchars($entry['description']); ?></td>
+                        <td class="px-6 py-4"><?php echo htmlspecialchars($entry['description']); ?> <a href="../reports/journal_entry_view.php?id=<?php echo (int)$entry['id']; ?>" class="mr-2 text-indigo-600 hover:underline text-sm">عرض</a></td>
                         <td class="px-6 py-4 text-sm text-gray-600">
                             <?php 
                                 echo $entry['source_module'] === 'manual' ? 'يدوي' : htmlspecialchars($entry['source_module']) . ' #' . $entry['source_id'];

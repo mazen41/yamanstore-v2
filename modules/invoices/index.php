@@ -61,10 +61,14 @@ if ($search) {
 }
 
 // Get total count for pagination
-$count_query = str_replace("SELECT i.*, c.name as customer_name, c.customer_code, c.mobile_number, c.whatsapp_number", "SELECT COUNT(*) as total", $query);
+$count_query = preg_replace('/^SELECT .*? FROM customer_invoices i/s', 'SELECT COUNT(*) as total FROM customer_invoices i', $query, 1);
+if (!is_string($count_query)) {
+    throw new RuntimeException('تعذر إنشاء استعلام عدّ الفواتير.');
+}
 $stmt = $db->prepare($count_query);
 $stmt->execute($params);
-$total_records = $stmt->fetch(PDO::FETCH_ASSOC)['total'];
+$count_row = $stmt->fetch(PDO::FETCH_ASSOC) ?: [];
+$total_records = (int)($count_row['total'] ?? 0);
 $total_pages = ceil($total_records / $records_per_page);
 
 // Add sorting and pagination to the main query
@@ -223,7 +227,7 @@ include '../../includes/header.php';
                     </div>
                     <div class="mr-4">
                         <h2 class="text-gray-600 text-sm">الفواتير المرسلة</h2>
-                        <p class="text-2xl font-bold text-gray-900"><?php echo number_format($stats['sent_count'], 0, '', ''); ?></p>
+                        <p class="text-2xl font-bold text-gray-900"><?php echo number_format($stats['sent_count'] ?? 0, 0, '', ''); ?></p>
                     </div>
                 </div>
             </div>
@@ -235,7 +239,7 @@ include '../../includes/header.php';
                     </div>
                     <div class="mr-4">
                         <h2 class="text-gray-600 text-sm">المسودات</h2>
-                        <p class="text-2xl font-bold text-gray-900"><?php echo number_format($stats['draft_count'], 0, '', ''); ?></p>
+                        <p class="text-2xl font-bold text-gray-900"><?php echo number_format($stats['draft_count'] ?? 0, 0, '', ''); ?></p>
                     </div>
                 </div>
             </div>

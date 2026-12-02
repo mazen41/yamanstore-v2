@@ -162,7 +162,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 $customer_orders = $db->query("
     SELECT 
         o.id, 
-        o.order_number, 
+        CONCAT('ORD-', o.order_number) AS order_number,
         o.final_amount, 
         o.status,
         o.created_at,
@@ -189,7 +189,7 @@ $customer_orders = $db->query("
 $shop_orders = $db->query("
     SELECT 
         o.id, 
-        o.order_number, 
+        CONCAT('SHOP-', o.order_number) AS order_number,
         o.total_amount AS final_amount, 
         o.order_status AS status,
         o.created_at,

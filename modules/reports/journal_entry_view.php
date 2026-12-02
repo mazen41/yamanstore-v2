@@ -3,7 +3,7 @@ session_start();
 if (empty($_SESSION['user_id'])) { header('Location: ../../login.php'); exit(); }
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
-if (!hasPermission($_SESSION['user_id'], 'financial', 'view') && !hasPermission($_SESSION['user_id'], 'journal', 'view')) {
+if (!isUserAdmin($_SESSION['user_id'], $db) && !hasPermission($_SESSION['user_id'], 'financial', 'view') && !hasPermission($_SESSION['user_id'], 'journal', 'view')) {
     http_response_code(403); exit('ليس لديك صلاحية عرض القيود اليومية.');
 }
 $id = filter_input(INPUT_GET, 'id', FILTER_VALIDATE_INT);
