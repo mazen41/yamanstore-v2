@@ -141,6 +141,49 @@ foreach ($all_sidebar_modules as $i => $m) {
     $all_sidebar_modules[$i]['route'] = yaman_app_path($m['route']);
 }
 
+// Accounting setup gate: operational links stay disabled until setup is complete
+if (!function_exists('yaman_is_operational_route')) {
+    function yaman_is_operational_route(string $route): bool
+    {
+        $prefixes = ['/modules/orders/', '/modules/purchases/', '/modules/purchase_cards/', '/modules/loyalty-cards/', '/modules/payments/', '/modules/expenses/', '/modules/shipping/', '/modules/financial/'];
+        foreach ($prefixes as $prefix) {
+            if (strpos($route, $prefix) !== false) return true;
+        }
+        return false;
+    }
+}
+if (!function_exists('yaman_sidebar_href_attr')) {
+    function yaman_sidebar_href_attr(array $module): string
+    {
+        if (!empty($module['setup_disabled'])) {
+            return 'href="#" aria-disabled="true" tabindex="-1" title="أكمل إعداد المحاسبة أولاً"';
+        }
+        return 'href="' . htmlspecialchars($module['route'], ENT_QUOTES, 'UTF-8') . '"';
+    }
+}
+if (!function_exists('yaman_sidebar_class')) {
+    function yaman_sidebar_class(array $module): string
+    {
+        if (!empty($module['setup_disabled'])) {
+            return 'opacity-40 cursor-not-allowed pointer-events-none';
+        }
+        return strpos($_SERVER['PHP_SELF'], $module['route']) !== false ? 'active' : '';
+    }
+}
+
+$accounting_setup_ready = true;
+try {
+    require_once __DIR__ . '/accounting_setup.php';
+    $accounting_setup_ready = yaman_accounting_setup_status($db)['ready'];
+} catch (Throwable $e) {
+    error_log('Accounting setup status could not be checked: ' . $e->getMessage());
+    $accounting_setup_ready = false;
+}
+if (!$accounting_setup_ready) {
+    $all_sidebar_modules[] = ['name' => 'إكمال إعداد المحاسبة', 'route' => yaman_app_path('/modules/accounting/setup.php'), 'icon' => 'fas fa-exclamation-triangle', 'key' => 'accounting_setup', 'section' => 'accounting'];
+    $all_sidebar_modules[] = ['name' => 'تسجيل رأس المال الافتتاحي', 'route' => yaman_app_path('/modules/accounting/opening_balance.php'), 'icon' => 'fas fa-landmark', 'key' => 'accounting_setup', 'section' => 'accounting'];
+}
+
 // Get user's permissions from database
 $user_permission_keys = [];
 if (isset($_SESSION['user_id'])) {
@@ -195,6 +238,15 @@ if (isset($_SESSION['user_id'])) {
 // Filter modules based on permissions
 $visible_modules = [];
 foreach ($all_sidebar_modules as $module) {
+    // Accounting setup links are always visible; operational links are disabled until setup is complete
+    if ($module['key'] === 'accounting_setup') {
+        $visible_modules[] = $module;
+        continue;
+    }
+    if (!$accounting_setup_ready && yaman_is_operational_route($module['route'])) {
+        $module['setup_disabled'] = true;
+    }
+
     // Admin sees everything
     if ($is_admin) {
         $visible_modules[] = $module;
@@ -239,8 +291,8 @@ foreach ($visible_modules as $module) {
     <!-- Main Section -->
     <?php if (!empty($grouped_modules['main'])): ?>
         <?php foreach ($grouped_modules['main'] as $module): ?>
-            <a href="<?php echo htmlspecialchars($module['route']); ?>"
-               class="sidebar-link block w-full <?php echo strpos($_SERVER['PHP_SELF'], $module['route']) !== false ? 'active' : ''; ?>">
+            <a <?php echo yaman_sidebar_href_attr($module); ?>
+               class="sidebar-link block w-full <?php echo yaman_sidebar_class($module); ?>">
                 <i class="<?php echo htmlspecialchars($module['icon']); ?> sidebar-icon"></i>
                 <span><?php echo htmlspecialchars($module['name']); ?></span>
             </a>
@@ -271,8 +323,8 @@ foreach ($visible_modules as $module) {
             </button>
             <div id="shop-management-dropdown" class="mt-2 space-y-2 <?php echo $shop_management_is_active ? '' : 'hidden'; ?> sidebar-dropdown-content">
                 <?php foreach ($grouped_modules['shop_management'] as $module): ?>
-                    <a href="<?php echo htmlspecialchars($module['route']); ?>"
-                       class="sidebar-link block w-full pl-8 <?php echo strpos($_SERVER['PHP_SELF'], $module['route']) !== false ? 'active' : ''; ?>">
+                    <a <?php echo yaman_sidebar_href_attr($module); ?>
+                       class="sidebar-link block w-full pl-8 <?php echo yaman_sidebar_class($module); ?>">
                         <i class="<?php echo htmlspecialchars($module['icon']); ?> sidebar-icon text-sm"></i>
                         <span><?php echo htmlspecialchars($module['name']); ?></span>
                     </a>
@@ -286,8 +338,8 @@ foreach ($visible_modules as $module) {
         <div class="pt-3 mt-3 border-t border-gray-200">
             <h3 class="text-xs uppercase text-gray-600 font-bold px-3 mb-3">الوحدات</h3>
             <?php foreach ($grouped_modules['modules'] as $module): ?>
-                <a href="<?php echo htmlspecialchars($module['route']); ?>"
-                   class="sidebar-link block w-full <?php echo strpos($_SERVER['PHP_SELF'], $module['route']) !== false ? 'active' : ''; ?>">
+                <a <?php echo yaman_sidebar_href_attr($module); ?>
+                   class="sidebar-link block w-full <?php echo yaman_sidebar_class($module); ?>">
                     <i class="<?php echo htmlspecialchars($module['icon']); ?> sidebar-icon"></i>
                     <span><?php echo htmlspecialchars($module['name']); ?></span>
                 </a>
@@ -300,8 +352,8 @@ foreach ($visible_modules as $module) {
         <div class="pt-3 mt-3 border-t border-gray-200">
             <h3 class="text-xs uppercase text-gray-600 font-bold px-3 mb-3">الحسابات</h3>
             <?php foreach ($grouped_modules['accounting'] as $module): ?>
-                <a href="<?php echo htmlspecialchars($module['route']); ?>"
-                   class="sidebar-link block w-full <?php echo strpos($_SERVER['PHP_SELF'], $module['route']) !== false ? 'active' : ''; ?>">
+                <a <?php echo yaman_sidebar_href_attr($module); ?>
+                   class="sidebar-link block w-full <?php echo yaman_sidebar_class($module); ?>">
                     <i class="<?php echo htmlspecialchars($module['icon']); ?> sidebar-icon"></i>
                     <span><?php echo htmlspecialchars($module['name']); ?></span>
                 </a>
@@ -314,8 +366,8 @@ foreach ($visible_modules as $module) {
         <div class="pt-3 mt-3 border-t border-gray-200">
             <h3 class="text-xs uppercase text-gray-600 font-bold px-3 mb-3">التقارير</h3>
             <?php foreach ($grouped_modules['reports'] as $module): ?>
-                <a href="<?php echo htmlspecialchars($module['route']); ?>"
-                   class="sidebar-link block w-full <?php echo strpos($_SERVER['PHP_SELF'], $module['route']) !== false ? 'active' : ''; ?>">
+                <a <?php echo yaman_sidebar_href_attr($module); ?>
+                   class="sidebar-link block w-full <?php echo yaman_sidebar_class($module); ?>">
                     <i class="<?php echo htmlspecialchars($module['icon']); ?> sidebar-icon"></i>
                     <span><?php echo htmlspecialchars($module['name']); ?></span>
                 </a>
@@ -328,8 +380,8 @@ foreach ($visible_modules as $module) {
         <div class="pt-3 mt-3 border-t border-gray-200">
             <h3 class="text-xs uppercase text-gray-600 font-bold px-3 mb-3">الإعدادات</h3>
             <?php foreach ($grouped_modules['settings'] as $module): ?>
-                <a href="<?php echo htmlspecialchars($module['route']); ?>"
-                   class="sidebar-link block w-full <?php echo strpos($_SERVER['PHP_SELF'], $module['route']) !== false ? 'active' : ''; ?>">
+                <a <?php echo yaman_sidebar_href_attr($module); ?>
+                   class="sidebar-link block w-full <?php echo yaman_sidebar_class($module); ?>">
                     <i class="<?php echo htmlspecialchars($module['icon']); ?> sidebar-icon"></i>
                     <span><?php echo htmlspecialchars($module['name']); ?></span>
                 </a>
