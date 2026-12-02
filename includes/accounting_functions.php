@@ -17,18 +17,25 @@ function create_journal_entry(PDO $db, string $entry_date, string $description, 
         $mapping = $db->query("SELECT setting_value FROM accounting_settings WHERE setting_key='default_owner_equity_id'")->fetchColumn();
         $equityId = filter_var($mapping, FILTER_VALIDATE_INT);
         if (!$equityId) throw new RuntimeException('حدد حساب رأس المال الصحيح في إعدادات الربط المحاسبي أولاً.');
-        $creditTotal = 0.0; $assetDebitTotal = 0.0;
+        $equity = $db->prepare("SELECT type,is_active FROM accounts WHERE id=?");
+        $equity->execute([(int)$equityId]);
+        $equityAccount = $equity->fetch(PDO::FETCH_ASSOC);
+        if (!$equityAccount || !(int)$equityAccount['is_active'] || $equityAccount['type'] !== 'equity') throw new RuntimeException('حساب موازنة الأرصدة الافتتاحية غير صالح.');
+        $otherLineCount = 0;
+        $account = $db->prepare("SELECT type,is_active FROM accounts WHERE id=?");
         foreach ($items as $item) {
-            if ((int)$item['account_id'] === (int)$equityId && $item['type'] === 'credit') $creditTotal += (float)$item['amount'];
-            if ($item['type'] === 'debit') {
-                $account = $db->prepare("SELECT type,is_active FROM accounts WHERE id=?");
-                $account->execute([(int)$item['account_id']]);
-                $row = $account->fetch(PDO::FETCH_ASSOC);
-                if (!$row || !(int)$row['is_active'] || $row['type'] !== 'asset') throw new RuntimeException('الأرصدة الافتتاحية يجب أن تُقابل حسابات أصول نشطة.');
-                $assetDebitTotal += (float)$item['amount'];
+            $accountId = (int)$item['account_id'];
+            $account->execute([$accountId]);
+            $row = $account->fetch(PDO::FETCH_ASSOC);
+            if (!$row || !(int)$row['is_active']) throw new RuntimeException('يجب أن تكون جميع حسابات القيد الافتتاحي نشطة.');
+            if ($accountId === (int)$equityId) {
+                continue;
             }
+            $expectedSide = $row['type'] === 'asset' ? 'debit' : (in_array($row['type'], ['liability','equity'], true) ? 'credit' : '');
+            if ($expectedSide === '' || $item['type'] !== $expectedSide) throw new RuntimeException('الأصل يسجل مديناً والالتزام أو حقوق الملكية تسجل دائناً في الأرصدة الافتتاحية.');
+            $otherLineCount++;
         }
-        if ($assetDebitTotal <= 0 || abs($assetDebitTotal - $creditTotal) > 0.01) throw new RuntimeException('قيد الافتتاح يجب أن يوازن مدين الأصول مع دائن حساب رأس المال المحدد.');
+        if ($otherLineCount < 1) throw new RuntimeException('أضف رصيداً افتتاحياً واحداً على الأقل بجانب حساب حقوق الملكية المستخدم للموازنة.');
     }
     if ($source_module !== 'year_close') {
         try {

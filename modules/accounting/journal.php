@@ -132,8 +132,8 @@ include '../../includes/header.php';
         <?php if (!$accounting_setup_ready): ?>
         <div class="bg-amber-50 border border-amber-300 text-amber-900 p-4 mb-6 rounded-md">
             <strong>إعداد المحاسبة مطلوب قبل بدء المعاملات.</strong>
-            <p class="mt-1">أكمل دليل الحسابات وربط الحسابات ثم أدخل قيد رأس المال أو الأرصدة الافتتاحية من هذه الصفحة. سيُعامل أول قيد متوازن كقيد افتتاحي.</p>
-            <a class="inline-block mt-2 underline font-bold" href="settings.php">فتح إعدادات الحسابات</a>
+            <p class="mt-1">أدخل الأرصدة الافتتاحية من صفحتها، ثم راجعها واضغط زر اعتماد الإعداد بعد الانتهاء. لن تُفتح العمليات قبل اعتماد الإعداد.</p>
+            <a class="inline-block mt-2 underline font-bold" href="<?php echo htmlspecialchars(yaman_app_path('/modules/accounting/opening_balance.php'), ENT_QUOTES, 'UTF-8'); ?>">فتح صفحة الأرصدة الافتتاحية</a>
         </div>
         <?php endif; ?>
 

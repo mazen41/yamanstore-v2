@@ -603,7 +603,7 @@ $app_base   = ($__doc_root !== '' && $__app_dir !== '' && strncasecmp($__app_dir
                                     modal.style.display = 'none';
                                 }
                                 document.addEventListener('click', function (event) {
-                                    const disabledLink = event.target.closest('a[aria-disabled="true"]');
+                                    const disabledLink = event.target.closest('a.sidebar-link[aria-disabled="true"]');
                                     if (disabledLink) {
                                         event.preventDefault();
                                         openAccountingSetupModal();

@@ -30,17 +30,14 @@ function yaman_accounting_setup_status(PDO $db): array
         if (!$account || !(int)$account['is_active'] || !in_array($account['type'], $types, true)) $missing[] = $key;
     }
 
-    $equityId = filter_var($mapping['default_owner_equity_id'] ?? null, FILTER_VALIDATE_INT);
-    $hasCapitalEntry = false;
-    if ($equityId && !in_array('default_owner_equity_id', $missing, true)) {
-        $capital = $db->prepare("SELECT COUNT(*) FROM journal_entries je WHERE COALESCE(je.source_module,'') IN ('opening_balance','bank_opening','bank_opening_balance')
-            AND EXISTS (SELECT 1 FROM journal_entry_items ci WHERE ci.entry_id=je.id AND ci.account_id=? AND ci.type='credit' AND ci.amount>0)
-            AND EXISTS (SELECT 1 FROM journal_entry_items di JOIN accounts da ON da.id=di.account_id AND da.type='asset' WHERE di.entry_id=je.id AND di.type='debit' AND di.amount>0)
-            AND ABS((SELECT COALESCE(SUM(amount),0) FROM journal_entry_items WHERE entry_id=je.id AND type='debit')-(SELECT COALESCE(SUM(amount),0) FROM journal_entry_items WHERE entry_id=je.id AND type='credit'))<=0.01");
-        $capital->execute([$equityId]);
-        $hasCapitalEntry = (int)$capital->fetchColumn() > 0;
-    }
-    if (!$hasCapitalEntry) $missing[] = 'capital_entry';
+    $hasOpeningEntry = (int)$db->query("SELECT COUNT(*) FROM journal_entries je
+        WHERE COALESCE(je.source_module,'') IN ('opening_balance','bank_opening','bank_opening_balance')
+        AND EXISTS (SELECT 1 FROM journal_entry_items oi JOIN accounts oa ON oa.id=oi.account_id
+            WHERE oi.entry_id=je.id AND oi.amount>0 AND oa.type IN ('asset','liability','equity'))
+        AND ABS((SELECT COALESCE(SUM(amount),0) FROM journal_entry_items WHERE entry_id=je.id AND type='debit')
+            -(SELECT COALESCE(SUM(amount),0) FROM journal_entry_items WHERE entry_id=je.id AND type='credit'))<=0.01")->fetchColumn() > 0;
+    $openingBalancesMarkedComplete = ($mapping['opening_balance_setup_complete'] ?? '') === '1';
+    if (!$hasOpeningEntry || !$openingBalancesMarkedComplete) $missing[] = 'capital_entry';
 
     return ['ready' => !$missing, 'missing' => $missing];
 }
