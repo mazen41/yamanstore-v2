@@ -34,6 +34,12 @@ $ch = curl_init($basePage);
 curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_COOKIEJAR => $cookieJar, CURLOPT_COOKIEFILE => $cookieJar, CURLOPT_TIMEOUT => 45]);
 $html = curl_exec($ch);
 $pageStatus = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+$pageCookies = curl_getinfo($ch, CURLINFO_COOKIELIST) ?: [];
+$pageCookieNames = [];
+foreach ($pageCookies as $cookieLine) {
+    $cookieParts = explode("\t", preg_replace('/^#HttpOnly_/', '', $cookieLine));
+    if (isset($cookieParts[5])) $pageCookieNames[] = $cookieParts[5];
+}
 $pageError = curl_error($ch);
 curl_close($ch);
 if (!is_string($html) || $pageStatus !== 200 || !preg_match('/name="csrf_token" value="([a-f0-9]+)"/', $html, $csrfMatch)) {
@@ -67,7 +73,7 @@ if ($fetchStatus !== 200 || !is_array($cart) || empty($cart['success']) || empty
     }
     @unlink($cookieJar); @unlink($proofPath);
     $fetchMessage = is_array($cart) ? (string)($cart['message'] ?? '') : '';
-    e2e_fail('Portal basket fetch failed: HTTP ' . $fetchStatus . ($fetchError ? ' transport error' : '') . ($fetchMessage !== '' ? '; ' . $fetchMessage : '') . '; cookie_names=' . implode(',', array_unique($cookieNames)) . '; csrf_fingerprint=' . substr(hash('sha256', $csrf), 0, 8), 4);
+    e2e_fail('Portal basket fetch failed: HTTP ' . $fetchStatus . ($fetchError ? ' transport error' : '') . ($fetchMessage !== '' ? '; ' . $fetchMessage : '') . '; response_cookie_names=' . implode(',', array_unique($pageCookieNames)) . '; jar_cookie_names=' . implode(',', array_unique($cookieNames)) . '; csrf_fingerprint=' . substr(hash('sha256', $csrf), 0, 8), 4);
 }
 
 $rows = [];
