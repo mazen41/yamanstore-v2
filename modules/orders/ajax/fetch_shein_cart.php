@@ -1,6 +1,6 @@
 <?php
 session_start();
-set_time_limit(180);
+set_time_limit(70);
 header('Content-Type: application/json; charset=utf-8');
 
 if (!isset($_SESSION['user_id'])) {
@@ -57,12 +57,35 @@ try {
     if (!is_resource($process)) throw new RuntimeException('تعذر تشغيل Python');
     fwrite($pipes[0], json_encode(['url' => $url], JSON_UNESCAPED_SLASHES));
     fclose($pipes[0]);
-    stream_set_timeout($pipes[1], 150);
-    $stdout = stream_get_contents($pipes[1]);
+    stream_set_blocking($pipes[1], false);
+    stream_set_blocking($pipes[2], false);
+    $stdout = '';
+    $stderr = '';
+    $deadline = microtime(true) + 60;
+    $childExitCode = null;
+    do {
+        $stdout .= stream_get_contents($pipes[1]);
+        $stderr .= stream_get_contents($pipes[2]);
+        $processStatus = proc_get_status($process);
+        if (!$processStatus['running']) {
+            $childExitCode = (int)$processStatus['exitcode'];
+            break;
+        }
+        if (microtime(true) >= $deadline) {
+            proc_terminate($process);
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            proc_close($process);
+            throw new RuntimeException('انتهت مهلة جلب سلة SHEIN بعد 60 ثانية؛ حاول مرة أخرى');
+        }
+        usleep(100000);
+    } while (true);
+    $stdout .= stream_get_contents($pipes[1]);
+    $stderr .= stream_get_contents($pipes[2]);
     fclose($pipes[1]);
-    $stderr = stream_get_contents($pipes[2]);
     fclose($pipes[2]);
-    $exitCode = proc_close($process);
+    $closedExitCode = proc_close($process);
+    $exitCode = is_int($childExitCode) && $childExitCode >= 0 ? $childExitCode : $closedExitCode;
     $result = json_decode($stdout, true);
     if ($exitCode !== 0 || !is_array($result)) {
         error_log('SHEIN cart Python extraction failed: ' . substr((string)$stderr, 0, 1000));

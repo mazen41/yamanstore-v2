@@ -896,7 +896,7 @@ include '../../includes/header.php';
                                 <textarea name="items[0][notes]" class="form-input" rows="2" placeholder="أضف ملاحظات..."></textarea>
                             </div>
 
-                            <!-- SKU input section removed: SKU will be saved as NULL/empty -->
+                            <div id="sheinProductGroups" class="space-y-3"></div>
                         </div>
                     </div>
 
@@ -1289,7 +1289,7 @@ include '../../includes/header.php';
         document.getElementById('sheinCartImagePreview').classList.add('hidden');
         document.querySelector('input[name="items[0][item_count]"]').value = '1';
         document.querySelector('input[name="items[0][total]"]').value = '0';
-        document.getElementById('sheinProductGroups').replaceChildren();
+        document.getElementById('sheinProductGroups')?.replaceChildren();
         renderSheinProductGroups();
         button.disabled = true;
         button.innerHTML = '<i class="fas fa-spinner fa-spin ml-1"></i> جاري جلب السلة';
@@ -1360,7 +1360,7 @@ include '../../includes/header.php';
         document.getElementById('sheinCartImagePreview').classList.add('hidden');
         document.querySelector('input[name="items[0][item_count]"]').value = '1';
         document.querySelector('input[name="items[0][total]"]').value = '0';
-        document.getElementById('sheinProductGroups').replaceChildren();
+        document.getElementById('sheinProductGroups')?.replaceChildren();
         renderSheinProductGroups();
         updateTotals();
         setSheinCartMessage('تم تغيير رابط السلة. اضغط «جلب سلة SHEIN» مرة أخرى قبل الحفظ.', 'error');

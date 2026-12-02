@@ -156,7 +156,9 @@ def main():
         sys.stdout.reconfigure(encoding="utf-8")
     try:
         request = json.load(sys.stdin)
-        result = asyncio.run(extract(str(request.get("url") or "")))
+        result = asyncio.run(asyncio.wait_for(extract(str(request.get("url") or "")), timeout=55))
+    except asyncio.TimeoutError:
+        result = fail("انتهت مهلة جلب سلة SHEIN بعد 55 ثانية؛ حاول مرة أخرى")
     except Exception as exc:
         result = fail(f"تعذر تشغيل مستخرج سلة SHEIN: {type(exc).__name__}")
     sys.stdout.write(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
