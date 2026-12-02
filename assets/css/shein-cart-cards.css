@@ -1,6 +1,6 @@
 .shein-cart-card {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 96px;
+    grid-template-columns: 96px minmax(0, 1fr);
     direction: rtl;
     gap: 12px;
     align-items: start;
@@ -11,7 +11,7 @@
     color: #222;
 }
 .shein-cart-image {
-    grid-column: 2;
+    grid-column: 1;
     grid-row: 1;
     width: 96px;
     height: 112px;
@@ -21,7 +21,7 @@
 }
 .shein-cart-card-no-image { grid-template-columns: minmax(0, 1fr); }
 .shein-cart-card-no-image .shein-cart-content { grid-column: 1; }
-.shein-cart-content { grid-column: 1; grid-row: 1; min-width: 0; position: relative; padding-bottom: 38px; }
+.shein-cart-content { grid-column: 2; grid-row: 1; min-width: 0; position: relative; padding-bottom: 38px; }
 .shein-cart-title {
     display: -webkit-box;
     -webkit-box-orient: vertical;
@@ -131,7 +131,7 @@
 .shein-cart-secondary-fields { margin-top: 8px; font-size: 11px; color: #777; }
 .shein-cart-secondary-fields summary { cursor: pointer; }
 @media (max-width: 420px) {
-    .shein-cart-card { grid-template-columns: minmax(0, 1fr) 82px; gap: 9px; padding: 10px; }
+    .shein-cart-card { grid-template-columns: 82px minmax(0, 1fr); gap: 9px; padding: 10px; }
     .shein-cart-image { width: 82px; height: 96px; }
     .shein-cart-current-price { font-size: 16px; }
 }
