@@ -35,6 +35,7 @@ if (!isset($_GET['id']) || !is_numeric($_GET['id'])) {
 }
 
 $customer_id = intval($_GET['id']);
+require_once '../../includes/customer_refund_helpers.php';
 $active_tab = $_GET['tab'] ?? 'details';
 
 $can_view_customers = hasPermission($user_id, 'customers', 'view');
@@ -379,10 +380,21 @@ include '../../includes/header.php';
                                 <span class="val"><?php echo number_format($customer['credit_limit'] ?? 0, 0, '.', ','); ?> ريال</span>
                             </div>
                             <div class="detail-item">
-                                <span class="lbl"><i class="fas fa-wallet"></i> الرصيد الحالي</span>
-                                <span class="val" style="color:<?php echo ($customer['current_balance'] ?? 0) >= 0 ? '#d97706' : '#dc2626'; ?>;">
-                                    <?php echo number_format($customer['current_balance'] ?? 0, 0, '.', ','); ?> ريال
+                                <span class="lbl"><i class="fas fa-wallet"></i> مستحق للعميل</span>
+                                <?php
+                                // Amount still owed to this customer, from the ledger (paid - final - refunds)
+                                $owed_to_customer = 0.0;
+                                foreach (crOwedOrders($db, $customer_id) as $__owed_row) {
+                                    $owed_to_customer += max(0, (float)$__owed_row['owed']);
+                                }
+                                $owed_to_customer = round($owed_to_customer, 2);
+                                ?>
+                                <span class="val" style="color:<?php echo $owed_to_customer > 0.009 ? '#dc2626' : 'inherit'; ?>;">
+                                    <?php echo number_format($owed_to_customer, 2, '.', ','); ?> ريال
                                 </span>
+                                <?php if ($owed_to_customer > 0.009): ?>
+                                <a href="../payments/customer_refund.php?customer_id=<?php echo (int)$customer_id; ?>" class="mr-3 inline-block px-3 py-1 rounded bg-red-600 text-white text-xs font-bold">رد المبلغ للعميل</a>
+                                <?php endif; ?>
                             </div>
                         </div>
                     </div>

@@ -112,7 +112,7 @@ if ($invoice_id > 0) {
     $total_paid_for_invoice = (float)($paid_stmt->fetchColumn() ?? 0);
     
     // Calculate remaining balance
-    $remaining_amount = $total_amount_for_invoice - $total_paid_for_invoice;
+    $remaining_amount = round($total_amount_for_invoice - $total_paid_for_invoice, 2);
     if ($remaining_amount < 0) $remaining_amount = 0; // Prevent negative values due to float precision
 }
 
@@ -192,7 +192,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $payment_customer_id = $customer_id; // Use the already determined customer ID
 
     $payment_invoice_id = isset($_POST['invoice_id']) ? intval($_POST['invoice_id']) : 0;
-    $amount = isset($_POST['amount']) && is_numeric($_POST['amount']) ? (float)$_POST['amount'] : 0;
+    // Thousands separators: "20.000" or "20,000" mean 20000; "20,5" or "20.5" mean 20.5
+    $amount_post = trim((string)($_POST['amount'] ?? ''));
+    if (preg_match('/^\d{1,3}([.,]\d{3})+$/', $amount_post)) {
+        $amount_post = str_replace([',', '.'], '', $amount_post);
+    } else {
+        $amount_post = str_replace(',', '.', $amount_post);
+    }
+    $amount = is_numeric($amount_post) ? round((float)$amount_post, 2) : 0;
     $currency = 'YER'; // Hardcoded currency for now
     $payment_method = trim($_POST['payment_method'] ?? 'cash');
     $bank_account_id = ($payment_method === 'transfer' && isset($_POST['bank_account_id'])) ? intval($_POST['bank_account_id']) : null;
@@ -643,7 +650,7 @@ include '../../includes/header.php';
                     <div>
                         <label for="amount" class="block text-sm font-bold text-gray-700 mb-2">المبلغ المدفوع <span class="text-red-500">*</span></label>
                         <div class="relative">
-                            <input type="number" id="amount" name="amount" step="0.01" min="0.01" 
+                            <input type="text" inputmode="decimal" autocomplete="off" id="amount" name="amount" 
                                    value="<?php echo ($invoice && $remaining_amount > 0) ? number_format($remaining_amount, 2, '.', '') : ''; ?>" 
                                    class="w-full pl-20 pr-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono text-lg" required>
                             <div class="absolute inset-y-0 left-0 flex items-center bg-gray-100 border-r border-gray-300 rounded-l-lg px-3">
@@ -850,6 +857,12 @@ include '../../includes/header.php';
 
         // Form Submission Handler: Prevent double submission and validate amount
         form.addEventListener('submit', function(e) {
+            // Normalize thousands separators before validating ("20.000" or "20,000" -> "20000"; "20,5" -> "20.5")
+            amountInput.value = (function (raw) {
+                let v = String(raw || '').trim();
+                if (/^\d{1,3}([.,]\d{3})+$/.test(v)) return v.replace(/[.,]/g, '');
+                return v.replace(',', '.');
+            })(amountInput.value);
             const amountEntered = parseFloat(amountInput.value);
 
             // NEW: Client-side validation for customer card balance (using fetched data)
