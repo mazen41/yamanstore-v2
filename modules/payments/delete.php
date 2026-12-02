@@ -9,6 +9,7 @@ if (!isset($_SESSION['user_id'])) {
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/accounting_functions.php';
+require_once '../../includes/account_helpers.php';
 require_once '../../includes/csrf.php';
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -104,13 +105,20 @@ try {
 
     // 4) Reverse bank account balance for transfer
     if (!empty($bank_account_id) && $amount > 0) {
-        $bank_stmt = $db->prepare('SELECT current_balance FROM bank_accounts WHERE id = ? FOR UPDATE');
+        $bank_stmt = $db->prepare('SELECT current_balance, currency FROM bank_accounts WHERE id = ? AND is_active = 1 FOR UPDATE');
         $bank_stmt->execute([$bank_account_id]);
-        $bank_before = $bank_stmt->fetchColumn();
-        if ($bank_before === false || (float)$bank_before + 0.009 < $amount) {
+        $bank = $bank_stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$bank || strtoupper((string)$bank['currency']) !== 'YER') {
+            throw new RuntimeException('لا يمكن حذف الدفعة لأن حسابها البنكي غير نشط أو بعملة غير مدعومة.');
+        }
+        $chartAccountId = resolveBankChartAccountId($db, (int)$bank_account_id);
+        if (get_account_type($db, $chartAccountId) !== 'asset') throw new RuntimeException('الحساب البنكي غير مربوط بحساب أصل.');
+        $ledgerBalance = getChartAccountBalance($db, $chartAccountId, 'asset');
+        if ($ledgerBalance + 0.009 < $amount) {
             throw new RuntimeException('لا يمكن حذف الدفعة لأن رصيد الحساب البنكي أصبح أقل من مبلغها. سجّل تسوية مالية أولاً.');
         }
-        $bank_after = (float)$bank_before - $amount;
+        $bank_before = (float)$bank['current_balance'];
+        $bank_after = $bank_before - $amount;
         $db->prepare('UPDATE bank_accounts SET current_balance = ? WHERE id = ?')->execute([$bank_after, $bank_account_id]);
         $db->prepare("INSERT INTO bank_account_transactions (account_id, transaction_type, amount, balance_before, balance_after, description, created_by) VALUES (?, 'withdrawal', ?, ?, ?, ?, ?)")
             ->execute([$bank_account_id, $amount, $bank_before, $bank_after, 'عكس حذف دفعة ' . $payment['payment_number'], $_SESSION['user_id']]);
@@ -125,6 +133,10 @@ try {
         $db->prepare("UPDATE customer_cards SET current_balance = ?, status = 'active' WHERE id = ?")->execute([$card_after, $customer_card_id]);
         $db->prepare("INSERT INTO customer_card_transactions (card_id, transaction_type, amount, description, reference_id, created_by) VALUES (?, 'load', ?, ?, ?, ?)")
             ->execute([$customer_card_id, $amount, 'إرجاع قيمة الدفعة المحذوفة ' . $payment['payment_number'], $payment_id, $_SESSION['user_id']]);
+    }
+
+    if ($payment['payment_method'] === 'cash' && $amount > 0) {
+        yamanPostCashMovement($db, $amount, 'out', 'عكس حذف دفعة ' . $payment['payment_number'], (int)$_SESSION['user_id']);
     }
     
     // 5) Reverse accounting entries

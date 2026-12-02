@@ -46,6 +46,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         $estimated_delivery = $_POST['estimated_delivery'] ?? null;
         $notes = trim($_POST['notes'] ?? '');
         $status = $_POST['status'];
+        if (($shipment['status'] ?? '') === 'cancelled' && $status !== 'cancelled') {
+            throw new RuntimeException('لا يمكن إعادة فتح شحنة ملغاة؛ أنشئ شحنة جديدة للاحتفاظ بسجل واضح.');
+        }
 
         $db->prepare("
             UPDATE shipments SET 
@@ -71,8 +74,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 throw new Exception('لا يوجد قيد محاسبي سابق لعكسه؛ لم يتم تعديل مصروف الشحنة.');
             }
 
-            // 2. Create a new journal entry ONLY if the new shipping cost is greater than zero.
-            if ($shipping_cost > 0) {
+            // A cancelled shipment has no active shipping expense. The reversal
+            // above removes its prior posting; only active shipments get reposted.
+            if ($status !== 'cancelled' && $shipping_cost > 0) {
                 $shipping_expense_account_id = get_accounting_setting($db, 'default_shipping_expense_account_id');
                 $shipping_payment_account_id = get_accounting_setting($db, 'default_shipping_payment_account_id');
 

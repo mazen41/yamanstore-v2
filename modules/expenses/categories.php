@@ -13,6 +13,7 @@ yaman_csrf_require_post();
 if (!hasPermission($_SESSION['user_id'], 'expenses', 'edit')) { http_response_code(403); exit('ليس لديك صلاحية تعديل فئات المصروفات.'); }
 
 $page_title = 'إدارة فئات المصروفات';
+$expense_accounts = $db->query("SELECT id, code, name FROM accounts WHERE type = 'expense' AND is_active = 1 ORDER BY code")->fetchAll(PDO::FETCH_ASSOC);
 
 // Handle delete
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['deactivate_id'])) {
@@ -33,20 +34,29 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         $description = trim($_POST['description'] ?? '');
         $icon = trim($_POST['icon'] ?? 'fa-folder');
         $color = trim($_POST['color'] ?? '#6c757d');
+        $account_id = filter_var($_POST['account_id'] ?? null, FILTER_VALIDATE_INT);
+        if ($category_name === '' || $category_code === '' || !$account_id) {
+            throw new InvalidArgumentException('اسم الفئة ورمزها والحساب المحاسبي مطلوبة.');
+        }
+        $account_check = $db->prepare("SELECT id FROM accounts WHERE id = ? AND type = 'expense' AND is_active = 1");
+        $account_check->execute([$account_id]);
+        if (!$account_check->fetchColumn()) {
+            throw new InvalidArgumentException('اختر حساب مصروف نشطاً من دليل الحسابات.');
+        }
         
         if (isset($_POST['id']) && !empty($_POST['id'])) {
             // Update
-            $stmt = $db->prepare("UPDATE expense_categories SET category_name = ?, category_code = ?, description = ?, icon = ?, color = ? WHERE id = ?");
-            $stmt->execute([$category_name, $category_code, $description, $icon, $color, $_POST['id']]);
+            $stmt = $db->prepare("UPDATE expense_categories SET category_name = ?, category_code = ?, description = ?, icon = ?, color = ?, account_id = ? WHERE id = ?");
+            $stmt->execute([$category_name, $category_code, $description, $icon, $color, $account_id, $_POST['id']]);
             $success_message = 'تم تحديث الفئة بنجاح';
         } else {
             // Insert
-            $stmt = $db->prepare("INSERT INTO expense_categories (category_name, category_code, description, icon, color, created_by) VALUES (?, ?, ?, ?, ?, ?)");
-            $stmt->execute([$category_name, $category_code, $description, $icon, $color, $_SESSION['user_id']]);
+            $stmt = $db->prepare("INSERT INTO expense_categories (category_name, category_code, description, icon, color, account_id, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)");
+            $stmt->execute([$category_name, $category_code, $description, $icon, $color, $account_id, $_SESSION['user_id']]);
             $success_message = 'تم إضافة الفئة بنجاح';
         }
-    } catch (PDOException $e) {
-        $error_message = 'حدث خطأ: ' . $e->getMessage();
+    } catch (Throwable $e) {
+        $error_message = $e instanceof InvalidArgumentException ? $e->getMessage() : 'تعذر حفظ فئة المصروف. تحقق من عدم تكرار الاسم أو الرمز.';
     }
 }
 
@@ -54,7 +64,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 $categories = $db->query("
     SELECT ec.*, 
     (SELECT COUNT(*) FROM expenses WHERE category_id = ec.id) as expense_count,
-    (SELECT SUM(amount) FROM expenses WHERE category_id = ec.id) as total_amount
+    (SELECT SUM(amount) FROM expenses WHERE category_id = ec.id) as total_amount,
+    (SELECT CONCAT(a.code, ' — ', a.name) FROM accounts a WHERE a.id = ec.account_id) as account_label
     FROM expense_categories ec
     WHERE ec.is_active = 1
     ORDER BY ec.category_name
@@ -137,6 +148,19 @@ include '../../includes/header.php';
                         </div>
                         
                         <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-2">حساب المصروف *</label>
+                            <select name="account_id" required class="w-full px-4 py-2 border-2 border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500">
+                                <option value="">اختر حساباً من دليل الحسابات</option>
+                                <?php foreach ($expense_accounts as $account): ?>
+                                    <option value="<?php echo (int)$account['id']; ?>" <?php echo ((int)($edit_category['account_id'] ?? 0) === (int)$account['id']) ? 'selected' : ''; ?>>
+                                        <?php echo htmlspecialchars($account['code'] . ' — ' . $account['name'], ENT_QUOTES, 'UTF-8'); ?>
+                                    </option>
+                                <?php endforeach; ?>
+                            </select>
+                            <?php if (!$expense_accounts): ?><p class="text-sm text-red-600 mt-1">أضف حساب مصروف نشطاً إلى دليل الحسابات أولاً.</p><?php endif; ?>
+                        </div>
+
+                        <div>
                             <label class="block text-sm font-medium text-gray-700 mb-2">الوصف</label>
                             <textarea name="description" rows="3"
                                       class="w-full px-4 py-2 border-2 border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500"><?php echo $edit_category['description'] ?? ''; ?></textarea>
@@ -198,6 +222,7 @@ include '../../includes/header.php';
                                         <div>
                                             <h4 class="font-bold text-gray-800"><?php echo htmlspecialchars($cat['category_name']); ?></h4>
                                             <p class="text-xs text-gray-500"><?php echo htmlspecialchars($cat['category_code']); ?></p>
+                                            <p class="text-xs text-gray-500">الحساب: <?php echo htmlspecialchars($cat['account_label'] ?: 'غير مربوط', ENT_QUOTES, 'UTF-8'); ?></p>
                                         </div>
                                     </div>
                                 </div>

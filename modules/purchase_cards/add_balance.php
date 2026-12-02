@@ -10,6 +10,7 @@ require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/csrf.php';
 require_once '../../includes/accounting_functions.php';
+require_once '../../includes/account_helpers.php';
 yaman_csrf_require_post();
 if (!hasPermission($_SESSION['user_id'], 'purchase_cards', 'edit')) {
     http_response_code(403);
@@ -85,6 +86,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (empty($purchase_asset_id) || empty($cash_account_id)) {
                 throw new Exception('اربط حساب أصل بطاقات الشراء وحساب الصندوق في إعدادات المحاسبة.');
             }
+            if (get_account_type($db, (int)$purchase_asset_id) !== 'asset' || get_account_type($db, (int)$cash_account_id) !== 'asset') {
+                throw new Exception('حسابا بطاقة الشراء والصندوق يجب أن يكونا من الأصول.');
+            }
+            yamanPostCashMovement($db, $amount, 'out', 'شحن بطاقة شراء #' . $card_id, (int)$_SESSION['user_id']);
             create_journal_entry($db, date('Y-m-d'), 'شحن بطاقة شراء #' . $card_id, [
                 ['account_id'=>(int)$purchase_asset_id, 'type'=>'debit', 'amount'=>$amount],
                 ['account_id'=>(int)$cash_account_id, 'type'=>'credit', 'amount'=>$amount],

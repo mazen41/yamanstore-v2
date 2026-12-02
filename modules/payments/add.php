@@ -29,6 +29,7 @@ if (!isset($_SESSION['user_id'])) {
 
 require_once '../../config/database.php';
 require_once '../../includes/accounting_functions.php';
+require_once '../../includes/account_helpers.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/csrf.php';
 yaman_csrf_require_post();
@@ -436,12 +437,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $db->prepare("INSERT INTO bank_account_transactions (account_id, transaction_type, amount, balance_before, balance_after, description, created_by) VALUES (?, 'deposit', ?, ?, ?, ?, ?)")
                     ->execute([$bank_account_id, $amount, $bank_before['current_balance'], $bank_after, 'تحصيل دفعة ' . $payment_number, $_SESSION['user_id']]);
             } elseif ($payment_method === 'cash') {
-                $cash_lock = $db->prepare("SELECT id FROM bank_accounts WHERE bank_name = 'الصندوق' AND is_active = 1 ORDER BY id LIMIT 1 FOR UPDATE");
-                $cash_lock->execute();
-                $cash_id = (int)$cash_lock->fetchColumn();
-                if ($cash_id > 0) $db->prepare('UPDATE bank_accounts SET current_balance = COALESCE(current_balance, 0) + ? WHERE id = ?')->execute([$amount, $cash_id]);
-                $db->prepare("INSERT INTO cash_transactions (amount, type, description, created_by) VALUES (?, 'in', ?, ?)")
-                    ->execute([$amount, 'تحصيل دفعة ' . $payment_number, $_SESSION['user_id']]);
+                yamanPostCashMovement($db, $amount, 'in', 'تحصيل دفعة ' . $payment_number, (int)$_SESSION['user_id']);
             }
             
             // ===================================================================
@@ -457,13 +453,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 // Determine the receiving account based on payment method
                 if ($payment_method === 'transfer' && !empty($bank_account_id)) {
-                    $bank_stmt = $db->prepare("SELECT account_id, currency FROM bank_accounts WHERE id = ? AND is_active = 1 FOR UPDATE");
+                    $bank_stmt = $db->prepare("SELECT currency FROM bank_accounts WHERE id = ? AND is_active = 1 FOR UPDATE");
                     $bank_stmt->execute([$bank_account_id]);
                     $bank_row = $bank_stmt->fetch(PDO::FETCH_ASSOC);
-                    if (!$bank_row || strtoupper((string)$bank_row['currency']) !== $currency || empty($bank_row['account_id'])) {
+                    if (!$bank_row || strtoupper((string)$bank_row['currency']) !== $currency) {
                         throw new Exception('الحساب البنكي غير نشط أو لا يطابق عملة الدفعة أو غير مربوط بدليل الحسابات.');
                     }
-                    $receiving_account_id = $bank_row['account_id'];
+                    $receiving_account_id = resolveBankChartAccountId($db, $bank_account_id);
+                    if (get_account_type($db, (int)$receiving_account_id) !== 'asset') {
+                        throw new Exception('الحساب المحاسبي المرتبط بالبنك يجب أن يكون حساب أصل.');
+                    }
                 } elseif ($payment_method === 'cash') {
                     $receiving_account_id = $cash_account_id;
                 } elseif ($payment_method === 'customer_card') {

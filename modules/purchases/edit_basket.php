@@ -20,6 +20,7 @@ require_once '../../includes/check_permissions.php';
 require_once '../../includes/csrf.php';
 require_once '../../includes/phone_utils.php';
 require_once '../../includes/accounting_functions.php';
+require_once '../../includes/account_helpers.php';
 yaman_csrf_require_post();
 if (!hasPermission($_SESSION['user_id'], 'baskets', 'edit')) {
     http_response_code(403);
@@ -79,11 +80,12 @@ function refundToSource(PDO $db, $source_type, $source_id, $amount, $basket_id, 
             if (!$account) throw new Exception('الحساب البنكي الأصلي غير موجود.');
             if (strtoupper((string)$account['currency']) !== 'YER') throw new Exception('تعذر رد المبلغ إلى حساب بعملة غير الريال اليمني.');
 
-            $new_balance = $account['current_balance'] + $amount;
+            $native_amount = yamanBaseToCurrency($db, (float)$amount, (string)($account['currency'] ?: 'YER'));
+            $new_balance = (float)$account['current_balance'] + $native_amount;
             $update_stmt = $db->prepare("UPDATE bank_accounts SET current_balance = ? WHERE id = ?");
             $update_stmt->execute([$new_balance, $source_id]);
             $db->prepare("INSERT INTO bank_account_transactions (account_id, transaction_type, amount, balance_before, balance_after, description, created_by) VALUES (?, 'deposit', ?, ?, ?, ?, ?)")
-                ->execute([$source_id, $amount, $account['current_balance'], $new_balance, 'رد مبلغ بسبب تعديل سلة الشراء #' . $basket_id, $user_id]);
+                ->execute([$source_id, $native_amount, $account['current_balance'], $new_balance, 'رد مبلغ بسبب تعديل سلة الشراء #' . $basket_id, $user_id]);
         }
     } catch (Exception $e) {
         throw $e;
@@ -128,13 +130,17 @@ function deductFromSource(PDO $db, $source_type, $source_id, $amount, $basket_id
             $account = $stmt->fetch(PDO::FETCH_ASSOC);
             if (!$account) throw new Exception('الحساب البنكي المحدد غير صالح.');
             if (strtoupper((string)$account['currency']) !== 'YER') throw new Exception('سلال الشراء تُسجل بالريال اليمني. اختر حساباً بنكياً بالريال اليمني.');
-            if ($account['current_balance'] < $amount) throw new Exception('الرصيد في الحساب البنكي غير كافٍ. الرصيد الحالي: ' . number_format($account['current_balance'], 2) . ' YER');
+            $bank_gl_id = resolveBankChartAccountId($db, (int)$source_id);
+            if (get_account_type($db, $bank_gl_id) !== 'asset') throw new Exception('الحساب البنكي غير مربوط بحساب أصل.');
+            $ledger_balance = getChartAccountBalance($db, $bank_gl_id, 'asset');
+            if ($ledger_balance + 0.009 < $amount) throw new Exception('الرصيد المحاسبي في الحساب البنكي غير كافٍ. الرصيد الحالي: ' . number_format($ledger_balance, 2) . ' YER');
 
-            $new_balance = $account['current_balance'] - $amount;
+            $native_amount = yamanBaseToCurrency($db, (float)$amount, (string)($account['currency'] ?: 'YER'));
+            $new_balance = (float)$account['current_balance'] - $native_amount;
             $update_stmt = $db->prepare("UPDATE bank_accounts SET current_balance = ? WHERE id = ?");
             $update_stmt->execute([$new_balance, $source_id]);
             $db->prepare("INSERT INTO bank_account_transactions (account_id, transaction_type, amount, balance_before, balance_after, description, created_by) VALUES (?, 'withdrawal', ?, ?, ?, ?, ?)")
-                ->execute([$source_id, $amount, $account['current_balance'], $new_balance, 'شراء سلة (تعديل): ' . $basket_name, $user_id]);
+                ->execute([$source_id, $native_amount, $account['current_balance'], $new_balance, 'شراء سلة (تعديل): ' . $basket_name, $user_id]);
         }
     } catch (Exception $e) {
         throw $e;
@@ -245,6 +251,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
         } elseif ($payment_source_type === 'purchase_card') {
             $payment_source_id = !empty($_POST['payment_source_id_purchase']) ? intval($_POST['payment_source_id_purchase']) : null;
         }
+        if ($payment_source_type !== null && !in_array($payment_source_type, ['bank_account', 'purchase_card'], true)) throw new Exception('مصدر دفع سلة الشراء غير صالح.');
+        if ($payment_source_type !== null && !$payment_source_id) throw new Exception('اختر مصدر دفع صالحاً لسلة الشراء.');
 
         $yer_exchange_rate = $sanitize_decimal($_POST['yer_exchange_rate'] ?? 140, 140);
         if ($yer_exchange_rate <= 0) {
@@ -531,13 +539,14 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
             if ($payment_source_type === 'purchase_card') {
                 $credit_account_id = $purchase_card_asset_id;
             } elseif ($payment_source_type === 'bank_account' && $payment_source_id) {
-                $bank_gl_stmt = $db->prepare('SELECT account_id, currency FROM bank_accounts WHERE id = ? AND is_active = 1');
+                $bank_gl_stmt = $db->prepare('SELECT currency FROM bank_accounts WHERE id = ? AND is_active = 1');
                 $bank_gl_stmt->execute([$payment_source_id]);
-                $bank_gl = $bank_gl_stmt->fetch(PDO::FETCH_ASSOC);
-                if (!$bank_gl || strtoupper((string)$bank_gl['currency']) !== 'YER') {
+                $bank_currency = $bank_gl_stmt->fetchColumn();
+                if (!$bank_currency || strtoupper((string)$bank_currency) !== 'YER') {
                     throw new Exception('سلال الشراء تتطلب حساباً بنكياً بالريال اليمني.');
                 }
-                $credit_account_id = (int)$bank_gl['account_id'];
+                $credit_account_id = resolveBankChartAccountId($db, (int)$payment_source_id);
+                if (get_account_type($db, $credit_account_id) !== 'asset') throw new Exception('الحساب البنكي غير مربوط بحساب أصل.');
             }
 
             $net_subtotal_yer = max(0, $subtotal_amount_yer - $total_discount_yer);

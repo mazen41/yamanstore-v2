@@ -9,6 +9,7 @@ require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/csrf.php';
 require_once '../../includes/accounting_functions.php';
+require_once '../../includes/account_helpers.php';
 yaman_csrf_require_post();
 
 // Check permission
@@ -88,6 +89,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             if (!$asset_id || get_account_type($db, $asset_id) !== 'asset' || !$cash_id || get_account_type($db, $cash_id) !== 'asset') {
                 throw new Exception('اربط حساب أصل بطاقات الشراء وحساب الصندوق قبل إنشاء البطاقة.');
             }
+            yamanPostCashMovement($db, $card_purchase_amount_value, 'out', 'شراء بطاقة مشتريات ' . $card_number, (int)$_SESSION['user_id']);
             $lines = [];
             if ($initial_balance_value > 0) {
                 $lines[] = ['account_id' => $asset_id, 'type' => 'debit', 'amount' => $initial_balance_value];

@@ -9,6 +9,7 @@ require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/csrf.php';
 require_once '../../includes/accounting_functions.php';
+require_once '../../includes/account_helpers.php';
 require_once '../../includes/auto_generate_helpers.php';
 yaman_csrf_require_post();
 
@@ -51,7 +52,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') { // No global permission check here,
         // CHANGE END
             $bank_account_id = filter_input(INPUT_POST, 'bank_account_id', FILTER_VALIDATE_INT);
             if (!$bank_account_id) {
-                $error_message = "يرجى اختيار الحساب البنكي. المبلغ غير صحيح.";
+                $error_message = 'يرجى اختيار الحساب البنكي لإيداع مبلغ الطلب.';
             } else {
                 try {
                     $db->beginTransaction();
@@ -66,11 +67,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') { // No global permission check here,
                     if ($order_total_amount <= 0) throw new Exception('إجمالي طلب المتجر غير صالح.');
 
                     // 1. Lock bank account row to prevent race conditions
-                    $stmt = $db->prepare("SELECT id, bank_name, current_balance, account_id, currency FROM bank_accounts WHERE id = ? FOR UPDATE");
+                    $stmt = $db->prepare("SELECT id, bank_name, current_balance, account_id, currency, is_active FROM bank_accounts WHERE id = ? FOR UPDATE");
                     $stmt->execute([$bank_account_id]);
                     $bank_account = $stmt->fetch(PDO::FETCH_ASSOC);
 
-                    if (!$bank_account) throw new Exception("الحساب البنكي المختار غير موجود.");
+                    if (!$bank_account || !(int)$bank_account['is_active']) throw new Exception("الحساب البنكي المختار غير موجود أو غير نشط.");
                     if (strtoupper((string)$bank_account['currency']) !== strtoupper((string)($shop_order['currency'] ?? 'YER'))) {
                         throw new Exception('عملة الحساب البنكي لا تطابق عملة طلب المتجر.');
                     }
@@ -81,31 +82,56 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') { // No global permission check here,
                     $order_items = $items_stmt->fetchAll(PDO::FETCH_ASSOC);
 
                  // 3. Decrease product quantities
-    foreach ($order_items as $item) {
-        $quantity = (int)$item['quantity'];
-        if ($quantity < 1) throw new Exception('كمية المنتج غير صالحة.');
-        $variant_id = null;
-        if (preg_match('/(?:^|_)v(\d+)$/', (string)($item['variant_key'] ?? ''), $variant_match)) {
-            $variant_id = (int)$variant_match[1];
-        }
-        if ($variant_id) {
-            $variant_update = $db->prepare("UPDATE product_variants SET quantity = quantity - ? WHERE id = ? AND product_id = ? AND is_active = 1 AND quantity >= ?");
-            $variant_update->execute([$quantity, $variant_id, $item['product_id'], $quantity]);
-            if ($variant_update->rowCount() !== 1) {
-                throw new Exception("الكمية غير كافية في متغير المنتج رقم #{$variant_id}.");
-            }
-        }
-        // total_quantity is authoritative for variant products; legacy products
-        // without variants still use product_quantity.
-        $update_product_qty_stmt = $db->prepare("UPDATE products
-            SET total_quantity = CASE WHEN total_quantity > 0 THEN total_quantity - ? ELSE total_quantity END,
-                product_quantity = CASE WHEN total_quantity > 0 THEN product_quantity ELSE product_quantity - ? END
-            WHERE id = ? AND ((total_quantity > 0 AND total_quantity >= ?) OR (total_quantity = 0 AND product_quantity >= ?))");
-        $update_product_qty_stmt->execute([$quantity, $quantity, $item['product_id'], $quantity, $quantity]);
-        if ($update_product_qty_stmt->rowCount() !== 1) {
-            throw new Exception("الكمية غير كافية في المخزون للمنتج رقم #{$item['product_id']}.");
-        }
-    }
+                    $lock_product = $db->prepare("SELECT id,total_quantity,product_quantity,purchase_amount FROM products WHERE id=? AND is_active=1 FOR UPDATE");
+                    $update_product_qty_stmt = $db->prepare("UPDATE products
+                        SET total_quantity = CASE WHEN total_quantity > 0 THEN total_quantity - ? ELSE total_quantity END,
+                            product_quantity = CASE WHEN total_quantity > 0 THEN product_quantity ELSE product_quantity - ? END
+                        WHERE id = ? AND ((total_quantity > 0 AND total_quantity >= ?) OR (total_quantity = 0 AND product_quantity >= ?))");
+                    $lock_variant = $db->prepare("SELECT quantity FROM product_variants WHERE id=? AND product_id=? AND is_active=1 FOR UPDATE");
+                    $variant_update = $db->prepare("UPDATE product_variants SET quantity = quantity - ? WHERE id = ? AND product_id = ? AND is_active = 1 AND quantity >= ?");
+                    $stock_movement = $db->prepare("INSERT INTO stock_movements
+                        (product_id,movement_type,quantity,reference_type,reference_id,notes,created_by,previous_quantity,new_quantity,reason,reference_number)
+                        VALUES (?,'out',?,'sale',?,?,?,?,?,?,?)");
+                    $cogs_amount = 0.0;
+                    foreach ($order_items as $item) {
+                        $quantity = (int)$item['quantity'];
+                        $productId = (int)$item['product_id'];
+                        if ($quantity < 1 || $productId < 1) throw new Exception('كمية المنتج أو رقمه غير صالح.');
+                        $lock_product->execute([$productId]);
+                        $product = $lock_product->fetch(PDO::FETCH_ASSOC);
+                        if (!$product) throw new Exception("المنتج رقم #{$productId} غير موجود أو غير نشط.");
+                        $unit_cost = (float)($product['purchase_amount'] ?? 0);
+                        if (!is_finite($unit_cost) || $unit_cost < 0) throw new Exception("تكلفة المنتج رقم #{$productId} غير صالحة.");
+                        $cogs_amount += round($unit_cost * $quantity, 2);
+                        $previous_quantity = (int)$product['total_quantity'] > 0
+                            ? (int)$product['total_quantity']
+                            : (int)$product['product_quantity'];
+
+                        $variant_id = null;
+                        if (preg_match('/(?:^|_)v(\d+)$/', (string)($item['variant_key'] ?? ''), $variant_match)) {
+                            $variant_id = (int)$variant_match[1];
+                        }
+                        $movement_previous_quantity = $previous_quantity;
+                        if ($variant_id) {
+                            $lock_variant->execute([$variant_id, $productId]);
+                            $variant_quantity = $lock_variant->fetchColumn();
+                            if ($variant_quantity === false || (int)$variant_quantity < $quantity) throw new Exception("الكمية غير كافية في متغير المنتج رقم #{$variant_id}.");
+                            $variant_update->execute([$quantity, $variant_id, $productId, $quantity]);
+                            if ($variant_update->rowCount() !== 1) throw new Exception("الكمية غير كافية في متغير المنتج رقم #{$variant_id}.");
+                            if ($previous_quantity > 0) {
+                                $update_product_qty_stmt->execute([$quantity, $quantity, $productId, $quantity, $quantity]);
+                                if ($update_product_qty_stmt->rowCount() !== 1) throw new Exception("الكمية غير كافية في المخزون للمنتج رقم #{$productId}.");
+                            } else {
+                                $movement_previous_quantity = (int)$variant_quantity;
+                            }
+                        } else {
+                            $update_product_qty_stmt->execute([$quantity, $quantity, $productId, $quantity, $quantity]);
+                            if ($update_product_qty_stmt->rowCount() !== 1) throw new Exception("الكمية غير كافية في المخزون للمنتج رقم #{$productId}.");
+                        }
+                        $new_quantity = $movement_previous_quantity - $quantity;
+                        $movement_description = 'خصم مخزون طلب المتجر #' . $shop_order['order_number'];
+                        $stock_movement->execute([$productId, $quantity, $order_id, $movement_description, $user_id, $movement_previous_quantity, $new_quantity, $movement_description, (string)$shop_order['order_number']]);
+                    }
                     // Create the regular customer order and invoice in this same
                     // transaction so the store approval cannot be half-posted.
                     $customer_stmt = $db->prepare("SELECT c.customer_type_id, ct.name AS customer_type_name FROM customers c LEFT JOIN customer_types ct ON ct.id = c.customer_type_id WHERE c.id = ?");
@@ -157,16 +183,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') { // No global permission check here,
                     $shipping_account_id = get_accounting_setting($db, 'default_shipping_revenue_id');
                     $discount_account_id = get_accounting_setting($db, 'default_sales_discount_id');
                     $tax_payable_id = get_accounting_setting($db, 'default_vat_payable_id');
-                        if (empty($bank_account['account_id']) || empty($ar_account_id) || empty($sales_account_id) || ($shipping_cost > 0 && empty($shipping_account_id)) || ($discount_amount > 0 && empty($discount_account_id)) || ($tax_amount > 0 && empty($tax_payable_id))) {
+                    if (empty($ar_account_id) || empty($sales_account_id) || ($shipping_cost > 0 && empty($shipping_account_id)) || ($discount_amount > 0 && empty($discount_account_id)) || ($tax_amount > 0 && empty($tax_payable_id))) {
                         throw new Exception('تأكد من ربط حساب البنك والإيرادات والخصومات في إعدادات الحسابات.');
                     }
-                        if (get_account_type($db, (int)$ar_account_id) !== 'asset'
+                    $bank_chart_account_id = resolveBankChartAccountId($db, $bank_account_id);
+                    if (get_account_type($db, $bank_chart_account_id) !== 'asset'
+                            || get_account_type($db, (int)$ar_account_id) !== 'asset'
                             || get_account_type($db, (int)$sales_account_id) !== 'revenue'
                             || ($shipping_cost > 0 && get_account_type($db, (int)$shipping_account_id) !== 'revenue')
-                            || ($discount_amount > 0 && get_account_type($db, (int)$discount_account_id) !== 'contra_revenue')
+                            || ($discount_amount > 0 && !in_array(get_account_type($db, (int)$discount_account_id), ['contra_revenue','expense'], true))
                             || ($tax_amount > 0 && get_account_type($db, (int)$tax_payable_id) !== 'liability')) {
-                            throw new Exception('أحد الحسابات المرتبطة بطلب المتجر غير صالح محاسبياً.');
-                        }
+                        throw new Exception('أحد الحسابات المرتبطة بطلب المتجر غير صالح محاسبياً.');
+                    }
                     $sale_items = [
                         ['account_id' => (int)$ar_account_id, 'type' => 'debit', 'amount' => $order_total_amount],
                         ['account_id' => (int)$discount_account_id, 'type' => 'debit', 'amount' => $discount_amount],
@@ -176,9 +204,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') { // No global permission check here,
                     if ($tax_amount > 0) $sale_items[] = ['account_id' => (int)$tax_payable_id, 'type' => 'credit', 'amount' => $tax_amount];
                     create_journal_entry($db, date('Y-m-d'), 'مبيعات طلب المتجر #' . $shop_order['order_number'], $sale_items, 'shop_orders', $order_id, $user_id);
                     create_journal_entry($db, date('Y-m-d'), 'تحصيل طلب المتجر #' . $shop_order['order_number'], [
-                        ['account_id' => (int)$bank_account['account_id'], 'type' => 'debit', 'amount' => $order_total_amount],
+                        ['account_id' => $bank_chart_account_id, 'type' => 'debit', 'amount' => $order_total_amount],
                         ['account_id' => (int)$ar_account_id, 'type' => 'credit', 'amount' => $order_total_amount],
                     ], 'shop_order_payment', $order_id, $user_id);
+                    if ($cogs_amount > 0.009) {
+                        $inventory_account_id = (int)(get_accounting_setting($db, 'default_inventory_asset_id') ?: 0);
+                        $cogs_account_id = (int)(get_accounting_setting($db, 'default_cost_of_goods_sold_id') ?: 0);
+                        if (!$inventory_account_id || !$cogs_account_id
+                            || get_account_type($db, $inventory_account_id) !== 'asset'
+                            || get_account_type($db, $cogs_account_id) !== 'expense') {
+                            throw new Exception('اربط حساب أصل المخزون وحساب تكلفة البضاعة المباعة قبل اعتماد طلب المتجر.');
+                        }
+                        create_journal_entry($db, date('Y-m-d'), 'تكلفة بضاعة طلب المتجر #' . $shop_order['order_number'], [
+                            ['account_id' => $cogs_account_id, 'type' => 'debit', 'amount' => round($cogs_amount, 2)],
+                            ['account_id' => $inventory_account_id, 'type' => 'credit', 'amount' => round($cogs_amount, 2)],
+                        ], 'shop_order_cogs', $order_id, $user_id);
+                    }
 
                     // 4. Update bank account balance
                     $new_balance = $bank_account['current_balance'] + $order_total_amount;
@@ -191,17 +232,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') { // No global permission check here,
                     $log_stmt->execute([$bank_account_id, $order_total_amount, $bank_account['current_balance'], $new_balance, $log_desc, $user_id]);
 
                     // 6. Update order status to 'Approved'
-                    $update_order_stmt = $db->prepare("UPDATE shop_orders SET status = 'approved', order_status = 'طلب معتمد', approved_by = ?, selected_bank_id = ?, updated_at = NOW() WHERE id = ?");
+                    $update_order_stmt = $db->prepare("UPDATE shop_orders SET status = 'approved', order_status = 'طلب معتمد', approved_by = ?, selected_bank_id = ?, updated_at = NOW() WHERE id = ? AND status = 'new'");
                     $update_order_stmt->execute([$user_id, $bank_account_id, $order_id]);
+                    if ($update_order_stmt->rowCount() !== 1) throw new Exception('تعذر اعتماد الطلب؛ تحقق من حالته الحالية.');
 
                     $db->commit();
                     $success_message = "تم اعتماد الطلب بنجاح! تم تحديث المخزون ورصيد البنك.";
 
-                } catch (Exception $e) {
+                } catch (Throwable $e) {
                     if ($db->inTransaction()) {
                         $db->rollBack();
                     }
-                    $error_message = "فشل اعتماد الطلب: " . $e->getMessage();
+                    if ($e instanceof PDOException) {
+                        error_log('Shop order approval failed: ' . $e->getMessage());
+                        $error_message = 'تعذر اعتماد الطلب حالياً. تحقق من إعداد الحساب البنكي وحسابات المبيعات والمخزون.';
+                    } else {
+                        $error_message = 'فشل اعتماد الطلب: ' . $e->getMessage();
+                    }
                 }
             }
         }

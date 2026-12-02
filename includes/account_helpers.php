@@ -75,6 +75,68 @@ function getChartAccountBalance(PDO $db, int $account_id, string $type): float
     return journalBalanceByNature($type, $r['total_debit'], $r['total_credit']);
 }
 
+/** Convert supported account currency to the system's YER base currency. */
+function yamanCurrencyToBase(PDO $db, float $amount, string $currency): float
+{
+    $currency = strtoupper(trim($currency));
+    if ($currency === 'YER') return round($amount, 2);
+    if ($currency !== 'SAR') throw new Exception('عملة الحساب غير مدعومة.');
+    $stmt = $db->prepare("SELECT setting_value FROM system_settings WHERE setting_key = 'exchange_rate_sar_yer' LIMIT 1");
+    $stmt->execute();
+    $rate = (float)$stmt->fetchColumn();
+    if ($rate <= 0) throw new Exception('سعر صرف SAR إلى YER غير مضبوط.');
+    return round($amount * $rate, 2);
+}
+
+/** Convert system-base YER amount to a supported account currency. */
+function yamanBaseToCurrency(PDO $db, float $amount, string $currency): float
+{
+    $currency = strtoupper(trim($currency));
+    if ($currency === 'YER') return round($amount, 2);
+    if ($currency !== 'SAR') throw new Exception('عملة الحساب غير مدعومة.');
+    $stmt = $db->prepare("SELECT setting_value FROM system_settings WHERE setting_key = 'exchange_rate_sar_yer' LIMIT 1");
+    $stmt->execute();
+    $rate = (float)$stmt->fetchColumn();
+    if ($rate <= 0) throw new Exception('سعر صرف SAR إلى YER غير مضبوط.');
+    return round($amount / $rate, 2);
+}
+
+/** Mirror a cash receipt/payment into the cash register tables inside a caller transaction. */
+function yamanPostCashMovement(PDO $db, float $amount, string $direction, string $description, int $userId, bool $syncMirrorFromLedger = true): void
+{
+    if (!in_array($direction, ['in', 'out'], true) || !is_finite($amount) || $amount <= 0) {
+        throw new InvalidArgumentException('حركة الصندوق غير صالحة.');
+    }
+    $cashAccountId = (int)(get_accounting_setting($db, 'default_cash_account_id') ?: 0);
+    if (!$cashAccountId || get_account_type($db, $cashAccountId) !== 'asset') {
+        throw new RuntimeException('حساب الصندوق غير مربوط بحساب أصل نشط.');
+    }
+    $cashAccountLock = $db->prepare("SELECT id FROM accounts WHERE id = ? AND is_active = 1 AND type = 'asset' FOR UPDATE");
+    $cashAccountLock->execute([$cashAccountId]);
+    if (!$cashAccountLock->fetchColumn()) throw new RuntimeException('حساب الصندوق غير نشط.');
+    $ledgerBefore = getChartAccountBalance($db, $cashAccountId, 'asset');
+    if ($direction === 'out' && $ledgerBefore + 0.009 < $amount) {
+        throw new RuntimeException('الرصيد المحاسبي للصندوق غير كافٍ.');
+    }
+
+    $cashBox = $db->prepare("SELECT id, current_balance FROM bank_accounts WHERE bank_name = 'الصندوق' AND is_active = 1 ORDER BY id LIMIT 1 FOR UPDATE");
+    $cashBox->execute();
+    $box = $cashBox->fetch(PDO::FETCH_ASSOC);
+    if ($box) {
+        // The journal is authoritative. Resync the display mirror from it so
+        // opening balances entered before this mirror existed remain usable.
+        $before = $syncMirrorFromLedger
+            ? yamanBaseToCurrency($db, $ledgerBefore, (string)($box['currency'] ?: 'YER'))
+            : (float)$box['current_balance'];
+        $nativeAmount = yamanBaseToCurrency($db, $amount, (string)($box['currency'] ?: 'YER'));
+        $after = $direction === 'in' ? $before + $nativeAmount : $before - $nativeAmount;
+        if ($after < -0.009) throw new RuntimeException('الرصيد المسجل في صندوق النقد غير كافٍ.');
+        $db->prepare('UPDATE bank_accounts SET current_balance = ?, updated_at = NOW() WHERE id = ?')->execute([$after, (int)$box['id']]);
+    }
+    $db->prepare('INSERT INTO cash_transactions (amount, type, description, created_by) VALUES (?, ?, ?, ?)')
+        ->execute([$amount, $direction, $description, $userId]);
+}
+
 /**
  * True once the nullable bank_accounts.chart_account_id column exists (P3 migration run).
  * Until then the code behaves as if no bank is linked.

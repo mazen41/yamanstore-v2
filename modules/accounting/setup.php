@@ -8,6 +8,7 @@ $status=yaman_accounting_setup_status($db);
 $labels=[
  'default_cash_account_id'=>'حساب الصندوق', 'default_accounts_receivable_id'=>'الذمم المدينة', 'default_sales_revenue_id'=>'إيرادات المبيعات',
  'default_shipping_revenue_id'=>'إيرادات الشحن', 'default_sales_discount_id'=>'خصومات المبيعات', 'default_purchases_account_id'=>'المشتريات / المخزون',
+ 'default_inventory_asset_id'=>'حساب أصل المخزون المباع', 'default_cost_of_goods_sold_id'=>'تكلفة البضاعة المباعة',
  'default_accounts_payable_id'=>'الذمم الدائنة', 'default_shipping_expense_id'=>'شحن المشتريات', 'default_purchase_card_asset_id'=>'أصل بطاقات الشراء',
  'default_customer_deposit_liability_id'=>'التزامات العملاء', 'default_owner_equity_id'=>'حساب رأس المال', 'default_retained_earnings_id'=>'الأرباح المرحلة', 'capital_entry'=>'قيد رأس المال / الأرصدة الافتتاحية'
 ];

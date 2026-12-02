@@ -48,7 +48,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $from_account = $stmt_from->fetch(PDO::FETCH_ASSOC);
 
         if (!$from_account) throw new Exception('الحساب المصدر غير موجود.');
-        if ($from_account['current_balance'] < $amount) throw new Exception('الرصيد غير كافٍ.');
+        if ((float)$from_account['current_balance'] + 0.009 < (float)$amount) throw new Exception('الرصيد في الحساب البنكي غير كافٍ.');
+        $from_chart_id = resolveBankChartAccountId($db, (int)$from_account_id);
+        if (get_account_type($db, $from_chart_id) !== 'asset') throw new Exception('الحساب البنكي غير مربوط بحساب أصل.');
+        $from_ledger_balance = getChartAccountBalance($db, $from_chart_id, 'asset');
+        $amount_base = yamanCurrencyToBase($db, (float)$amount, (string)($from_account['currency'] ?: 'YER'));
+        if ($from_ledger_balance + 0.009 < $amount_base) throw new Exception('الرصيد المحاسبي غير كافٍ.');
 
         // 2. Subtract from Source Bank
         $new_from_balance = $from_account['current_balance'] - $amount;
@@ -58,13 +63,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             // --- LOGIC FOR TRANSFER TO CASH ---
             $target_name = "الخزينة (كاش)";
             
-            // Log in cash_transactions table
-            $ins_cash = $db->prepare("INSERT INTO cash_transactions (amount, type, description, created_by) VALUES (?, 'in', ?, ?)");
-            $ins_cash->execute([$amount, "تحويل من حساب {$from_account['bank_name']}. " . $description, $_SESSION['user_id']]);
+            if (strtoupper((string)$from_account['currency']) !== 'YER') throw new Exception('التحويل إلى الصندوق متاح حالياً من حساب YER فقط.');
+            yamanPostCashMovement($db, (float)$amount, 'in', "تحويل من حساب {$from_account['bank_name']}. " . $description, (int)$_SESSION['user_id']);
 
-            $from_chart_id = getLinkedBankChartAccountId($db, $from_account_id);
             $cash_chart_id = (int)(get_accounting_setting($db, 'default_cash_account_id') ?: 0);
-            if (!$from_chart_id || !$cash_chart_id) throw new Exception('اربط حساب البنك وحدد حساب الصندوق في إعدادات المحاسبة.');
+            if (!$cash_chart_id) throw new Exception('حدد حساب الصندوق في إعدادات المحاسبة.');
             create_journal_entry($db, date('Y-m-d'), 'تحويل من بنك إلى الصندوق: ' . $description, [
                 ['account_id' => $cash_chart_id, 'type' => 'debit', 'amount' => $amount],
                 ['account_id' => $from_chart_id, 'type' => 'credit', 'amount' => $amount],
@@ -81,17 +84,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $to_account = $stmt_to->fetch(PDO::FETCH_ASSOC);
 
             if (!$to_account) throw new Exception('الحساب الهدف غير موجود.');
-            if (strtoupper((string)$from_account['currency']) !== strtoupper((string)$to_account['currency'])) throw new Exception('لا يمكن التحويل بين حسابين بعملتين مختلفتين من هذه الشاشة.');
-            $from_chart_id = getLinkedBankChartAccountId($db, $from_account_id);
-            $to_chart_id = getLinkedBankChartAccountId($db, $to_account_id);
-            if (!$from_chart_id || !$to_chart_id) throw new Exception('اربط الحسابين بحساباتهما المحاسبية قبل التحويل.');
+            $to_chart_id = resolveBankChartAccountId($db, (int)$to_account_id);
+            if (get_account_type($db, $to_chart_id) !== 'asset') throw new Exception('الحساب الهدف غير مربوط بحساب أصل.');
+            $to_native_amount = yamanBaseToCurrency($db, $amount_base, (string)($to_account['currency'] ?: 'YER'));
             if ($from_chart_id === $to_chart_id) throw new Exception('يجب ربط كل حساب بنكي بحساب محاسبي مستقل حتى يظهر التحويل بشكل صحيح.');
             create_journal_entry($db, date('Y-m-d'), 'تحويل بين حسابين بنكيين: ' . $description, [
-                ['account_id' => $to_chart_id, 'type' => 'debit', 'amount' => $amount],
-                ['account_id' => $from_chart_id, 'type' => 'credit', 'amount' => $amount],
+                ['account_id' => $to_chart_id, 'type' => 'debit', 'amount' => $amount_base],
+                ['account_id' => $from_chart_id, 'type' => 'credit', 'amount' => $amount_base],
             ], 'bank_transfer', null, (int)$_SESSION['user_id']);
 
-            $new_to_balance = $to_account['current_balance'] + $amount;
+            $new_to_balance = $to_account['current_balance'] + $to_native_amount;
             $db->prepare("UPDATE bank_accounts SET current_balance = ? WHERE id = ?")->execute([$new_to_balance, $to_account_id]);
             $target_name = $to_account['bank_name'];
 
@@ -103,7 +105,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             
             $desc_in = "استلام من {$from_account['bank_name']}. " . $description;
             $log_in = $db->prepare("INSERT INTO bank_account_transactions (account_id, transaction_type, amount, balance_before, balance_after, description, related_transaction_id, created_by) VALUES (?, 'transfer_in', ?, ?, ?, ?, ?, ?)");
-            $log_in->execute([$to_account_id, $amount, $to_account['current_balance'], $new_to_balance, $desc_in, $out_transaction_id, $_SESSION['user_id']]);
+            $log_in->execute([$to_account_id, $to_native_amount, $to_account['current_balance'], $new_to_balance, $desc_in, $out_transaction_id, $_SESSION['user_id']]);
             $in_transaction_id = $db->lastInsertId();
             $db->prepare("UPDATE bank_account_transactions SET related_transaction_id = ? WHERE id = ?")->execute([$in_transaction_id, $out_transaction_id]);
         }

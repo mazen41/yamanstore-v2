@@ -10,6 +10,8 @@ function yaman_accounting_setup_status(PDO $db): array
         'default_shipping_revenue_id' => ['revenue'],
         'default_sales_discount_id' => ['contra_revenue', 'expense'],
         'default_purchases_account_id' => ['asset', 'expense'],
+        'default_inventory_asset_id' => ['asset'],
+        'default_cost_of_goods_sold_id' => ['expense'],
         'default_accounts_payable_id' => ['liability'],
         'default_shipping_expense_id' => ['expense'],
         'default_shipping_expense_account_id' => ['expense'],

@@ -54,7 +54,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         $prepared = yaman_prepare_opening_balance_items($db, $openingLines, $equityId);
         $db->beginTransaction();
-        create_journal_entry($db, $entryDate, $description, $prepared['items'], 'opening_balance', null, (int)$_SESSION['user_id']);
+        $entryId = create_journal_entry($db, $entryDate, $description, $prepared['items'], 'opening_balance', null, (int)$_SESSION['user_id']);
+        $bankLinkColumn = bankChartLinkColumn($db);
+        if ($bankLinkColumn !== null) {
+            $mappedBanks = $db->prepare("SELECT id, bank_name, current_balance, currency FROM bank_accounts WHERE `$bankLinkColumn` = ? AND is_active = 1 FOR UPDATE");
+            foreach ($prepared['items'] as $line) {
+                if ($line['type'] !== 'debit' || (float)$line['amount'] <= 0) continue;
+                $mappedBanks->execute([(int)$line['account_id']]);
+                $banks = $mappedBanks->fetchAll(PDO::FETCH_ASSOC);
+                if (count($banks) > 1) throw new RuntimeException('اربط كل حساب بنكي بحساب أصل مستقل قبل تسجيل رصيده الافتتاحي.');
+                if (!$banks) continue;
+                $bank = $banks[0];
+                $nativeAmount = yamanBaseToCurrency($db, (float)$line['amount'], (string)($bank['currency'] ?: 'YER'));
+                $before = (float)$bank['current_balance'];
+                $after = $before + $nativeAmount;
+                $db->prepare('UPDATE bank_accounts SET current_balance = ?, updated_at = NOW() WHERE id = ?')->execute([$after, (int)$bank['id']]);
+                $movementDescription = 'رصيد افتتاحي ' . $description . ' (قيد #' . $entryId . ')';
+                $db->prepare("INSERT INTO bank_account_transactions (account_id, transaction_type, amount, balance_before, balance_after, description, created_by) VALUES (?, 'deposit', ?, ?, ?, ?, ?)")
+                    ->execute([(int)$bank['id'], $nativeAmount, $before, $after, $movementDescription, (int)$_SESSION['user_id']]);
+                if ($bank['bank_name'] === 'الصندوق') {
+                    $db->prepare("INSERT INTO cash_transactions (amount, type, description, created_by) VALUES (?, 'in', ?, ?)")
+                        ->execute([$nativeAmount, $movementDescription, (int)$_SESSION['user_id']]);
+                }
+            }
+        }
         $db->commit();
         header('Location: ' . yaman_app_path('/modules/accounting/opening_balance.php?saved=1')); exit();
     } catch (Throwable $e) {

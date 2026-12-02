@@ -129,6 +129,17 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
         try {
             $db->beginTransaction();
 
+            // Refresh the settlement fields under a row lock so a payment posted
+            // at the same time cannot leave the new customer credit understated.
+            $settlement_stmt = $db->prepare('SELECT customer_id, paid_amount FROM customer_orders WHERE id = ? FOR UPDATE');
+            $settlement_stmt->execute([$order_id]);
+            $settlement = $settlement_stmt->fetch(PDO::FETCH_ASSOC);
+            if (!$settlement) {
+                throw new Exception('الطلب غير موجود.');
+            }
+            $order['customer_id'] = $settlement['customer_id'];
+            $order['paid_amount'] = $settlement['paid_amount'];
+
             // --- Detect if financial values should be preserved (no manual override, no shipping/discount changes, no damaged items changes) ---
             // Compare by total sum — catches add, delete, AND price edits reliably
             $original_damaged_total_check = 0;
@@ -251,11 +262,21 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
             }
 
             $paid_amount = (float)($order['paid_amount'] ?? 0);
-            if ($final_amount + 0.009 < $paid_amount) {
-                throw new Exception('لا يمكن خفض إجمالي الطلب إلى أقل من المبلغ المحصل. سجّل رد المبلغ الزائد أولاً.');
-            }
-            if (!$preserve_financial_values && abs($final_amount - (float)($order['final_amount'] ?? 0)) > 0.009 && $paid_amount > 0.009) {
-                throw new Exception('لا يمكن تعديل إجمالي طلب عليه دفعات؛ استخدم إجراء تسوية أو إشعار دائن حتى لا ينفصل القيد عن الدفعات المحصلة.');
+            $customer_credit = round(max(0, $paid_amount - $final_amount), 2);
+            if ($customer_credit > 0.009) {
+                if (empty($order['customer_id'])) {
+                    throw new Exception('لا يمكن تسجيل رصيد دائن لهذا الطلب دون ربطه بعميل.');
+                }
+                $credit_account_id = (int)(get_accounting_setting($db, 'default_customer_deposit_liability_id') ?: 0);
+                if (!$credit_account_id || get_account_type($db, $credit_account_id) !== 'liability') {
+                    throw new Exception('إعداد حساب التزامات أرصدة العملاء مطلوب قبل خفض إجمالي طلب مدفوع.');
+                }
+                $allocated_stmt = $db->prepare('SELECT COALESCE(SUM(amount), 0) FROM customer_refund_allocations WHERE order_id = ?');
+                $allocated_stmt->execute([$order_id]);
+                $already_refunded = (float)$allocated_stmt->fetchColumn();
+                if ($customer_credit + 0.009 < $already_refunded) {
+                    throw new Exception('قيمة التعديل أقل من المبالغ التي سبق ردها للعميل لهذا الطلب.');
+                }
             }
 
             // --- 2. Update Main Order ---
@@ -410,11 +431,16 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                     $tax_payable_id      = get_accounting_setting($db, 'default_vat_payable_id');
                     $description         = "تعديل إيراد الطلب رقم " . $order['order_number'];
                     $entry_items = [
-                        ['account_id' => $ar_account_id,       'type' => 'debit',  'amount' => $final_amount],
+                        // Keep collected cash matched against receivables. Any excess
+                        // collection becomes a customer liability available for payout.
+                        ['account_id' => $ar_account_id,       'type' => 'debit',  'amount' => max($final_amount, $paid_amount)],
                         ['account_id' => $discount_account_id, 'type' => 'debit',  'amount' => $total_discount_for_journal],
                         ['account_id' => $sales_account_id,    'type' => 'credit', 'amount' => $subtotal_amount],
                         ['account_id' => $shipping_account_id, 'type' => 'credit', 'amount' => $shipping_cost],
                     ];
+                    if ($customer_credit > 0.009) {
+                        $entry_items[] = ['account_id' => $credit_account_id, 'type' => 'credit', 'amount' => $customer_credit];
+                    }
                     if ($tax_amount > 0) {
                         if (empty($tax_payable_id) || get_account_type($db, (int)$tax_payable_id) !== 'liability') {
                             throw new Exception('اربط حساب ضريبة المبيعات قبل تعديل طلب خاضع للضريبة.');

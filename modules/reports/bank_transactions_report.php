@@ -21,6 +21,10 @@ $where  = [];
 $params = [];
 if ($type === 'all') {
     $where[] = "t.transaction_type IN ('deposit','withdrawal','transfer_in','transfer_out')";
+} elseif ($type === 'deposit') {
+    $where[] = "t.transaction_type IN ('deposit','transfer_in')";
+} elseif ($type === 'withdrawal') {
+    $where[] = "t.transaction_type IN ('withdrawal','transfer_out')";
 } else {
     $where[]  = "t.transaction_type = ?";
     $params[] = $type;
@@ -97,9 +101,9 @@ try {
             if ($type === 'deposit' && !$isIncoming) continue;
             if ($type === 'withdrawal' && $isIncoming) continue;
             $movementType = $isIncoming ? 'transfer_in' : 'transfer_out';
-            $duplicate = $db->prepare('SELECT 1 FROM bank_account_transactions WHERE account_id=? AND transaction_type=? AND ABS(amount-?)<0.005 AND DATE(created_at)=DATE(?) AND description LIKE ? LIMIT 1');
+            $duplicate = $db->prepare('SELECT 1 FROM bank_account_transactions WHERE account_id=? AND transaction_type=? AND (description LIKE ? OR (ABS(amount-?)<0.005 AND DATE(created_at)=DATE(?) AND description LIKE ?)) LIMIT 1');
             $snapshotName = (string)$transfer[$side . '_name_snapshot'];
-            $duplicate->execute([(int)$transfer[$side . '_id'], $movementType, (float)$transfer['amount'], $transfer['created_at'], '%' . ($isIncoming ? $transfer['from_name_snapshot'] : $transfer['to_name_snapshot']) . '%']);
+            $duplicate->execute([(int)$transfer[$side . '_id'], $movementType, '%[تحويل #' . (int)$transfer['id'] . ']%', (float)$transfer['amount'], $transfer['created_at'], '%' . ($isIncoming ? $transfer['from_name_snapshot'] : $transfer['to_name_snapshot']) . '%']);
             if ($duplicate->fetchColumn()) continue;
             $rows[] = [
                 'id' => 'T' . $transfer['id'] . $side,

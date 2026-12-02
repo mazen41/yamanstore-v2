@@ -28,6 +28,7 @@ if (!isset($_SESSION['user_id'])) {
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/accounting_setup.php';
+require_once '../../includes/account_helpers.php';
 require_once '../../includes/csrf.php';
 yaman_csrf_require_post();
 if (!hasPermission($_SESSION['user_id'], 'payments', 'edit')) {
@@ -153,6 +154,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && empty($error_message)) {
              $error_message = 'يرجى تحديد تاريخ الدفع.';
         } elseif ($new_method === 'transfer' && empty($new_bank_account_id)) {
             $error_message = 'يرجى اختيار الحساب البنكي عند استخدام طريقة التحويل البنكي.';
+        } elseif (!in_array($new_method, ['cash', 'transfer'], true)) {
+            $error_message = 'يمكن تعديل الدفعة إلى نقدي أو تحويل بنكي فقط.';
         }
     }
 
@@ -161,23 +164,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && empty($error_message)) {
         try {
             $db->beginTransaction();
 
-            // 1) Adjust bank account balances based on payment method and amount changes
-            // Reverse the effect of the OLD payment
+            // 1) Reverse the old receiving movement and post the new one. Keep
+            // the subledger rows in the same transaction as the journal edit.
             if ($old_method === 'transfer' && !empty($old_bank_account_id) && $old_amount > 0) {
-                $rev_stmt = $db->prepare('UPDATE bank_accounts SET current_balance = COALESCE(current_balance,0) - ? WHERE id = ?');
-                $rev_stmt->execute([$old_amount, $old_bank_account_id]);
+                $old_bank_stmt = $db->prepare('SELECT current_balance, currency FROM bank_accounts WHERE id = ? AND is_active = 1 FOR UPDATE');
+                $old_bank_stmt->execute([(int)$old_bank_account_id]);
+                $old_bank = $old_bank_stmt->fetch(PDO::FETCH_ASSOC);
+                if (!$old_bank || strtoupper((string)$old_bank['currency']) !== 'YER') throw new Exception('الحساب البنكي السابق غير نشط أو عملته لا تطابق عملة الدفعة.');
+                $old_chart_id = resolveBankChartAccountId($db, (int)$old_bank_account_id);
+                if (get_account_type($db, $old_chart_id) !== 'asset' || getChartAccountBalance($db, $old_chart_id, 'asset') + 0.009 < $old_amount) throw new Exception('لا يمكن عكس الدفعة لأن الرصيد المحاسبي للبنك أصبح أقل من مبلغها.');
+                $old_after = (float)$old_bank['current_balance'] - $old_amount;
+                if ($old_after < -0.009) throw new Exception('لا يمكن عكس الدفعة لأن رصيد البنك أصبح أقل من مبلغها.');
+                $db->prepare('UPDATE bank_accounts SET current_balance = ?, updated_at = NOW() WHERE id = ?')->execute([$old_after, (int)$old_bank_account_id]);
+                $db->prepare("INSERT INTO bank_account_transactions (account_id, transaction_type, amount, balance_before, balance_after, description, created_by) VALUES (?, 'withdrawal', ?, ?, ?, ?, ?)")
+                    ->execute([(int)$old_bank_account_id, $old_amount, $old_bank['current_balance'], $old_after, 'عكس تعديل دفعة ' . ($payment['payment_number'] ?? $payment_id), $_SESSION['user_id']]);
             } elseif ($old_method === 'cash' && $old_amount > 0) {
-                 $db->prepare("UPDATE bank_accounts SET current_balance = COALESCE(current_balance, 0) - ? WHERE bank_name = 'الصندوق'")
-                   ->execute([$old_amount]);
+                yamanPostCashMovement($db, $old_amount, 'out', 'عكس تعديل دفعة ' . ($payment['payment_number'] ?? $payment_id), (int)$_SESSION['user_id']);
             }
 
-            // Apply the effect of the NEW payment
             if ($new_method === 'transfer' && !empty($new_bank_account_id) && $new_amount > 0) {
-                $add_stmt = $db->prepare('UPDATE bank_accounts SET current_balance = COALESCE(current_balance,0) + ? WHERE id = ?');
-                $add_stmt->execute([$new_amount, $new_bank_account_id]);
+                $new_bank_stmt = $db->prepare('SELECT current_balance, currency FROM bank_accounts WHERE id = ? AND is_active = 1 FOR UPDATE');
+                $new_bank_stmt->execute([$new_bank_account_id]);
+                $new_bank = $new_bank_stmt->fetch(PDO::FETCH_ASSOC);
+                if (!$new_bank || strtoupper((string)$new_bank['currency']) !== 'YER') throw new Exception('الحساب البنكي الجديد غير نشط أو عملته لا تطابق عملة الدفعة.');
+                $new_chart_id = resolveBankChartAccountId($db, (int)$new_bank_account_id);
+                if (get_account_type($db, $new_chart_id) !== 'asset') throw new Exception('الحساب البنكي الجديد غير مربوط بحساب أصل.');
+                $new_after = (float)$new_bank['current_balance'] + $new_amount;
+                $db->prepare('UPDATE bank_accounts SET current_balance = ?, updated_at = NOW() WHERE id = ?')->execute([$new_after, $new_bank_account_id]);
+                $db->prepare("INSERT INTO bank_account_transactions (account_id, transaction_type, amount, balance_before, balance_after, description, created_by) VALUES (?, 'deposit', ?, ?, ?, ?, ?)")
+                    ->execute([$new_bank_account_id, $new_amount, $new_bank['current_balance'], $new_after, 'تحصيل دفعة معدلة ' . ($payment['payment_number'] ?? $payment_id), $_SESSION['user_id']]);
             } elseif ($new_method === 'cash' && $new_amount > 0) {
-                $db->prepare("UPDATE bank_accounts SET current_balance = COALESCE(current_balance, 0) + ? WHERE bank_name = 'الصندوق'")
-                   ->execute([$new_amount]);
+                yamanPostCashMovement($db, $new_amount, 'in', 'تحصيل دفعة معدلة ' . ($payment['payment_number'] ?? $payment_id), (int)$_SESSION['user_id'], $old_method !== 'cash');
             }
             
             // 2) Update the payment row in the database
@@ -270,15 +287,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && empty($error_message)) {
                 $receiving_account_id = null; 
 
                 if ($new_method === 'transfer' && !empty($new_bank_account_id)) {
-                    $bank_stmt_coa = $db->prepare("SELECT account_id FROM bank_accounts WHERE id = ?");
-                    $bank_stmt_coa->execute([$new_bank_account_id]);
-                    $receiving_account_id = $bank_stmt_coa->fetchColumn();
+                    $receiving_account_id = resolveBankChartAccountId($db, $new_bank_account_id);
                 } else {
                     $receiving_account_id = $cash_account_id;
                 }
                 
                 if (!$ar_account_id || empty($receiving_account_id)) {
                     throw new Exception("إعدادات المحاسبة غير مكتملة أو فشل في تحديد الحساب المستلم.");
+                }
+                if (get_account_type($db, (int)$ar_account_id) !== 'asset' || get_account_type($db, (int)$receiving_account_id) !== 'asset') {
+                    throw new Exception('حساب العميل والحساب المستلم يجب أن يكونا من الأصول.');
                 }
 
                 $cust_stmt_desc = $db->prepare("SELECT name FROM customers WHERE id = ?");

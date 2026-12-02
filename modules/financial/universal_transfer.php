@@ -76,7 +76,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $nameSql = $type === 'bank' ? "CASE WHEN COALESCE(account_name, '') = '' OR account_name = bank_name THEN bank_name ELSE CONCAT(bank_name, ' - ', account_name) END" : 'name';
             // nature: bank accounts are assets; chart accounts use their type (asset, liability, equity, revenue, expense, ...)
             $natureSql = $type === 'bank' ? "'asset'" : 'type';
-            $sql = "SELECT {$nameSql} AS display_name, currency, current_balance, {$natureSql} AS nature FROM {$table} WHERE id = ? AND is_active = 1" . ($lock ? ' FOR UPDATE' : '');
+            $sql = "SELECT {$nameSql} AS display_name, currency, current_balance, {$natureSql} AS nature" . ($type === 'bank' ? ', account_id AS chart_account_id' : '') . " FROM {$table} WHERE id = ? AND is_active = 1" . ($lock ? ' FOR UPDATE' : '');
             $stmt = $db->prepare($sql);
             $stmt->execute([$id]);
             $row = $stmt->fetch(PDO::FETCH_ASSOC);
@@ -94,29 +94,41 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         $from_currency = strtoupper(trim($from_account['currency'] ?? ''));
         $to_currency = strtoupper(trim($to_account['currency'] ?? ''));
-        if ($from_currency === '' || $to_currency === '' || $from_currency !== $to_currency) {
-            throw new Exception('لا يمكن التحويل بين حسابين بعملتين مختلفتين. اختر حسابين بنفس العملة.');
+        if ($from_currency === '') $from_currency = 'YER';
+        if ($to_currency === '') $to_currency = 'YER';
+        if (($from_account['nature'] ?? '') !== 'asset' || ($to_account['nature'] ?? '') !== 'asset') {
+            throw new Exception('التحويل المباشر متاح بين الحسابات البنكية وحسابات الأصول فقط.');
         }
-        // Balance check applies only to asset sources (bank or asset chart accounts).
-        // Liability, equity and revenue sources are allowed to go the other way (P3).
-        $from_is_asset = ($from_account['nature'] ?? '') === 'asset';
-        if ($from_is_asset && (float)$from_account['current_balance'] < (float)$amount) {
+        if ((float)$from_account['current_balance'] + 0.0005 < (float)$amount) {
             throw new Exception('الرصيد في الحساب المصدر غير كافٍ.');
         }
+        $base_amount = yamanCurrencyToBase($db, (float)$amount, $from_currency);
+        $to_native_amount = yamanBaseToCurrency($db, $base_amount, $to_currency);
 
         $from_display_name = $from_account['display_name'];
         $to_display_name = $to_account['display_name'];
+        $bank_transfer_description = 'تحويل من ' . $from_display_name . ' إلى ' . $to_display_name;
+        if ($description !== '') $bank_transfer_description .= ' — ' . $description;
 
-        // Bank balances live in bank_accounts. Chart balances are journal-based, so only the journal entry below moves them (P3).
+        // Bank balances are stored in each bank's native currency; journal values
+        // use YER. The transfer record retains its source amount and currency.
+        $from_bank_log_id = null;
+        $to_bank_log_id = null;
         if ($from_type === 'bank') {
             $update_from = $db->prepare("UPDATE bank_accounts SET current_balance = current_balance - ? WHERE id = ? AND current_balance >= ?");
             $update_from->execute([$amount, $from_id, $amount]);
             if ($update_from->rowCount() !== 1) throw new Exception('تعذر خصم المبلغ. راجع رصيد الحساب وحاول مرة أخرى.');
+            $db->prepare("INSERT INTO bank_account_transactions (account_id, transaction_type, amount, balance_before, balance_after, description, created_by) VALUES (?, 'transfer_out', ?, ?, ?, ?, ?)")
+                ->execute([$from_id, $amount, $from_account['current_balance'], (float)$from_account['current_balance'] - (float)$amount, $bank_transfer_description, $user_id]);
+            $from_bank_log_id = (int)$db->lastInsertId();
         }
         if ($to_type === 'bank') {
             $update_to = $db->prepare("UPDATE bank_accounts SET current_balance = current_balance + ? WHERE id = ? AND is_active = 1");
-            $update_to->execute([$amount, $to_id]);
+            $update_to->execute([$to_native_amount, $to_id]);
             if ($update_to->rowCount() !== 1) throw new Exception('تعذر إضافة المبلغ إلى الحساب الهدف.');
+            $db->prepare("INSERT INTO bank_account_transactions (account_id, transaction_type, amount, balance_before, balance_after, description, created_by) VALUES (?, 'transfer_in', ?, ?, ?, ?, ?)")
+                ->execute([$to_id, $to_native_amount, $to_account['current_balance'], (float)$to_account['current_balance'] + $to_native_amount, $bank_transfer_description, $user_id]);
+            $to_bank_log_id = (int)$db->lastInsertId();
         }
 
         // --- 5. Log the transaction in our new table ---
@@ -140,16 +152,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // --- P3: balanced journal entry. Receiver is debited, sender is credited. ---
         // A bank side posts to its linked chart account, or to 1202 if none is linked.
         $transfer_id = (int)$db->lastInsertId();
+        foreach ([$from_bank_log_id, $to_bank_log_id] as $bankLogId) {
+            if ($bankLogId) {
+                $db->prepare('UPDATE bank_account_transactions SET description = CONCAT(description, ?) WHERE id = ?')
+                    ->execute([' [تحويل #' . $transfer_id . ']', $bankLogId]);
+            }
+        }
         $from_chart_id = $from_type === 'account' ? (int)$from_id : resolveBankChartAccountId($db, (int)$from_id);
         $to_chart_id = $to_type === 'account' ? (int)$to_id : resolveBankChartAccountId($db, (int)$to_id);
         if (!$from_chart_id || !$to_chart_id) throw new Exception('اربط كل حساب بنكي بحسابه المحاسبي قبل التحويل.');
+        if ($from_chart_id === $to_chart_id) throw new Exception('الحسابان البنكيان مرتبطان بنفس حساب الدليل؛ اربط كل بنك بحساب أصل مستقل قبل التحويل.');
+        $chart_check = $db->prepare("SELECT COUNT(*) FROM accounts WHERE id IN (?, ?) AND is_active = 1 AND type = 'asset'");
+        $chart_check->execute([$from_chart_id, $to_chart_id]);
+        if ((int)$chart_check->fetchColumn() !== 2) throw new Exception('اربط التحويل بحسابي أصل نشطين في دليل الحسابات.');
         create_journal_entry(
             $db,
             $transaction_date,
             $description !== '' ? $description : 'تحويل بين الحسابات',
             [
-                ['account_id' => $to_chart_id, 'type' => 'debit', 'amount' => (float)$amount],
-                ['account_id' => $from_chart_id, 'type' => 'credit', 'amount' => (float)$amount],
+                ['account_id' => $to_chart_id, 'type' => 'debit', 'amount' => $base_amount],
+                ['account_id' => $from_chart_id, 'type' => 'credit', 'amount' => $base_amount],
             ],
             'universal_transfer',
             $transfer_id,

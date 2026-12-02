@@ -10,6 +10,7 @@ if (!isset($_SESSION['user_id'])) {
 // Include necessary files
 require_once '../../config/database.php';
 require_once '../../includes/accounting_functions.php';
+require_once '../../includes/account_helpers.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/csrf.php';
 yaman_csrf_require_post();
@@ -94,8 +95,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         $error_message = 'يرجى اختيار الحساب البنكي عند استخدام طريقة الدفع "تحويل بنكي"';
     } elseif ($payment_method === 'cash' && $currency !== 'YER') {
         $error_message = 'حساب الصندوق الحالي بالريال اليمني فقط؛ اختر حساباً بنكياً يطابق عملة المصروف.';
-    } elseif ($is_customer_refund && empty($refund_order_id)) {
-        $error_message = 'يرجى اختيار الطلب المراد رد المبلغ له';
+    } elseif ($is_customer_refund) {
+        $error_message = 'لا تسجل رد أموال العميل كمصروف. استخدم صفحة دفع مستحقات العملاء حتى يُخفض الالتزام ويُسجل الدفع على الطلب.';
     } else {
         try {
             $db->beginTransaction();
@@ -210,27 +211,19 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             // which aligns with the 'approved' status in the insert.
             $bank_accounting_id = null;
             if ($payment_method === 'bank_transfer' && $bank_account_id) {
-                $bank_lock = $db->prepare('SELECT current_balance, currency, account_id FROM bank_accounts WHERE id = ? AND is_active = 1 FOR UPDATE');
+                $bank_lock = $db->prepare('SELECT current_balance, currency FROM bank_accounts WHERE id = ? AND is_active = 1 FOR UPDATE');
                 $bank_lock->execute([$bank_account_id]);
                 $bank_row = $bank_lock->fetch(PDO::FETCH_ASSOC);
                 if (!$bank_row || (float)$bank_row['current_balance'] + 0.009 < $amount) throw new Exception('رصيد الحساب البنكي غير كافٍ.');
                 if (strtoupper((string)$bank_row['currency']) !== $currency) throw new Exception('عملة المصروف لا تطابق عملة الحساب البنكي.');
-                if (empty($bank_row['account_id'])) throw new Exception('اربط الحساب البنكي بدليل الحسابات أولاً.');
-                $bank_accounting_id = (int)$bank_row['account_id'];
+                $bank_accounting_id = resolveBankChartAccountId($db, $bank_account_id);
+                if (get_account_type($db, $bank_accounting_id) !== 'asset') throw new Exception('الحساب المحاسبي المرتبط بالبنك يجب أن يكون حساب أصل.');
                 $bank_after = (float)$bank_row['current_balance'] - $amount;
                 $db->prepare("UPDATE bank_accounts SET current_balance = ? WHERE id = ?")->execute([$bank_after, $bank_account_id]);
                 $db->prepare("INSERT INTO bank_account_transactions (account_id, transaction_type, amount, balance_before, balance_after, description, created_by) VALUES (?, 'withdrawal', ?, ?, ?, ?, ?)")
                     ->execute([$bank_account_id, $amount, $bank_row['current_balance'], $bank_after, 'مصروف ' . $expense_number, $_SESSION['user_id']]);
             } elseif ($payment_method === 'cash') {
-                $cash_lock = $db->prepare("SELECT id, current_balance FROM bank_accounts WHERE bank_name = 'الصندوق' AND is_active = 1 ORDER BY id LIMIT 1 FOR UPDATE");
-                $cash_lock->execute();
-                $cash_row = $cash_lock->fetch(PDO::FETCH_ASSOC);
-                if ($cash_row) {
-                    if ((float)$cash_row['current_balance'] + 0.009 < $amount) throw new Exception('رصيد الصندوق غير كافٍ.');
-                    $db->prepare('UPDATE bank_accounts SET current_balance = current_balance - ? WHERE id = ?')->execute([$amount, $cash_row['id']]);
-                }
-                $db->prepare("INSERT INTO cash_transactions (amount, type, description, created_by) VALUES (?, 'out', ?, ?)")
-                    ->execute([$amount, 'مصروف ' . $expense_number, $_SESSION['user_id']]);
+                yamanPostCashMovement($db, $amount, 'out', 'مصروف ' . $expense_number, (int)$_SESSION['user_id']);
             }
 
             // --- Step 6: Create the corresponding accounting journal entry ---
@@ -425,6 +418,8 @@ include '../../includes/header.php';
 
                     <!-- Order Selection for Refund (Conditional) — searchable -->
                     <div class="mb-6 p-4 bg-amber-50 border border-amber-200 rounded-lg" id="customer-refund-wrapper" style="display:none;">
+                        <p class="text-sm text-amber-900">تُسجل مستحقات العملاء من شاشة الدفع المخصصة حتى تُحدّث الالتزامات والطلبات والبنك معاً.</p>
+                        <a class="inline-block mt-2 font-bold text-indigo-700 underline" href="../payments/customer_refund.php">فتح دفع مستحقات العملاء</a>
                         <input type="hidden" name="is_customer_refund" id="is_customer_refund" value="0">
                         <input type="hidden" name="customer_id" id="refund_customer_id" value="">
                         <input type="hidden" name="refund_order_id" id="refund_order_id" value="">

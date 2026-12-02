@@ -55,10 +55,43 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_action'])) {
     try {
         if ($_POST['ajax_action'] === 'update_status' && $can_edit_orders) {
             $order_id = (int)$_POST['order_id'];
-            $new_status = $_POST['status'];
-            
-            $stmt = $db->prepare("UPDATE shop_orders SET order_status = ? WHERE id = ?");
-            if ($stmt->execute([$new_status, $order_id])) {
+            $new_status = trim((string)($_POST['status'] ?? ''));
+            $status_length = function_exists('mb_strlen') ? mb_strlen($new_status, 'UTF-8') : strlen($new_status);
+            if ($order_id < 1 || $new_status === '' || $status_length > 100) {
+                throw new InvalidArgumentException('الطلب أو الحالة المحددة غير صالحة.');
+            }
+
+            $status_check = $db->prepare('SELECT 1 FROM shop_order_statuses WHERE status_name = ? LIMIT 1');
+            $status_check->execute([$new_status]);
+            if (!$status_check->fetchColumn()) throw new InvalidArgumentException('الحالة المحددة غير موجودة في إعدادات حالات الطلب.');
+
+            $db->beginTransaction();
+            $order_check = $db->prepare('SELECT status, order_status FROM shop_orders WHERE id = ? FOR UPDATE');
+            $order_check->execute([$order_id]);
+            $shop_order = $order_check->fetch(PDO::FETCH_ASSOC);
+            if (!$shop_order) throw new InvalidArgumentException('الطلب غير موجود.');
+            if ($shop_order['order_status'] === $new_status) {
+                $db->commit();
+                $response['success'] = true;
+                $response['message'] = 'حالة الطلب لم تتغير.';
+            } else {
+                $reserved_statuses = ['طلب جديد', 'طلب معتمد', 'مرفوض', 'new', 'approved', 'rejected'];
+                if (in_array($new_status, $reserved_statuses, true)) {
+                    throw new InvalidArgumentException('اعتماد الطلب أو رفضه يجب أن يتم من صفحة تفاصيل الطلب حتى تُسجل الحركة المحاسبية والمخزون.');
+                }
+                if (in_array($shop_order['status'], ['completed', 'cancelled', 'rejected'], true)) {
+                    throw new InvalidArgumentException('لا يمكن تغيير حالة طلب مكتمل أو ملغى أو مرفوض.');
+                }
+                if ($shop_order['status'] !== 'approved') {
+                    throw new InvalidArgumentException('اعتمد الطلب أولاً من صفحة تفاصيله قبل تحديث حالة التنفيذ أو التسليم.');
+                }
+
+                $terminal_delivery_statuses = ['تم التوصيل', 'تم التسليم', 'delivered', 'completed'];
+                $business_status = in_array($new_status, $terminal_delivery_statuses, true) ? 'completed' : 'approved';
+                $update = $db->prepare('UPDATE shop_orders SET order_status = ?, status = ?, updated_at = NOW() WHERE id = ?');
+                $update->execute([$new_status, $business_status, $order_id]);
+                if ($update->rowCount() !== 1) throw new RuntimeException('تعذر حفظ حالة الطلب.');
+                $db->commit();
                 $response['success'] = true;
                 $response['message'] = 'تم تحديث حالة الطلب بنجاح';
             }
@@ -81,8 +114,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_action'])) {
         } else {
             $response['message'] = 'ليس لديك صلاحية للقيام بهذا الإجراء.';
         }
-    } catch (PDOException $e) {
-        $response['message'] = 'خطأ في قاعدة البيانات: ' . $e->getMessage();
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) $db->rollBack();
+        if ($e instanceof PDOException) {
+            error_log('Shop order status update failed: ' . $e->getMessage());
+            http_response_code(500);
+            $response['message'] = 'تعذر تحديث حالة الطلب حالياً. راجع إعدادات حالات الطلب أو اتصل بالمسؤول.';
+        } else {
+            http_response_code(400);
+            $response['message'] = $e->getMessage();
+        }
     }
     echo json_encode($response);
     exit;
@@ -140,6 +181,7 @@ try {
                         o.discount_amount,
                         o.payment_evidence_url, 
                         o.order_status,
+                        o.status,
                         c.name AS customer_name,
                         c.mobile_number,
                         
@@ -432,9 +474,10 @@ include '../../includes/header.php';
                                 <!-- Status Dropdown -->
                                 <td>
                                     <?php if ($can_edit_orders): ?>
-                                        <select class="status-dropdown" data-order-id="<?php echo $order['id']; ?>" data-original-status="<?php echo htmlspecialchars($order['order_status']); ?>" style="<?php echo $order['order_status'] == 'مرفوض' ? 'color:#dc2626;' : ($order['order_status'] == 'طلب معتمد' ? 'color:#059669;' : 'color:#d97706;'); ?>">
+                                        <select class="status-dropdown" data-order-id="<?php echo $order['id']; ?>" data-original-status="<?php echo htmlspecialchars($order['order_status']); ?>" <?php echo $order['status'] === 'approved' ? '' : 'disabled title="اعتمد الطلب أولاً من صفحة التفاصيل"'; ?> style="<?php echo $order['order_status'] == 'مرفوض' ? 'color:#dc2626;' : ($order['order_status'] == 'طلب معتمد' ? 'color:#059669;' : 'color:#d97706;'); ?>">
                                             <?php foreach ($all_statuses as $status): ?>
-                                                <option value="<?php echo htmlspecialchars($status); ?>" <?php echo ($order['order_status'] == $status) ? 'selected' : ''; ?>><?php echo htmlspecialchars($status); ?></option>
+                                                <?php $reserved_status = in_array($status, ['طلب جديد', 'طلب معتمد', 'مرفوض', 'new', 'approved', 'rejected'], true); ?>
+                                                <option value="<?php echo htmlspecialchars($status); ?>" <?php echo ($order['order_status'] == $status) ? 'selected' : ''; ?> <?php echo $reserved_status ? 'disabled' : ''; ?>><?php echo htmlspecialchars($status); ?></option>
                                             <?php endforeach; ?>
                                         </select>
                                     <?php else: ?>
