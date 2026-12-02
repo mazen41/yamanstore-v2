@@ -131,7 +131,7 @@ include '../../includes/header.php';
             <div class="bg-white rounded-2xl shadow-md p-5 border-r-4 border-blue-500">
                 <div class="text-sm font-semibold text-gray-600">صافي الربح / الخسارة</div>
                 <div class="text-2xl font-bold mt-1 <?php echo $pl['net_profit'] >= 0 ? 'text-emerald-600' : 'text-red-600'; ?>"><?php echo fmt($pl['net_profit']); ?> ر.ي</div>
-                <p class="text-xs text-gray-500 mt-2">= الإيرادات (المدفوع) − المصروفات المعتمدة</p>
+                <p class="text-xs text-gray-500 mt-2">= صافي الإيرادات والمصروفات المثبتة في دفتر اليومية خلال الفترة.</p>
                 <div class="mt-3 pt-3 border-t">
                     <div class="text-xs font-semibold text-gray-600">صافي الربح من القيود المحاسبية</div>
                     <div class="text-lg font-bold mt-1 <?php echo $pl['net_after_basket_cost'] >= 0 ? 'text-emerald-600' : 'text-red-600'; ?>"><?php echo fmt($pl['net_after_basket_cost']); ?> ر.ي</div>

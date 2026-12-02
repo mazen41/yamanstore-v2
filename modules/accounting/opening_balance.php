@@ -28,7 +28,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!in_array('capital_entry', $status['missing'], true)) throw new RuntimeException('إعداد المحاسبة مكتمل بالفعل.');
             $otherMissing = array_values(array_diff($status['missing'], ['capital_entry']));
             if ($otherMissing) throw new RuntimeException('أكمل إعداد روابط الحسابات أولاً قبل اعتماد الأرصدة الافتتاحية.');
-            if (!in_array('capital_entry', $status['missing'], true)) throw new RuntimeException('سجّل قيداً افتتاحياً واحداً على الأقل أولاً.');
             $hasEntry = (int)$db->query("SELECT COUNT(*) FROM journal_entries je
                 WHERE COALESCE(je.source_module,'') IN ('opening_balance','bank_opening','bank_opening_balance')
                 AND EXISTS (SELECT 1 FROM journal_entry_items oi JOIN accounts oa ON oa.id=oi.account_id
@@ -55,6 +54,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $prepared = yaman_prepare_opening_balance_items($db, $openingLines, $equityId);
         $db->beginTransaction();
         $entryId = create_journal_entry($db, $entryDate, $description, $prepared['items'], 'opening_balance', null, (int)$_SESSION['user_id']);
+        $db->prepare("UPDATE journal_entries SET source_id = ? WHERE id = ? AND source_module = 'opening_balance'")->execute([$entryId, $entryId]);
         // Every new opening entry keeps setup open until the user explicitly
         // marks all opening balances complete, even if an old completion flag survived a reset.
         $db->prepare("INSERT INTO accounting_settings (setting_key, setting_value) VALUES ('opening_balance_setup_complete', '0') ON DUPLICATE KEY UPDATE setting_value='0'")->execute();

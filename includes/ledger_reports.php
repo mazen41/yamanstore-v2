@@ -89,7 +89,7 @@ function yaman_ledger_balance_sheet(PDO $db, string $asOf): array
         elseif ($row['type']==='equity') $equity[]=$item;
     }
     $earnings = yaman_ledger_retained_earnings($db, $asOf);
-    $equity[]=['code'=>'','name'=>'الأرباح المحتجزة / نتيجة الفترات السابقة','value'=>$earnings];
+    $equity[]=['code'=>'','name'=>'نتيجة الفترة الحالية منذ آخر إقفال','value'=>$earnings];
     $sum = static fn(array $rows): float => array_sum(array_column($rows,'value'));
     $assetsTotal=$sum($assets); $liabilitiesTotal=$sum($liabilities); $equityTotal=$sum($equity);
     $imbalances=yaman_ledger_unbalanced_entries($db,$asOf);

@@ -613,7 +613,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             // ===================================================================
             
             $generated_invoice_number = null; 
-            $final_order_number_for_accounting = $temporary_unique_order_number; // Default for accounting if invoice generation fails
+            $final_order_number_for_accounting = (string)$final_order_number;
 
             // ===================================================================
             // Auto Invoice AND Derive Order Number (MODIFIED LOGIC)
@@ -645,7 +645,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 $discount_account_id = get_accounting_setting($db, 'default_sales_discount_id');
                 $tax_payable_id = get_accounting_setting($db, 'default_vat_payable_id');
 
-                // Use the *final* generated order_number (numeric suffix) for the description
+                // Use the actual persisted order number in the posted journal description.
                 $description = "إيراد الطلب رقم " . $final_order_number_for_accounting . " للعميل " . $customer['name'];
                 
                 // This logic correctly balances the entry:
@@ -1041,6 +1041,28 @@ include '../../includes/header.php';
     const customerDetails = document.getElementById('customerDetails');
     const customerTypeDetails = document.getElementById('customerTypeDetails');
     const allCustomers = Array.from(customerSelect.options).slice(1);
+    let customerSearchSequence = 0;
+
+    function appendCustomerOption(customer) {
+        let option = Array.from(customerSelect.options).find(item => item.value === String(customer.id));
+        if (!option) {
+            option = document.createElement('option');
+            option.value = customer.id;
+            option.textContent = `${customer.name} (${customer.customer_code})`;
+            customerSelect.appendChild(option);
+        }
+        option.dataset.mobile = customer.mobile_number || '';
+        option.dataset.whatsapp = customer.whatsapp_number || '';
+        option.dataset.email = customer.email || '';
+        option.dataset.city = customer.city_name || '';
+        option.dataset.name = customer.name || '';
+        option.dataset.code = customer.customer_code || '';
+        option.dataset.typeId = customer.type_id || '';
+        option.dataset.typeName = customer.type_name || '';
+        option.dataset.typeDiscount = customer.type_discount || '0';
+        option.dataset.currency = customer.currency || 'YER';
+        return option;
+    }
 
     let isDiscountInputFocused = false;
     let appliedCoupon = null;
@@ -1056,33 +1078,52 @@ include '../../includes/header.php';
             searchResults.innerHTML = '';
             return;
         }
-        const filtered = allCustomers.filter(option => {
+        const filtered = Array.from(customerSelect.options).slice(1).filter(option => {
             const name = (option.dataset.name || '').toLowerCase();
             const code = (option.dataset.code || '').toLowerCase();
             const mobile = (option.dataset.mobile || '').toLowerCase();
             const whatsapp = (option.dataset.whatsapp || '').toLowerCase();
             return name.includes(searchTerm) || code.includes(searchTerm) || mobile.includes(searchTerm) || whatsapp.includes(searchTerm);
         });
-        if (filtered.length > 0) {
-            searchResults.innerHTML = filtered.map(option => {
-                const typeBadge = option.dataset.typeName ? `<span class="customer-type-badge bg-gray-200 text-gray-700">${option.dataset.typeName}</span>` : '';
-                const currencyBadge = option.dataset.currency ? `<span class="customer-type-badge bg-blue-100 text-blue-800 border border-blue-200 ml-1" style="font-size: 0.7rem;">${option.dataset.currency}</span>` : '';
+        const renderResults = (options) => {
+          if (options.length > 0) {
+            searchResults.innerHTML = options.map(option => {
+                const typeBadge = option.dataset.typeName ? `<span class="customer-type-badge bg-gray-200 text-gray-700">${escapeHtml(option.dataset.typeName)}</span>` : '';
+                const currencyBadge = option.dataset.currency ? `<span class="customer-type-badge bg-blue-100 text-blue-800 border border-blue-200 ml-1" style="font-size: 0.7rem;">${escapeHtml(option.dataset.currency)}</span>` : '';
                 return `
-                <div class="search-result-item p-3 hover:bg-blue-50 cursor-pointer border-b border-gray-100" data-customer-id="${option.value}" onclick="selectCustomer('${option.value}')">
+                <div class="search-result-item p-3 hover:bg-blue-50 cursor-pointer border-b border-gray-100" data-customer-id="${option.value}">
                     <div class="font-semibold text-gray-900 text-sm flex items-center flex-wrap gap-1">
-                        ${option.dataset.name} ${typeBadge} ${currencyBadge}
+                        ${escapeHtml(option.dataset.name)} ${typeBadge} ${currencyBadge}
                     </div>
                     <div class="text-xs text-gray-600 mt-1">
-                        <span class="inline-block ml-3">📱 ${option.dataset.mobile || 'N/A'}</span>
-                        <span class="inline-block">#${option.dataset.code}</span>
+                        <span class="inline-block ml-3">📱 ${escapeHtml(option.dataset.mobile || 'N/A')}</span>
+                        <span class="inline-block">#${escapeHtml(option.dataset.code)}</span>
                     </div>
                 </div>`;
             }).join('');
+            searchResults.querySelectorAll('[data-customer-id]').forEach(row => row.addEventListener('click', () => selectCustomer(row.dataset.customerId)));
             searchResults.classList.remove('hidden');
-        } else {
+          } else {
             searchResults.innerHTML = '<div class="p-3 text-center text-sm text-gray-500">❌ لا توجد نتائج</div>';
             searchResults.classList.remove('hidden');
-        }
+          }
+        };
+        renderResults(filtered);
+        const sequence = ++customerSearchSequence;
+        if (searchTerm.length < 2) return;
+        fetch('ajax/search_customers.php?q=' + encodeURIComponent(this.value.trim()), {headers: {'Accept': 'application/json'}})
+            .then(response => response.ok ? response.json() : [])
+            .then(customers => {
+                if (sequence !== customerSearchSequence || !Array.isArray(customers)) return;
+                const merged = new Map();
+                filtered.forEach(option => merged.set(option.value, option));
+                customers.forEach(customer => {
+                    const option = appendCustomerOption(customer);
+                    merged.set(option.value, option);
+                });
+                renderResults(Array.from(merged.values()));
+            })
+            .catch(() => {});
     });
 
     function selectCustomer(customerId) {
@@ -1180,6 +1221,7 @@ include '../../includes/header.php';
                     <span class="font-semibold text-gray-700">${escapeHtml(data.name || ('منتج SHEIN #' + (i + 1)))}</span>
                     <span class="shein-status text-xs ${fetched ? 'text-green-600' : 'text-gray-400'}">${fetched ? '&#10003; تم الجلب' : 'بانتظار الجلب'}</span>
                 </div>
+                ${sheinImportedProducts ? `<div class="mb-2 text-xs text-gray-600">الكمية: ${parseInt(data.quantity, 10) || 1} &middot; سعر القطعة: ${Number(data.price || 0).toFixed(2)} ر.ي</div>` : ''}
                 <div class="flex gap-2 items-end">
                     <div class="flex-1">
                         <label class="block text-xs font-medium text-gray-600 mb-1">SKU</label>
@@ -1460,8 +1502,8 @@ include '../../includes/header.php';
         const finalAmount = taxableAmount + taxAmount;
 
         document.getElementById('totalQuantity').textContent = totalQuantity;
-        document.getElementById('subtotalAmount').textContent = Math.round(subtotal);
-        document.getElementById('totalAmount').textContent = Math.round(totalAfterDiscount);
+        document.getElementById('subtotalAmount').textContent = subtotal.toFixed(2);
+        document.getElementById('totalAmount').textContent = totalAfterDiscount.toFixed(2);
         document.getElementById('taxAmount').textContent = taxAmount.toFixed(2);
         document.getElementById('finalTotal').textContent = finalAmount.toFixed(2);
     }

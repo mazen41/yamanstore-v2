@@ -38,9 +38,9 @@ $page_title = 'عرض الدفعة';
 $error_message = '';
 $success_message = ''; // For the success alert
 
-// Check for success message from URL
-if (isset($_GET['success'])) {
-    $success_message = htmlspecialchars($_GET['success']);
+// Only render a fixed message for a recognized success code; never echo URL text.
+if (($_GET['success'] ?? '') === 'added') {
+    $success_message = 'تمت إضافة الدفعة بنجاح.';
 }
 
 // Check if payment ID is provided

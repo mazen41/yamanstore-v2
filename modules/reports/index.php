@@ -51,7 +51,7 @@ try {
     $expenses_month = ['total' => 0];
 }
 
-// P4: expenses card uses the shared function (approved only, by expense_date), same as P&L and expenses page
+// Keep the dashboard expense card aligned with posted expense-account journal activity.
 $expenses_month = ['total' => calcApprovedExpenses($db, date('Y-m-01'), date('Y-m-t'))];
 
 include '../../includes/header.php';

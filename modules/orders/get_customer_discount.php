@@ -95,7 +95,7 @@ try {
         $response = [
             'success' => true,
             'discount_percentage' => $discount,
-            'tier_info' => "المستوى {$discount}% (من {$min} إلى {$max} ر.س)"
+            'tier_info' => "المستوى {$discount}% (من {$min} إلى {$max} ر.ي)"
         ];
     } else {
         error_log("No applicable tier found for amount: " . $amount);
