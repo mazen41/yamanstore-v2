@@ -192,7 +192,7 @@ try {
 
 
     // ── Exchange rate: 1 SAR = N YER (Settings → system_settings.exchange_rate_sar_yer) ──
-    $exchange_rate = 140;
+    $exchange_rate = 0.0;
     try {
         $rate_stmt = $db->query("SELECT setting_value FROM system_settings WHERE setting_key = 'exchange_rate_sar_yer' LIMIT 1");
         $rate_row = $rate_stmt ? $rate_stmt->fetch(PDO::FETCH_ASSOC) : null;
@@ -200,7 +200,7 @@ try {
             $exchange_rate = (float)$rate_row['setting_value'];
         }
     } catch (PDOException $e) {
-        // system_settings missing — keep default rate
+        error_log('Could not load SAR to YER exchange rate for financial review: ' . $e->getMessage());
     }
     $rate_sql = sprintf('%.6F', $exchange_rate);
 

@@ -262,6 +262,23 @@ include '../../includes/header.php';
                                     <div>
                                         <label class="block text-sm font-medium text-gray-700 mb-1">المنتج / الرابط الأول</label>
                                         <input type="text" name="items[<?php echo $i; ?>][product_link]" value="<?php echo htmlspecialchars($item['product_link'] ?? ''); ?>" class="modern-input" placeholder="رابط المنتج أو وصف">
+                                        <?php
+                                            $approvalSheinImage = (string)($item['shein_image_url'] ?? '');
+                                            $approvalSheinHost = strtolower((string)parse_url($approvalSheinImage, PHP_URL_HOST));
+                                            $approvalSheinImageOk = parse_url($approvalSheinImage, PHP_URL_SCHEME) === 'https' && in_array($approvalSheinHost, ['img.ltwebstatic.com', 'img.shein.com'], true);
+                                        ?>
+                                        <?php if (!empty($item['shein_sku'])): ?>
+                                            <div class="mt-2 flex items-start gap-3 rounded-lg bg-purple-50 p-2 text-xs text-gray-700">
+                                                <?php if ($approvalSheinImageOk): ?><img src="<?php echo htmlspecialchars($approvalSheinImage, ENT_QUOTES, 'UTF-8'); ?>" alt="<?php echo htmlspecialchars($item['shein_product_name'] ?? '', ENT_QUOTES, 'UTF-8'); ?>" class="h-16 w-16 rounded bg-white object-contain"><?php endif; ?>
+                                                <div>
+                                                    <strong><?php echo htmlspecialchars($item['shein_product_name'] ?? 'منتج SHEIN'); ?></strong>
+                                                    <div>SKU: <span dir="ltr"><?php echo htmlspecialchars($item['shein_sku']); ?></span></div>
+                                                    <div>السعر: <?php echo number_format((float)($item['unit_price_sar'] ?? 0), 2, '.', ','); ?> SAR · <?php echo number_format((float)($item['unit_price_yer'] ?? 0), 2, '.', ','); ?> YER</div>
+                                                    <div><?php echo htmlspecialchars(trim(($item['shein_color'] ?? '') . ' / ' . ($item['shein_size'] ?? ''), ' /')); ?></div>
+                                                    <?php if (!empty($item['shein_details'])): ?><div>تفاصيل: <?php echo htmlspecialchars($item['shein_details']); ?></div><?php endif; ?>
+                                                </div>
+                                            </div>
+                                        <?php endif; ?>
                                     </div>
                                     <div>
                                         <label class="block text-sm font-medium text-gray-700 mb-1">الرابط الإضافي</label>

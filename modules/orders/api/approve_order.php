@@ -53,6 +53,9 @@ try {
     if (!$approval) {
         throw new Exception("Approval record #{$approval_id} not found or has already been processed.");
     }
+    $storedApprovalItemsStmt = $db->prepare('SELECT * FROM order_approval_items WHERE approval_id = ? ORDER BY id');
+    $storedApprovalItemsStmt->execute([$approval_id]);
+    $storedApprovalItems = $storedApprovalItemsStmt->fetchAll(PDO::FETCH_ASSOC);
     
     // --- 2. FETCH CUSTOMER DETAILS ---
     $customer_stmt = $db->prepare("
@@ -215,11 +218,11 @@ try {
             discount_type, discount_value, discount_amount, paid_amount, status, shipping_cost, expected_delivery_date, 
             notes, created_by, customer_type_id, customer_type_name, 
             automatic_discount_percentage, automatic_discount_amount, coupon_code, coupon_discount_amount, currency,
-            invoice_number -- ADDED invoice_number here
+            invoice_number, shein_exchange_rate_sar_yer
         ) VALUES (
             :on, :cid, :sub_amt, :total_amt, :tax_amt, :final, :disc_type, :disc_val, :disc_amt, :paid, 'new', :ship, :exp_date,
             :notes, :uid, :ctid, :ctn, :adp, :ada, :cc, :cda, :curr,
-            :inv_num -- BINDING for invoice_number
+            :inv_num, :shein_exchange_rate
         )
     ");
     $order_stmt->execute([
@@ -244,7 +247,8 @@ try {
         ':cc' => $final_data['coupon_code'], 
         ':cda' => $final_data['coupon_discount_amount'], // Ensure this is stored
         ':curr' => $approval['currency'],
-        ':inv_num' => $invoice_number_for_order // BIND the generated invoice number
+        ':inv_num' => $invoice_number_for_order,
+        ':shein_exchange_rate' => $approval['shein_exchange_rate_sar_yer'] ?? null
     ]);
     $order_id = $db->lastInsertId();
 
@@ -265,8 +269,13 @@ try {
     ]);
 
     // --- 8. INSERT ORDER ITEMS ---
-    // Delete existing approval items before re-inserting, as they might have been modified
-    $db->prepare("DELETE FROM order_approval_items WHERE approval_id = ?")->execute([$approval_id]);
+    $hasStoredSheinItems = array_reduce($storedApprovalItems, static function (bool $carry, array $row): bool {
+        return $carry || !empty($row['shein_sku']);
+    }, false);
+    if (!$hasStoredSheinItems) {
+        // Manual approval behavior remains unchanged.
+        $db->prepare("DELETE FROM order_approval_items WHERE approval_id = ?")->execute([$approval_id]);
+    }
 
     $item_stmt = $db->prepare("
         INSERT INTO order_items 
@@ -279,6 +288,12 @@ try {
         (approval_id, product_link, item_count, total, notes, additional_link) 
         VALUES (?, ?, ?, ?, ?, ?)
     ");
+    $shein_item_stmt = $db->prepare("
+        INSERT INTO order_items (
+            order_id, product_name, shein_sku, shein_image_url, shein_color, shein_size,
+            shein_details, unit_price_sar, shein_original_unit_price_sar, quantity, unit_price, total_price, notes, product_link, product_status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'available')
+    ");
 
     foreach ($final_data['items'] as $key => $item_data) {
         $qty = max(1, intval($item_data['item_count'] ?? 1));
@@ -288,6 +303,34 @@ try {
         $prod_link_val = trim($item_data['product_link'] ?? '');
         $additional_link_val = trim($item_data['additional_link'] ?? ''); // NEW: Added additional link
         $item_notes = trim($item_data['notes'] ?? '');
+
+        $storedItem = $storedApprovalItems[$key] ?? [];
+        if (!empty($storedItem['shein_sku'])) {
+            $product_name = trim((string)($storedItem['shein_product_name'] ?? '')) ?: 'SHEIN SKU ' . $storedItem['shein_sku'];
+            $savedUnitYer = (float)($storedItem['unit_price_yer'] ?? 0);
+            $unit_price = $savedUnitYer > 0 && abs(round($savedUnitYer * $qty, 2) - $total) < 0.011
+                ? $savedUnitYer
+                : ($qty > 0 ? round($total / $qty, 2) : 0);
+            $shein_item_stmt->execute([
+                $order_id,
+                mb_substr($product_name, 0, 255, 'UTF-8'),
+                $storedItem['shein_sku'],
+                $storedItem['shein_image_url'] ?: null,
+                $storedItem['shein_color'] ?: null,
+                $storedItem['shein_size'] ?: null,
+                $storedItem['shein_details'] ?: null,
+                $storedItem['unit_price_sar'] ?? null,
+                $storedItem['shein_original_unit_price_sar'] ?? null,
+                $qty,
+                $unit_price,
+                round($total, 2),
+                $item_notes,
+                $prod_link_val
+            ]);
+            $db->prepare("UPDATE order_approval_items SET product_link = ?, item_count = ?, total = ?, notes = ?, additional_link = ? WHERE id = ? AND approval_id = ?")
+                ->execute([$prod_link_val, $qty, round($total, 2), $item_notes, $additional_link_val, $storedItem['id'], $approval_id]);
+            continue;
+        }
 
         $product_name = (!empty($prod_link_val)) 
             ? $prod_link_val 

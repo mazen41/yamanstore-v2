@@ -1,6 +1,7 @@
 <?php
 session_start();
 require_once __DIR__ . '/../includes/csrf.php';
+require_once __DIR__ . '/../includes/order_totals.php';
 yaman_csrf_require_post();
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/portal_helpers.php';
@@ -34,15 +35,6 @@ try {
 } catch (PDOException $e) {
     error_log('Could not load portal tax rate: ' . $e->getMessage());
 }
-if (!empty($customer_city)) {
-    $ship_stmt = $db->prepare("SELECT shipping_cost FROM cities WHERE name = ? AND is_active = 1 LIMIT 1");
-    $ship_stmt->execute([$customer_city]);
-    $city_data = $ship_stmt->fetch(PDO::FETCH_ASSOC);
-    if ($city_data) {
-        $shipping_cost = (float)$city_data['shipping_cost'];
-    }
-}
-
 // 3. Fetch Active Bank Accounts visible in checkout
 // IMPORTANT: We filter by both is_active=1 AND show_in_checkout=1 (server-side).
 // Disabled accounts are never sent to the browser — not even in source.
@@ -118,9 +110,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_order'])) {
             $total_combined_discount = $total_product_discount + $coupon_discount_amount;
             
             // Final total = (Original subtotal - all discounts + shipping)
-            $taxable_total = max(0, $original_products_subtotal - $total_combined_discount + $shipping_cost);
-            $tax_amount = round($taxable_total * ($configured_tax_rate / 100), 2);
-            $final_order_total = $taxable_total + $tax_amount;
+            $order_totals = yaman_calculate_order_totals(
+                (float)$original_products_subtotal,
+                (float)$total_combined_discount,
+                (float)$shipping_cost,
+                (float)$configured_tax_rate
+            );
+            $taxable_total = $order_totals['taxable'];
+            $tax_amount = $order_totals['tax'];
+            $final_order_total = $order_totals['total'];
 
             // Insert into Database (Transaction)
             $db->beginTransaction();
@@ -407,7 +405,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_order'])) {
                             <span id="summary-subtotal">0 <?php echo $currency; ?></span>
                         </div>
                         <div class="flex justify-between text-blue-600">
-                            <span>رسوم الشحن:</span>
+                            <span>رسوم الشحن (تُحدد بعد موافقة الإدارة):</span>
                             <span><?php echo formatPrice($shipping_cost) . ' ' . $currency; ?></span>
                         </div>
                         <div class="flex justify-between text-amber-700">
@@ -467,6 +465,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_order'])) {
             <a href="products.php?token=<?php echo htmlspecialchars($token); ?>" onclick="clearCart()" class="block text-sm text-gray-400 hover:text-gray-800 underline font-bold">العودة للتسوق</a>
         </div>
     </div>
+    <script src="../assets/js/order_totals.js"></script>
     <script>
         function clearCart() { localStorage.removeItem('cart_<?php echo $customer_id; ?>'); }
         function clearCartAndGo() { 
@@ -603,9 +602,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_order'])) {
 
         function updateTotal() {
             const totalCombinedDiscount = currentCouponDiscountAmount + totalProductDiscount;
-            let taxableTotal = Math.max(0, originalSubtotal - totalCombinedDiscount + SHIPPING_COST);
-            let taxAmount = Math.round(taxableTotal * TAX_RATE) / 100;
-            let finalTotal = taxableTotal + taxAmount;
+            const totals = window.yamanCalculateOrderTotals(originalSubtotal, totalCombinedDiscount, SHIPPING_COST, TAX_RATE);
+            let taxableTotal = totals.taxable;
+            let taxAmount = totals.tax;
+            let finalTotal = totals.total;
             document.getElementById('summary-tax').innerText = `${fmt(taxAmount)} ${CURRENCY}`;
             
             document.getElementById('summary-total').innerText = fmt(finalTotal);

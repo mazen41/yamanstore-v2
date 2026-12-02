@@ -108,15 +108,6 @@ try {
     $all_attribute_values_stmt = $db->query("SELECT av.id, av.attribute_id, av.value, a.name as attribute_name FROM attribute_values av JOIN attributes a ON av.attribute_id = a.id WHERE av.is_active = 1 AND a.is_active = 1 ORDER BY a.display_order ASC, av.display_order ASC");
     $attribute_values_flat = $all_attribute_values_stmt->fetchAll(PDO::FETCH_ASSOC);
 
-    if (!empty($customer_city_name)) {
-        $shipping_stmt = $db->prepare("SELECT shipping_cost FROM cities WHERE name = ? AND is_active = 1 LIMIT 1");
-        $shipping_stmt->execute([$customer_city_name]);
-        $city_data = $shipping_stmt->fetch(PDO::FETCH_ASSOC);
-        if ($city_data) {
-            $shipping_cost = (float)$city_data['shipping_cost'];
-        }
-    }
-
 } catch (PDOException $e) {
     $error_message = "خطأ في تحميل البيانات: " . $e->getMessage();
 }
@@ -471,7 +462,7 @@ foreach ($products as $key => $product) {
             <div class="space-y-2 mb-4 text-sm font-semibold">
                 <div class="flex justify-between text-gray-500"><span>المجموع الفرعي</span><span id="cart-subtotal" class="text-gray-800">0.00 <?php echo $customer_currency; ?></span></div>
                 
-                <div class="flex justify-between text-gray-500 pb-3 border-b border-dashed border-gray-200"><span>رسوم التوصيل</span><span class="text-[#C7A46D]"><?php echo number_format((float)$shipping_cost, 2, '.', ','); ?> <?php echo $customer_currency; ?></span></div>
+                <div class="flex justify-between text-gray-500 pb-3 border-b border-dashed border-gray-200"><span>رسوم الشحن (تُحدد بعد موافقة الإدارة)</span><span class="text-[#C7A46D]">0.00 <?php echo $customer_currency; ?></span></div>
                 <div class="flex justify-between text-amber-700"><span>ضريبة القيمة المضافة التقديرية (<?php echo number_format($cart_tax_rate, 2); ?>%)</span><span id="cart-tax">0.00 <?php echo $customer_currency; ?></span></div>
                 
                 <!-- Final Total: two modes -->
@@ -507,6 +498,7 @@ foreach ($products as $key => $product) {
 
     <!-- ── JS Logic ── -->
     <script src="cart.js"></script>
+    <script src="../assets/js/order_totals.js"></script>
     <script>
         const ALL_PRODUCTS          = <?php echo json_encode($products); ?>;
         const ALL_COLORS            = <?php echo json_encode($colors); ?>;
@@ -1235,10 +1227,11 @@ foreach ($products as $key => $product) {
 
             const totalDiscountAmount = sumOfOriginalPrices - sumOfFinalPrices;
             // Pre-discount total = original subtotal + shipping (what would be paid without any discount)
-            const preDiscountTotal = sumOfOriginalPrices + SHIPPING_COST;
-            const taxableTotal = Math.max(0, sumOfFinalPrices + SHIPPING_COST);
-            const cartTax = Math.round(taxableTotal * CART_TAX_RATE) / 100;
-            const finalTotal = taxableTotal + cartTax;
+            const currentTotals = window.yamanCalculateOrderTotals(sumOfFinalPrices, 0, SHIPPING_COST, CART_TAX_RATE);
+            const originalTotals = window.yamanCalculateOrderTotals(sumOfOriginalPrices, 0, SHIPPING_COST, CART_TAX_RATE);
+            const preDiscountTotal = originalTotals.total;
+            const cartTax = currentTotals.tax;
+            const finalTotal = currentTotals.total;
             document.getElementById('cart-tax').innerText = `${fmtCurrencyExact(cartTax)} ${CURRENCY}`;
 
             badge.innerText = totalQty; headerCount.innerText = totalQty;
@@ -1248,9 +1241,8 @@ foreach ($products as $key => $product) {
             if (totalDiscountAmount > 0.01) { 
                 withDiscountBox.classList.remove('hidden');
                 noDiscountBox.classList.add('hidden');
-                const preDiscountTax = Math.round(Math.max(0, preDiscountTotal) * CART_TAX_RATE) / 100;
-                preDiscountTotalEl.innerText = fmtCurrencyExact(preDiscountTotal + preDiscountTax);
-                discountInlineEl.innerText = fmtCurrencyExact(totalDiscountAmount + (preDiscountTax - cartTax));
+                const discountedBase = window.yamanCalculateOrderTotals(sumOfOriginalPrices, 0, SHIPPING_COST, CART_TAX_RATE);
+                discountInlineEl.innerText = fmtCurrencyExact(totalDiscountAmount + (discountedBase.tax - cartTax));
                 totalEl.innerText = fmtCurrencyExact(finalTotal);
             } else { 
                 withDiscountBox.classList.add('hidden');

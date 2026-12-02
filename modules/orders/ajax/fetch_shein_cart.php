@@ -3,11 +3,6 @@ session_start();
 set_time_limit(70);
 header('Content-Type: application/json; charset=utf-8');
 
-if (!isset($_SESSION['user_id'])) {
-    http_response_code(401);
-    echo json_encode(['success' => false, 'message' => 'انتهت الجلسة، يرجى تسجيل الدخول'], JSON_UNESCAPED_UNICODE);
-    exit();
-}
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
     http_response_code(405);
     echo json_encode(['success' => false, 'message' => 'طريقة الطلب غير مدعومة'], JSON_UNESCAPED_UNICODE);
@@ -18,10 +13,19 @@ require_once '../../../config/database.php';
 require_once '../../../includes/check_permissions.php';
 require_once '../../../includes/csrf.php';
 
-$userId = (int)$_SESSION['user_id'];
-if (!hasPermission($userId, 'orders', 'add')) {
-    http_response_code(403);
-    echo json_encode(['success' => false, 'message' => 'ليس لديك صلاحية لإنشاء طلب'], JSON_UNESCAPED_UNICODE);
+$request = json_decode(file_get_contents('php://input'), true);
+$request = is_array($request) ? $request : [];
+$userId = (int)($_SESSION['user_id'] ?? 0);
+$isAuthorizedAdmin = $userId > 0 && hasPermission($userId, 'orders', 'add');
+$portalCustomerId = 0;
+if (!$isAuthorizedAdmin && !empty($request['portal_token'])) {
+    $portalStmt = $db->prepare('SELECT id FROM customers WHERE portal_token = ? AND is_active = 1 LIMIT 1');
+    $portalStmt->execute([trim((string)$request['portal_token'])]);
+    $portalCustomerId = (int)$portalStmt->fetchColumn();
+}
+if (!$isAuthorizedAdmin && $portalCustomerId <= 0) {
+    http_response_code($userId > 0 ? 403 : 401);
+    echo json_encode(['success' => false, 'message' => 'انتهت صلاحية رابط العميل أو لا تملك صلاحية جلب السلة'], JSON_UNESCAPED_UNICODE);
     exit();
 }
 $csrf = $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
@@ -30,8 +34,6 @@ if (!is_string($csrf) || !hash_equals(yaman_csrf_token(), $csrf)) {
     echo json_encode(['success' => false, 'message' => 'انتهت صلاحية رمز الأمان؛ حدّث الصفحة'], JSON_UNESCAPED_UNICODE);
     exit();
 }
-
-$request = json_decode(file_get_contents('php://input'), true);
 $url = trim((string)($request['url'] ?? ''));
 $parts = parse_url($url);
 if (!$parts || strtolower($parts['scheme'] ?? '') !== 'https' || !in_array(strtolower($parts['host'] ?? ''), ['onelink.shein.com', 'm.shein.com', 'ar.shein.com'], true)) {
@@ -100,10 +102,14 @@ try {
     $cartTotalSar = (float)$result['cart_total_sar'];
     $result['cart_total_yer'] = round($cartTotalSar * $exchangeRate, 2);
     $result['exchange_rate_sar_yer'] = $exchangeRate;
+    $result['share_url'] = $url;
     $result['items'] = array_map(static function (array $item) use ($exchangeRate): array {
         $item['unit_price_yer'] = round((float)$item['unit_price_sar'] * $exchangeRate, 2);
         return $item;
     }, $result['items']);
+    $result['cart_total_yer'] = round(array_sum(array_map(static function (array $item): float {
+        return round((float)$item['unit_price_yer'] * max(1, (int)$item['quantity']), 2);
+    }, $result['items'])), 2);
 
     // Keep the authoritative scrape in the session. The order POST uses this
     // server copy instead of trusting client-edited prices or product IDs.
@@ -114,7 +120,11 @@ try {
         if (($entry['created_at'] ?? 0) < time() - 3600) unset($_SESSION['shein_cart_imports'][$key]);
     }
     $token = bin2hex(random_bytes(24));
-    $_SESSION['shein_cart_imports'][$token] = ['created_at' => time(), 'cart' => $result];
+    $_SESSION['shein_cart_imports'][$token] = [
+        'created_at' => time(),
+        'cart' => $result,
+        'portal_customer_id' => $portalCustomerId > 0 ? $portalCustomerId : null,
+    ];
     $result['import_token'] = $token;
     echo json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 } catch (Throwable $e) {

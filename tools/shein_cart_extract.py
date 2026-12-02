@@ -9,6 +9,7 @@ import sys
 from urllib.parse import urlparse
 
 from playwright.async_api import async_playwright
+from shein_cart_parser import extract_quantity, split_attributes
 
 
 ALLOWED_HOSTS = {"onelink.shein.com", "m.shein.com", "ar.shein.com"}
@@ -43,23 +44,32 @@ def to_item(product):
         return None
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", sku_code):
         return None
-    attrs = str(product.get("goodsAttr") or "").split(" / ", 1)
+    attrs = split_attributes(product.get("goodsAttr"))
     try:
         price = float(product.get("salePrice", {}).get("amount"))
     except (TypeError, ValueError, AttributeError):
         price = None
     if price is None or price < 0:
         return None
+    try:
+        original_price = float(product.get("retailPrice", {}).get("amount"))
+    except (TypeError, ValueError, AttributeError):
+        original_price = price
+    if original_price < price:
+        original_price = price
+    sold_out = bool(product.get("soldOutStatus"))
     return {
         "title": title[:500],
         "goods_sn": goods_sn,
         "sku_code": sku_code,
-        "color": attrs[0].strip() if attrs and attrs[0].strip() else None,
-        "size": attrs[1].strip() if len(attrs) > 1 and attrs[1].strip() else None,
-        # The shared-cart API returns one selected SKU per product and does not
-        # expose a quantity field; the page's allProductSize is the line count.
-        "quantity": 1,
+        "color": attrs["color"],
+        "size": attrs["size"],
+        "attributes": attrs["details"],
+        "quantity": extract_quantity(product),
         "unit_price_sar": round(price, 2),
+        "original_unit_price_sar": round(original_price, 2),
+        "unit_discount_sar": round(max(0, original_price - price), 2),
+        "availability": "sold_out" if sold_out else "available",
         "product_url": f"https://ar.shein.com/p-{goods_id}.html",
         "image_url": safe_image_url(product.get("goods_img")),
     }
@@ -138,6 +148,7 @@ async def extract(url: str) -> dict:
             if len(items) != len(raw_products):
                 return fail("بعض المنتجات في السلة ناقصة البيانات المطلوبة؛ لم يتم استيراد سلة جزئية")
             total_sar = round(sum(item["unit_price_sar"] * item["quantity"] for item in items), 2)
+            total_original_sar = round(sum(item["original_unit_price_sar"] * item["quantity"] for item in items), 2)
             return {
                 "success": True,
                 "final_url": page.url,
@@ -145,6 +156,8 @@ async def extract(url: str) -> dict:
                 "item_count": sum(item["quantity"] for item in items),
                 "product_count": len(items),
                 "cart_total_sar": total_sar,
+                "cart_original_total_sar": total_original_sar,
+                "product_discount_sar": round(total_original_sar - total_sar, 2),
                 "items": items,
             }
         finally:

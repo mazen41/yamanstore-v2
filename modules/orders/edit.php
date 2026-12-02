@@ -93,6 +93,18 @@ try {
     $images_stmt = $db->prepare("SELECT * FROM order_images WHERE order_id = ? ORDER BY display_order, id");
     $images_stmt->execute([$order_id]);
     $existing_images = $images_stmt->fetchAll(PDO::FETCH_ASSOC);
+    $legacySheinImages = [];
+    foreach ($existing_images as $existingImage) {
+        $legacySku = trim((string)($existingImage['image_name'] ?? ''));
+        $legacyPath = trim((string)($existingImage['image_path'] ?? ''));
+        if ($legacySku !== '' && $legacyPath !== '' && preg_match('#^uploads/orders/images/[A-Za-z0-9._/-]+$#', $legacyPath)) {
+            $legacySheinImages[$legacySku] = '../../' . $legacyPath;
+        }
+    }
+    $orderLinkHost = strtolower((string)parse_url((string)($order['order_link'] ?? ''), PHP_URL_HOST));
+    $isSheinImportedOrder = ($order['shein_exchange_rate_sar_yer'] ?? null) !== null
+        || $orderLinkHost === 'shein.com'
+        || str_ends_with($orderLinkHost, '.shein.com');
 
 } catch (PDOException $e) {
     error_log('Unable to load order edit form: ' . $e->getMessage());
@@ -661,6 +673,11 @@ include '../../includes/header.php';
 
         <form method="POST" id="editOrderForm" enctype="multipart/form-data">
             <?php echo yaman_csrf_field(); ?>
+            <?php if ($isSheinImportedOrder && (float)($order['shein_exchange_rate_sar_yer'] ?? 0) > 0): ?>
+                <div class="mb-5 rounded-lg border border-purple-200 bg-purple-50 p-3 text-sm text-purple-900">
+                    سعر الصرف المحفوظ لهذا الطلب: 1 SAR = <strong><?php echo number_format((float)$order['shein_exchange_rate_sar_yer'], 2, '.', ','); ?> YER</strong>
+                </div>
+            <?php endif; ?>
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
 
                 <!-- Right Column: Products & Damaged -->
@@ -698,7 +715,31 @@ include '../../includes/header.php';
                                             <input type="hidden" name="items[<?php echo $index; ?>][status]" value="<?php echo htmlspecialchars($item['product_status'] ?? 'available'); ?>">
                                             <input type="hidden" name="items[<?php echo $index; ?>][notes_hidden]" value="<?php echo htmlspecialchars($item['notes'] ?? ''); ?>">
                                             <input type="hidden" name="items[<?php echo $index; ?>][link_hidden]" value="<?php echo htmlspecialchars($item['product_link'] ?? ''); ?>">
-                                            <input type="text" name="items[<?php echo $index; ?>][name]" value="<?php echo htmlspecialchars($item['product_name'] ?? ''); ?>" class="form-input text-sm" placeholder="اسم المنتج" required>
+                                            <div class="flex items-start gap-3">
+                                                <?php
+                                                    $sheinImage = (string)($item['shein_image_url'] ?? '');
+                                                    $sheinImageHost = strtolower((string)parse_url($sheinImage, PHP_URL_HOST));
+                                                    $showSheinImage = $isSheinImportedOrder && parse_url($sheinImage, PHP_URL_SCHEME) === 'https' && in_array($sheinImageHost, ['img.ltwebstatic.com', 'img.shein.com'], true);
+                                                    $sheinImageSource = $showSheinImage ? $sheinImage : ($legacySheinImages[(string)($item['shein_sku'] ?? '')] ?? '');
+                                                ?>
+                                                <?php if ($sheinImageSource !== ''): ?>
+                                                    <img src="<?php echo htmlspecialchars($sheinImageSource, ENT_QUOTES, 'UTF-8'); ?>" alt="صورة <?php echo htmlspecialchars($item['product_name'] ?? '', ENT_QUOTES, 'UTF-8'); ?>" class="h-20 w-20 flex-none rounded-lg border bg-white object-contain" loading="lazy">
+                                                <?php endif; ?>
+                                                <div class="min-w-0 flex-1 space-y-2">
+                                                    <input type="text" name="items[<?php echo $index; ?>][name]" value="<?php echo htmlspecialchars($item['product_name'] ?? ''); ?>" class="form-input text-sm" placeholder="اسم المنتج" required>
+                                                    <?php if ($isSheinImportedOrder && !empty($item['shein_sku'])): ?>
+                                                        <div class="space-y-1 rounded bg-purple-50 p-2 text-xs text-gray-700">
+                                                            <div class="flex flex-wrap gap-x-3 gap-y-1">
+                                                                <?php if ($item['unit_price_sar'] !== null): ?><span>السعر قبل خصم SHEIN: <s><?php echo number_format((float)($item['shein_original_unit_price_sar'] ?? $item['unit_price_sar']), 2, '.', ','); ?> SAR</s> · السعر الحالي: <b><?php echo number_format((float)$item['unit_price_sar'], 2, '.', ','); ?> SAR</b></span><?php endif; ?>
+                                                                <span>سعر الوحدة المحول: <b><?php echo number_format((float)($item['unit_price'] ?? 0), 2, '.', ','); ?> YER</b></span>
+                                                                <?php if (!empty($item['shein_color'])): ?><span>اللون: <b><?php echo htmlspecialchars($item['shein_color']); ?></b></span><?php endif; ?>
+                                                                <?php if (!empty($item['shein_size'])): ?><span>المقاس: <b><?php echo htmlspecialchars($item['shein_size']); ?></b></span><?php endif; ?>
+                                                            </div>
+                                                            <?php if (!empty($item['shein_details'])): ?><div>تفاصيل المنتج: <?php echo htmlspecialchars($item['shein_details']); ?></div><?php endif; ?>
+                                                        </div>
+                                                    <?php endif; ?>
+                                                </div>
+                                            </div>
                                         </td>
                                         <td class="p-2">
                                             <input type="number" name="items[<?php echo $index; ?>][quantity]" value="<?php echo $item['quantity'] ?? 1; ?>" min="1" class="form-input text-center item-quantity text-sm">

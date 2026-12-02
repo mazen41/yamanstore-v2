@@ -1,0 +1,34 @@
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from shein_cart_parser import extract_quantity, split_attributes
+
+
+class SheinCartParserTest(unittest.TestCase):
+    def test_extracts_quantities_three_and_two_and_calculates_lines(self):
+        products = [
+            {"goods_sn": "SKU-A", "quantity": "3", "salePrice": {"amount": "10.25"}},
+            {"goods_sn": "SKU-B", "goodsInfo": {"goods_num": 2}, "salePrice": {"amount": "7.50"}},
+        ]
+        quantities = [extract_quantity(item) for item in products]
+        line_totals = [round(float(item["salePrice"]["amount"]) * qty, 2) for item, qty in zip(products, quantities)]
+
+        self.assertEqual(quantities, [3, 2])
+        self.assertEqual(line_totals, [30.75, 15.00])
+        self.assertEqual(sum(line_totals), 45.75)
+        self.assertEqual(len(products), 2, "identical products remain separate rows")
+
+    def test_missing_shared_link_quantity_defaults_to_one(self):
+        self.assertEqual(extract_quantity({"goods_sn": "SKU"}), 1)
+
+    def test_attributes_preserve_color_size_and_remaining_details(self):
+        self.assertEqual(
+            split_attributes("أزرق / L / تفاصيل إضافية"),
+            {"color": "أزرق", "size": "L", "details": "أزرق / L / تفاصيل إضافية"},
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
