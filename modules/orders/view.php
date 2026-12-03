@@ -104,6 +104,8 @@ try {
     $items = $items_stmt->fetchAll(PDO::FETCH_ASSOC);
     $isSheinBasketOrder = ($order['shein_exchange_rate_sar_yer'] ?? null) !== null
         || (bool)array_filter($items, static fn($item) => !empty($item['shein_sku']));
+    $sheinLineTotals = array_sum(array_map(static fn($item) => (float)($item['total_price'] ?? 0), $items));
+    $sheinSubtotalAdjustment = round((float)$order['subtotal_amount'] - $sheinLineTotals, 2);
     $sorting_summary = getOrderSortingSummaryFromItems($items);
 
     // Product images render on product lines; only non-image attachments are listed separately.
@@ -519,6 +521,7 @@ include '../../includes/header.php';
                     <div class="card-header"><h3 class="card-title text-green-700"><i class="fas fa-file-invoice-dollar"></i> الملخص المالي</h3></div>
                     <div class="card-body space-y-3">
                         <div class="info-row"><span class="info-label">المجموع الفرعي</span><span class="info-value dir-ltr"><?php echo yaman_format_amount((float)$order['subtotal_amount'], 2); ?> ريال يمني</span></div>
+                        <?php if ($isSheinBasketOrder): ?><div class="info-row text-purple-700"><span class="info-label text-purple-700">تعديل SHEIN</span><span class="info-value dir-ltr"><?php echo yaman_format_amount($sheinSubtotalAdjustment, 2); ?> ريال يمني</span></div><?php endif; ?>
                         <?php if ($order['automatic_discount_amount'] > 0): ?>
                             <div class="info-row text-amber-600"><span class="info-label text-amber-600">خصم تلقائي (<?php echo floatval($order['automatic_discount_percentage']); ?>%)</span><span class="info-value dir-ltr">-<?php echo yaman_format_amount((float)$order['automatic_discount_amount'], 2); ?> ريال يمني</span></div>
                         <?php endif; ?>

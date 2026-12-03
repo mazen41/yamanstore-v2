@@ -9,7 +9,7 @@ import sys
 from urllib.parse import urlparse
 
 from playwright.async_api import async_playwright
-from shein_cart_parser import extract_cart_display_metadata, extract_quantity, split_attributes
+from shein_cart_parser import extract_cart_display_metadata, extract_quantity, explicit_quantity, split_attributes
 
 
 ALLOWED_HOSTS = {"onelink.shein.com", "m.shein.com", "ar.shein.com"}
@@ -69,6 +69,7 @@ def to_item(product):
         "seller_name": display["seller_name"],
         "short_note": display["short_note"],
         "quantity": extract_quantity(product),
+        "quantity_available": explicit_quantity(product) is not None,
         "unit_price_sar": round(price, 2),
         "original_unit_price_sar": round(original_price, 2),
         "unit_discount_sar": round(max(0, original_price - price), 2),

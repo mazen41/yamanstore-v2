@@ -458,13 +458,6 @@ include '../../includes/header.php';
           <div id="itemsList" class="items-list"></div>
         </div>
 
-        <!-- Order images -->
-        <div id="imagesCard" style="display:none" class="s-card">
-          <div class="s-card-head"><h3>🖼️ صور الطلب</h3></div>
-          <div class="s-card-body">
-            <div id="imagesGrid" class="sort-imgs"></div>
-          </div>
-        </div>
 
       </div><!-- /resultArea -->
     </div>
@@ -550,9 +543,7 @@ async function doSortPurchaseGroup() {
     var data = await res.json();
     if (!data.success) throw new Error(data.message || 'فشل فرز المجموعة');
     showMsg(data.message || 'تم فرز المجموعة بنجاح', 'success');
-    if (typeof data.sorted_items !== 'undefined') {
-      $('hdrScanned').textContent = parseInt($('hdrScanned').textContent || '0', 10) + parseInt(data.sorted_items || 0, 10);
-    }
+    updateHeaderCounts(data.counts || {});
     beep('success');
   } catch (err) {
     showMsg(err.message || 'حدث خطأ أثناء الفرز', 'error'); beep('error');
@@ -596,8 +587,7 @@ async function doScan(rawValue, selectedItemId) {
     renderResult(data);
     showMsg(data.message, data.already_scanned ? 'warning' : 'success');
     beep(data.already_scanned ? 'warning' : 'success');
-    state.sessionScanned++;
-    $('hdrScanned').textContent = state.sessionScanned;
+    updateHeaderCounts(data.counts || {});
     if (!data.already_scanned && data.next_item) setNextPreview(data.next_item);
     else if (data.all_done) $('nextPreviewWrap').style.display = 'none';
     scanInput.value = '';
@@ -655,7 +645,6 @@ function renderResult(data) {
   var product = data.product      || {};
   var item    = data.item         || {};
   var counts  = data.counts       || {};
-  var imgs    = data.order_images || [];
   var group   = data.group_info;
   var cur     = item.currency     || 'ريال';
   state.currentItemId  = item.id;
@@ -663,6 +652,7 @@ function renderResult(data) {
   emptyState.style.display = 'none';
   resultArea.style.display = 'flex';
   var allDone = data.all_done || (counts.total_items > 0 && counts.scanned_items >= counts.total_items);
+  updateHeaderCounts(counts);
   $('allDoneBanner').style.display = allDone ? 'block' : 'none';
   var imgEl = $('prodImg');
   imgEl.src = product.image || 'data:image/svg+xml,' + encodeURIComponent(
@@ -723,18 +713,15 @@ function renderResult(data) {
       listEl.appendChild(div);
     });
   }
-  var ic = $('imagesCard'), ig = $('imagesGrid');
-  ig.innerHTML = '';
-  if (imgs.length) {
-    ic.style.display = 'block';
-    imgs.forEach(function(img) {
-      var src = '/uploads/' + (img.image_path || '').replace(/^\/?(?:uploads\/)?/, '');
-      var a   = document.createElement('a'); a.href = src; a.target = '_blank';
-      a.innerHTML = '<img src="' + escH(src) + '" alt="' + escH(img.image_name||'') + '" loading="lazy">';
-      ig.appendChild(a);
-    });
-  } else { ic.style.display = 'none'; }
-  $('hdrPending').textContent = Math.max(0, (counts.total_items||0) - (counts.scanned_items||0));
+  updateHeaderCounts(counts);
+}
+
+function updateHeaderCounts(counts) {
+  var total = Math.max(0, parseInt(counts.total_items || 0, 10));
+  var scanned = Math.max(0, Math.min(total, parseInt(counts.scanned_items || 0, 10)));
+  state.sessionScanned = scanned;
+  $('hdrScanned').textContent = scanned;
+  $('hdrPending').textContent = Math.max(0, total - scanned);
 }
 
 function setNextPreview(next) {
@@ -762,6 +749,7 @@ async function doUnscan() {
       $('itemBadge').className   = 's-badge pending';
       var c = data.counts || {};
       $('oCounts').textContent = c.scanned_items + ' / ' + c.total_items;
+      updateHeaderCounts(c);
       var pct = c.total_items > 0 ? Math.round(c.scanned_items / c.total_items * 100) : 0;
       $('progressBar').style.width    = pct + '%';
       $('progressText').textContent   = pct + '%';

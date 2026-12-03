@@ -27,6 +27,7 @@ require_once '../../includes/check_permissions.php';
 require_once '../../includes/accounting_functions.php';
 require_once '../../includes/order_edit_totals.php';
 require_once '../../includes/shein_cart_item_view.php';
+require_once '../../includes/shein_cart_session.php';
 require_once '../../includes/csrf.php';
 yaman_csrf_require_post();
 
@@ -133,7 +134,93 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
     $manual_total_after_discount = $manual_override ? floatval($_POST['manual_total_after_discount'] ?? 0) : 0;
     $manual_final_total      = $manual_override ? floatval($_POST['manual_final_total'] ?? 0) : 0;
 
-    if (empty($posted_items) && empty($posted_damaged_items)) {
+    $editImportToken = trim((string)($_POST['shein_cart_import_token'] ?? ''));
+    $editImportEntry = $editImportToken !== '' ? yaman_shein_get_import($editImportToken, 'admin', (int)$_SESSION['user_id']) : null;
+    $editImport = is_array($editImportEntry['cart'] ?? null) ? $editImportEntry['cart'] : null;
+    if ($editImportToken !== '' && !$editImport) {
+        $error_message = 'بيانات استيراد سلة SHEIN انتهت؛ أعد جلب السلة قبل الحفظ.';
+    } elseif ($editImport) {
+        try {
+            $order['shein_exchange_rate_sar_yer'] = (float)($editImport['exchange_rate_sar_yer'] ?? 0);
+            $submittedSheinRows = is_array($_POST['shein_items'] ?? null) ? $_POST['shein_items'] : [];
+            $editRows = yaman_shein_append_manual_rows(
+                is_array($editImport['items'] ?? null) ? $editImport['items'] : [],
+                $submittedSheinRows,
+                (float)($editImport['exchange_rate_sar_yer'] ?? 0)
+            );
+            $editTotals = yaman_shein_recalculate_items($editRows, (float)$editImport['exchange_rate_sar_yer'], $submittedSheinRows);
+            $requestedLines = max(count($editTotals['items']), (int)($_POST['shein_requested_line_count'] ?? 0));
+            $expandedRows = yaman_shein_expand_order_lines($editTotals['items'], $requestedLines);
+            $validImportRows = yaman_shein_filter_valid_order_items($expandedRows);
+            if ($validImportRows['errors']) throw new InvalidArgumentException(implode(' ', $validImportRows['errors']));
+
+            $seenImportKeys = [];
+            foreach (array_merge($original_items, is_array($posted_items) ? $posted_items : []) as $existing) {
+                $existingSku = strtolower(trim((string)($existing['shein_sku'] ?? $existing['sku'] ?? '')));
+                $existingLink = trim((string)($existing['product_link'] ?? $existing['link'] ?? ''));
+                $existingColor = strtolower(trim((string)($existing['shein_color'] ?? $existing['color'] ?? '')));
+                $existingSize = strtolower(trim((string)($existing['shein_size'] ?? $existing['size'] ?? '')));
+                if ($existingSku !== '' || $existingLink !== '') $seenImportKeys[implode('|', [$existingSku, $existingLink, $existingColor, $existingSize])] = true;
+            }
+            foreach ($validImportRows['items'] as $product) {
+                $sku = trim((string)($product['goods_sn'] ?? ''));
+                $link = trim((string)($product['product_url'] ?? ''));
+                $color = trim((string)($product['color'] ?? ''));
+                $size = trim((string)($product['size'] ?? ''));
+                $key = implode('|', [strtolower($sku), $link, strtolower($color), strtolower($size)]);
+                if (($sku !== '' || $link !== '') && isset($seenImportKeys[$key])) continue;
+                $seenImportKeys[$key] = true;
+                $quantity = max(1, (int)($product['quantity'] ?? 1));
+                $posted_items[] = [
+                    'id' => 0, 'name' => (string)($product['title'] ?? $product['name'] ?? ''), 'quantity' => $quantity,
+                    'unit_price_sar' => number_format((float)($product['unit_price_sar'] ?? 0), 2, '.', ''),
+                    'price_edited' => '1', 'total' => number_format((float)($product['line_total_yer'] ?? 0), 2, '.', ''),
+                    'sku' => $sku, 'status' => 'available', 'notes' => '', 'link' => $link,
+                    '_unit_price_sar' => (float)($product['unit_price_sar'] ?? 0),
+                    '_unit_price_yer' => (float)($product['unit_price_yer'] ?? 0),
+                    '_shein_imported_unit_price_sar' => (float)($product['imported_unit_price_sar'] ?? $product['unit_price_sar'] ?? 0),
+                    '_shein_original_unit_price_sar' => (float)($product['original_unit_price_sar'] ?? $product['unit_price_sar'] ?? 0),
+                    '_shein_image_url' => (string)($product['image_url'] ?? ''), '_shein_color' => $color, '_shein_size' => $size,
+                    '_shein_details' => (string)($product['attributes'] ?? ''), '_shein_store_name' => (string)($product['seller_name'] ?? ''),
+                    '_shein_short_note' => (string)($product['short_note'] ?? ''), '_shein_imported' => true,
+                ];
+            }
+        } catch (Throwable $importError) {
+            $error_message = 'تعذر التحقق من سلة SHEIN: ' . $importError->getMessage();
+        }
+    }
+
+    $line_errors = [];
+    $posted_items = array_values(array_filter(is_array($posted_items) ? $posted_items : [], static function ($item) use (&$line_errors, $original_items): bool {
+        if (!is_array($item)) return false;
+        $id = max(0, (int)($item['id'] ?? 0));
+        $name = trim((string)($item['name'] ?? ''));
+        $sku = trim((string)($item['sku'] ?? ''));
+        $priceValue = $item['unit_price_sar'] ?? $item['unit_price'] ?? '';
+        $hasPrice = (is_numeric($priceValue) && is_finite((float)$priceValue) && (float)$priceValue > 0)
+            || (is_numeric($item['total'] ?? null) && is_finite((float)$item['total']) && (float)$item['total'] > 0);
+        if ($id === 0 && $name === '' && $sku === '' && !$hasPrice) return false;
+        if ($name === '' || ($sku === '' && !$hasPrice)) {
+            if ($id > 0 && $name === '' && $sku === '' && !$hasPrice) {
+                foreach ($original_items as $original) {
+                    if ((int)$original['id'] !== $id) continue;
+                    $oldName = trim((string)($original['product_name'] ?? ''));
+                    $oldSku = trim((string)($original['shein_sku'] ?? ''));
+                    $oldTotal = (float)($original['total_price'] ?? 0);
+                    if ($oldName === '' && $oldSku === '' && $oldTotal <= 0) return false;
+                    break;
+                }
+            }
+            $line_errors[] = 'أكمل اسم المنتج وأدخل SKU أو سعراً أكبر من صفر، أو اترك السطر فارغاً ليتم تجاهله.';
+            return false;
+        }
+        return true;
+    }));
+    if ($line_errors) $error_message = implode(' ', array_unique($line_errors));
+
+    if ($error_message !== '') {
+        // Keep the form values and show the Arabic row validation message.
+    } elseif (empty($posted_items) && empty($posted_damaged_items)) {
         $error_message = 'يجب إضافة منتج واحد على الأقل';
     } else {
         try {
@@ -332,7 +419,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                     automatic_discount_amount = ?, discount_amount = ?,
                     total_amount = ?, tax_amount = ?, final_amount = ?, shipping_cost = ?,
                     additional_discount = ?, notes = ?, status = ?,
-                    order_link = ?, additional_link = ?, updated_at = NOW()
+                    order_link = ?, additional_link = ?,
+                    shein_exchange_rate_sar_yer = COALESCE(?, shein_exchange_rate_sar_yer), updated_at = NOW()
                 WHERE id = ?
             ");
             $update_stmt->execute([
@@ -349,10 +437,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                 $order_status,
                 empty($order_link) ? null : $order_link,
                 empty($additional_link) ? null : $additional_link,
+                $editImport ? (float)$editImport['exchange_rate_sar_yer'] : null,
                 $order_id,
             ]);
 
             // --- 3. Sync Invoice ---
+            $total_discount_for_journal = yaman_order_edit_journal_discount_total($calculated_discount, $additional_discount, $damaged_total);
+
             if (!$preserve_financial_values) {
                 $invoice_base_amount  = $total_amount + $shipping_cost;
                 $invoice_tax_amount   = $tax_amount;
@@ -410,8 +501,14 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                     $processed_ids[] = $item_id;
                 } else {
                     // Insert new item
-                    $item_stmt = $db->prepare("INSERT INTO order_items (order_id, product_name, quantity, unit_price, unit_price_sar, total_price, notes, product_link, product_status, shein_sku) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
-                    $item_stmt->execute([$order_id, $item_name, $qty, $unit_price, $item['_unit_price_sar'] ?? null, $total_price, $item_notes, $item_link, $item_status, $sku_value]);
+                    $item_stmt = $db->prepare("INSERT INTO order_items (order_id, product_name, quantity, unit_price, unit_price_sar, shein_imported_unit_price_sar, shein_original_unit_price_sar, total_price, notes, product_link, product_status, shein_sku, shein_image_url, shein_color, shein_size, shein_details, shein_store_name, shein_short_note, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')");
+                    $item_stmt->execute([
+                        $order_id, $item_name, $qty, $unit_price, $item['_unit_price_sar'] ?? null,
+                        $item['_shein_imported_unit_price_sar'] ?? null, $item['_shein_original_unit_price_sar'] ?? null,
+                        $total_price, $item_notes, $item_link, $item_status, $sku_value,
+                        $item['_shein_image_url'] ?? null, $item['_shein_color'] ?? null, $item['_shein_size'] ?? null,
+                        $item['_shein_details'] ?? null, $item['_shein_store_name'] ?? null, $item['_shein_short_note'] ?? null,
+                    ]);
                 }
             }
 
@@ -426,7 +523,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
             yaman_replace_order_edit_damaged_items($db, $order_id, $posted_damaged_items);
 
             // --- 6. Accounting (reverse the prior entry, then post the replacement) ---
-            if (!$preserve_financial_values) {
+            {
                 try {
                     reverse_latest_journal_entry_by_source(
                         $db,
@@ -604,6 +701,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
 $is_coupon_discount = !empty($order['coupon_id']);
 
 $val_subtotal          = floatval($order['subtotal_amount'] ?? 0);
+$editSheinLineSum = array_sum(array_map(static fn($item) => (float)($item['total_price'] ?? 0), $original_items));
+$editSheinAdjustment = round($val_subtotal - $editSheinLineSum, 2);
 $val_damaged           = 0;
 foreach ($original_damaged_items as $d) { $val_damaged += floatval($d['price']); }
 $val_primary_discount  = floatval($order['discount_amount'] ?? 0);
@@ -664,6 +763,7 @@ include '../../includes/header.php';
 
         <form method="POST" id="editOrderForm">
             <?php echo yaman_csrf_field(); ?>
+            <?php $sheinImportEndpoint = 'ajax/fetch_shein_cart.php'; $sheinOrderLinkSelector = '#order_link'; $sheinAllowManualRows = true; include '../../includes/shein_cart_import_form.php'; ?>
             <?php if ($isSheinImportedOrder && (float)($order['shein_exchange_rate_sar_yer'] ?? 0) > 0): ?>
                 <div class="mb-5 rounded-lg border border-purple-200 bg-purple-50 p-3 text-sm text-purple-900">
                     سعر الصرف المحفوظ لهذا الطلب: 1 SAR = <strong><?php echo number_format((float)$order['shein_exchange_rate_sar_yer'], 2, '.', ','); ?> YER</strong>
@@ -730,7 +830,7 @@ include '../../includes/header.php';
                                             <article class="shein-cart-card">
                                                 <?php if ($showSheinImage): ?><img class="shein-cart-image" src="<?php echo htmlspecialchars($sheinImage, ENT_QUOTES, 'UTF-8'); ?>" alt="<?php echo htmlspecialchars($item['product_name'] ?? '', ENT_QUOTES, 'UTF-8'); ?>" loading="lazy"><?php endif; ?>
                                                 <div class="shein-cart-content">
-                                                    <textarea rows="2" name="items[<?php echo $index; ?>][name]" class="shein-cart-title shein-cart-edit-title" required><?php echo htmlspecialchars($item['product_name'] ?? ''); ?></textarea>
+            <textarea rows="2" name="items[<?php echo $index; ?>][name]" class="shein-cart-title shein-cart-edit-title"><?php echo htmlspecialchars($item['product_name'] ?? ''); ?></textarea>
                                                     <?php if (!empty($item['shein_store_name'])): ?><div class="shein-cart-seller"><?php echo htmlspecialchars($item['shein_store_name']); ?></div><?php endif; ?>
                                                     <?php $variantText = trim((string)($item['shein_details'] ?? '')); if ($variantText === '') $variantText = trim(implode(' / ', array_filter([$item['shein_color'] ?? '', $item['shein_size'] ?? '']))); ?>
                                                     <?php if ($variantText !== ''): ?><div class="shein-cart-variant"><?php echo htmlspecialchars($variantText); ?></div><?php endif; ?>
@@ -769,7 +869,7 @@ include '../../includes/header.php';
                                                     <img src="<?php echo htmlspecialchars($sheinImageSource, ENT_QUOTES, 'UTF-8'); ?>" alt="صورة <?php echo htmlspecialchars($item['product_name'] ?? '', ENT_QUOTES, 'UTF-8'); ?>" class="h-20 w-20 flex-none rounded-lg border bg-white object-contain" loading="lazy">
                                                 <?php endif; ?>
                                                 <div class="min-w-0 flex-1 space-y-2">
-                                                    <input type="text" name="items[<?php echo $index; ?>][name]" value="<?php echo htmlspecialchars($item['product_name'] ?? ''); ?>" class="form-input text-sm" placeholder="اسم المنتج" required>
+                                                    <input type="text" name="items[<?php echo $index; ?>][name]" value="<?php echo htmlspecialchars($item['product_name'] ?? ''); ?>" class="form-input text-sm" placeholder="اسم المنتج">
                                                     <?php if ($isSheinImportedOrder && !empty($item['shein_sku'])): ?>
                                                         <div class="space-y-1 rounded bg-purple-50 p-2 text-xs text-gray-700">
                                                             <div class="flex flex-wrap gap-x-3 gap-y-1">
@@ -895,6 +995,7 @@ include '../../includes/header.php';
                                         <input type="number" id="subtotal_input" readonly class="form-input bg-gray-50 text-gray-700 summary-field" value="<?php echo number_format($val_subtotal, 2, '.', ''); ?>">
                                     </div>
                                 </div>
+                                <?php if ($isSheinImportedOrder): ?><div class="money-input-group"><label><span>تعديل SHEIN:</span></label><div class="input-wrapper"><span class="currency">ريال</span><input type="number" id="shein_adjustment_preview" readonly class="form-input bg-purple-50 text-purple-700 summary-field" value="<?php echo number_format($editSheinAdjustment, 2, '.', ''); ?>"></div></div><?php endif; ?>
 
                                 <div class="money-input-group">
                                     <label><span class="text-red-600">خصم التوالف:</span></label>
@@ -1019,6 +1120,7 @@ include '../../includes/header.php';
     </div>
 </div>
 
+<script src="../../assets/js/shein_cart_import.js"></script>
 <script>
 let itemIndex        = <?php echo count($original_items); ?>;
 let modificationIndex = <?php echo count($original_damaged_items); ?>;
@@ -1276,6 +1378,12 @@ function updateAllTotals() {
     });
     const subtotal = Math.round((DB_SUBTOTAL + subtotalDelta) * 100) / 100;
     document.getElementById('subtotal_input').value = subtotal.toFixed(2);
+    const sheinAdjustment = document.getElementById('shein_adjustment_preview');
+    if (sheinAdjustment) {
+        const lineSum = Array.from(document.querySelectorAll('#items-container .item-row .item-total'))
+            .reduce((sum, input) => sum + (parseFloat(input.value) || 0), 0);
+        sheinAdjustment.value = (subtotal - lineSum).toFixed(2);
+    }
 
     // Damaged total = sum of damaged inputs
     let damagedTotal = 0;
@@ -1329,7 +1437,7 @@ function addItem() {
             <input type="hidden" name="items[${itemIndex}][notes_hidden]" value="">
             <input type="hidden" name="items[${itemIndex}][link_hidden]" value="">
             <input type="hidden" name="items[${itemIndex}][price_edited]" value="0" class="price-edited-flag">
-            <input type="text" name="items[${itemIndex}][name]" class="form-input text-sm" placeholder="اسم المنتج" required>
+            <input type="text" name="items[${itemIndex}][name]" class="form-input text-sm" placeholder="اسم المنتج">
         </td>
         <td class="p-2"><input type="number" name="items[${itemIndex}][quantity]" value="1" min="1" class="form-input text-center item-quantity text-sm"></td>
         <td class="p-2"><input type="number" name="items[${itemIndex}][unit_price]" value="" min="0" step="0.01" placeholder="غير مسجل" class="form-input text-center dir-ltr item-unit-price item-unit-price-yer text-sm" data-price-currency="YER"></td>
@@ -1347,11 +1455,11 @@ function addItem() {
 function removeItem(button) {
     const row = button.closest('.item-row');
     if (!row) return;
-    const name = row.querySelector('input[name$="[name]"], textarea[name$="[name]"]')?.value.trim() || 'منتج';
+    const name = row.querySelector('input[name$="[name]"], textarea[name$="[name]"]')?.value.trim() || '';
     const total = Number(row.querySelector('.item-total')?.value || 0);
     const sourceId = Number(row.querySelector('input[name$="[id]"]')?.value || 0);
     const original = Number(row.dataset.originalTotal || 0);
-    addModificationRow({name, amount: total, sourceId, sourceTotal: total, sourceOriginal: original});
+    if (name !== '' && total > 0) addModificationRow({name, amount: total, sourceId, sourceTotal: total, sourceOriginal: original});
     row.remove();
     updateItemsBadge();
     updateAllTotals();

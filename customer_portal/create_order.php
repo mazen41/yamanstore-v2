@@ -203,6 +203,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     $sheinAppTotalYer = null;
     $sheinAccountDiscountSar = null;
     $sheinAccountDiscountYer = null;
+    $requestedSheinLineCount = max(0, (int)($_POST['shein_requested_line_count'] ?? 0));
 
     if ($isSheinImport) {
         if (!$cartImport) {
@@ -210,16 +211,21 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         } else {
             $sheinExchangeRate = (float)($cartImport['exchange_rate_sar_yer'] ?? 0);
             try {
-                $savedTotals = yaman_shein_recalculate_items(
+                $submittedSheinRows = is_array($_POST['shein_items'] ?? null) ? $_POST['shein_items'] : [];
+                $importRows = yaman_shein_append_manual_rows(
                     is_array($cartImport['items'] ?? null) ? $cartImport['items'] : [],
-                    $sheinExchangeRate,
-                    is_array($_POST['shein_items'] ?? null) ? $_POST['shein_items'] : []
+                    $submittedSheinRows,
+                    $sheinExchangeRate
                 );
+                $savedTotals = yaman_shein_recalculate_items($importRows, $sheinExchangeRate, $submittedSheinRows);
+                $requestedSheinLineCount = max(count($savedTotals['items']), $requestedSheinLineCount);
+                $savedTotals['items'] = yaman_shein_expand_order_lines($savedTotals['items'], $requestedSheinLineCount);
             } catch (InvalidArgumentException $e) {
                 $errors[] = 'تعذر التحقق من كميات أو أسعار سلة SHEIN؛ أعد مراجعة السطور.';
                 $savedTotals = ['items' => [], 'item_count' => 0, 'cart_total_sar' => 0, 'cart_total_yer' => 0];
             }
-            foreach ($savedTotals['items'] as $product) {
+            $validSheinRows = yaman_shein_filter_valid_order_items($savedTotals['items']);
+            foreach ($validSheinRows['items'] as $product) {
                 $sheinItems[] = [
                     'quantity' => (int)$product['quantity'],
                     'total' => (float)$product['line_total_yer'],
@@ -238,6 +244,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                     'product_url' => (string)$product['product_url'],
                 ];
             }
+            if ($validSheinRows['errors']) $errors = array_merge($errors, $validSheinRows['errors']);
             if ($sheinExchangeRate <= 0 || (int)$savedTotals['item_count'] < 1) {
                 $errors[] = 'تعذر التحقق من سعر الصرف أو محتوى سلة SHEIN.';
             }
@@ -438,44 +445,6 @@ $final_amount = $portalTotals['final_total'];
                 }
             }
 
-            if (isset($_FILES['order_approval_images']) && is_array($_FILES['order_approval_images']['name'])) {
-                $uploaded_image_count = count(array_filter($_FILES['order_approval_images']['name']));
-                if ($uploaded_image_count > 50) {
-                    throw new Exception('يمكن رفع 50 صورة كحد أقصى.');
-                }
-                $upload_dir_approval_images = '../uploads/order_approval_images/';
-                if (!is_dir($upload_dir_approval_images)) {
-                    mkdir($upload_dir_approval_images, 0755, true);
-                }
-                
-                $image_insert_stmt = $db->prepare("
-                    INSERT INTO order_approvals_images (approval_id, image_path, image_name, image_type, image_size, display_order) 
-                    VALUES (?, ?, ?, ?, ?, ?)
-                ");
-
-                foreach ($_FILES['order_approval_images']['name'] as $key => $filename) {
-                    if ($_FILES['order_approval_images']['error'][$key] === UPLOAD_ERR_OK) {
-                        $file_tmp = $_FILES['order_approval_images']['tmp_name'][$key];
-                        $file_type = $_FILES['order_approval_images']['type'][$key];
-                        $file_size = $_FILES['order_approval_images']['size'][$key];
-
-                        $file_ext = pathinfo($filename, PATHINFO_EXTENSION);
-                        $new_filename = 'approval_' . $approval_id . '_' . $customer_id . '_' . time() . '_' . $key . '.' . $file_ext;
-                        
-                        if (move_uploaded_file($file_tmp, $upload_dir_approval_images . $new_filename)) {
-                            $image_insert_stmt->execute([
-                                $approval_id, 
-                                'uploads/order_approval_images/' . $new_filename, 
-                                $filename, 
-                                $file_type, 
-                                $file_size, 
-                                $key
-                            ]);
-                        }
-                    }
-                }
-            }
-            
             $notification_message = "تم استلام طلب جديد للموافقة من العميل: " . htmlspecialchars($customer['name']);
             if ($allow_no_deposit) $notification_message .= " (طلب بدون دفع مسبق)";
 
@@ -661,14 +630,6 @@ $final_amount = $portalTotals['final_total'];
                     </div>
                     
                     <!-- تم حذف زر "إضافة منتج آخر" هنا -->
-
-                    <div class="mt-6 pt-6 border-t border-gray-200">
-                        <label for="order_approval_images" class="block text-sm font-medium text-gray-700 mb-1"><i class="fas fa-images mr-2 text-indigo-500"></i>صور توضيحية للطلب (اختياري)</label>
-                        <p class="text-xs text-gray-500 mb-2">يمكنك رفع عدة صور للمنتجات أو الطلب.</p>
-                        <input type="file" id="order_approval_images" name="order_approval_images[]" multiple data-max-files="50" class="w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100" onchange="previewImages(this)">
-                        <div id="imagePreviewContainer" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4 mt-4 hidden"></div>
-                    </div>
-                </div>
 
                 <!-- Financial & Notes Section -->
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-8">

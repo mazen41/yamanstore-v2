@@ -267,9 +267,14 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             $shein_name  = trim($shein_item['name']  ?? '');
             $shein_image = trim($shein_item['image'] ?? '');
 
-            // Always keep every slot — even fully-empty ones — so that each
-            // product slot becomes its own order_item row that can later be
-            // filled in from the SKU entry page.
+            $hasName = $shein_name !== '';
+            $hasSku = $shein_sku !== '';
+            $hasPrice = $cart_import && is_numeric($shein_item['price'] ?? null) && (float)$shein_item['price'] > 0;
+            if (!$hasName && !$hasSku && !$hasPrice) continue;
+            if (!$hasName || (!$hasSku && !$hasPrice)) {
+                $errors[] = 'السطر ' . ((int)$index + 1) . ': أدخل اسم المنتج ورمز SKU أو سعراً أكبر من صفر.';
+                continue;
+            }
             $clean_shein_items[] = [
                 'sku'   => $shein_sku,
                 'goods_sn' => $cart_import ? $shein_sku : null,
@@ -286,15 +291,6 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 'size' => $cart_import ? trim((string)($shein_item['size'] ?? '')) : '',
                 'details' => $cart_import ? trim((string)($shein_item['details'] ?? '')) : '',
             ];
-        }
-    }
-
-    // If no shein_items were submitted at all (old orders / no JS), fall back
-    // to creating one placeholder row per unit from item_count.
-    if (empty($clean_shein_items)) {
-        $item_count = max(1, (int)($items[0]['item_count'] ?? $items[0]['quantity'] ?? 1));
-        for ($i = 0; $i < $item_count; $i++) {
-            $clean_shein_items[] = ['sku' => '', 'name' => '', 'image' => ''];
         }
     }
 
@@ -545,27 +541,12 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                         ? trim((string)($shein_item['goods_sn'] ?? ''))
                         : sheinNormalizeSku($shein_item['sku'] ?? '');
                     if ($sku === '') {
-                        $shein_item_stmt->execute([
-                            $order_id,
-                            '',
-                            null,
-                            null,
-                            null,
-                            null,
-                            null,
-                            null,
-                            null,
-                            null,
-                            null,
-                            null,
-                            null,
-                            1,
-                            0,
-                            0,
-                            '',
-                            null,
-                            'available',
-                        ]);
+                        $manualSheinName = trim((string)($shein_item['name'] ?? ''));
+                        $manualSheinQuantity = max(1, (int)($shein_item['quantity'] ?? 1));
+                        $manualSheinYer = max(0, (float)($shein_item['price'] ?? 0));
+                        if ($manualSheinName === '' || $manualSheinYer <= 0) continue;
+                        $db->prepare("INSERT INTO order_items (order_id, product_name, quantity, unit_price, total_price, notes, product_link, product_status, status, unit_price_sar) VALUES (?, ?, ?, ?, ?, ?, ?, 'available', 'pending', ?)")
+                            ->execute([$order_id, mb_substr($manualSheinName, 0, 255, 'UTF-8'), $manualSheinQuantity, $manualSheinYer, round($manualSheinYer * $manualSheinQuantity, 2), $notes, $shein_item['link'] ?: null, $cart_import ? (float)$shein_item['price_sar'] : null]);
                         continue;
                     }
 
@@ -682,30 +663,6 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                         }
                     } catch (Throwable $imageError) {
                         error_log('Could not save SHEIN cart image for order ' . $order_id . ': ' . $imageError->getMessage());
-                    }
-                }
-            }
-            if (isset($_FILES['order_images']) && is_array($_FILES['order_images']['name'])) {
-                $upload_dir = '../../uploads/orders/images/';
-                if (!file_exists($upload_dir)) mkdir($upload_dir, 0755, true);
-                
-                foreach ($_FILES['order_images']['name'] as $key => $filename) {
-                    if ($_FILES['order_images']['error'][$key] === UPLOAD_ERR_OK) {
-                        $file_tmp = $_FILES['order_images']['tmp_name'][$key];
-                        $file_type = $_FILES['order_images']['type'][$key];
-                        $file_size = $_FILES['order_images']['size'][$key];
-
-                        $file_ext = pathinfo($filename, PATHINFO_EXTENSION);
-                        $new_filename = 'order_' . $order_id . '_' . time() . '_' . $key . '.' . $file_ext;
-                        
-                        if (move_uploaded_file($file_tmp, $upload_dir . $new_filename)) {
-                            $db->prepare("INSERT INTO order_images (order_id, image_path, image_name, image_type, image_size, display_order, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?)")
-                               ->execute([$order_id, 'uploads/orders/images/' . $new_filename, $filename, $file_type, $file_size, $orderImageDisplayOrder++, $_SESSION['user_id']]);
-                        } else {
-                            error_log("Failed to move uploaded file for order $order_id: " . $filename . " (Error: " . $_FILES['order_images']['error'][$key] . ")");
-                        }
-                    } elseif ($_FILES['order_images']['error'][$key] !== UPLOAD_ERR_NO_FILE) {
-                        error_log("Upload error for order $order_id, file $filename: " . $_FILES['order_images']['error'][$key]);
                     }
                 }
             }
@@ -1098,19 +1055,6 @@ include '../../includes/header.php';
                                 <textarea id="notes" name="notes" rows="3" class="form-input"></textarea>
                             </div>
 
-                            <!-- Order Images Upload -->
-                            <div class="case-highlight">
-                                <h3 class="text-lg font-medium text-gray-900 mb-2"><i class="fas fa-images ml-2 text-purple-600"></i> ملفات الطلب</h3>
-                                <p class="text-sm text-gray-600 mb-4">يمكنك رفع عدة ملفات للطلب (لا يوجد حد للحجم أو النوع)</p>
-                                <label class="flex justify-center w-full px-4 py-6 bg-white border-2 border-dashed border-gray-300 rounded-lg cursor-pointer hover:border-purple-500 hover:bg-purple-50 transition-all">
-                                    <div class="text-center">
-                                        <i class="fas fa-cloud-upload-alt text-3xl text-gray-400"></i>
-                                        <p class="text-sm text-gray-600"><span class="font-semibold text-purple-600">اختر الملفات</span> أو اسحبها هنا</p>
-                                    </div>
-                                    <input type="file" id="order_images" name="order_images[]" multiple class="hidden" onchange="previewImages(this)">
-                                </label>
-                                <div id="imagePreviewContainer" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4 mt-4 hidden"></div>
-                            </div>
                         </div>
                     </div>
                 </div> <!-- End of grid-cols-1 md:grid-cols-2 -->
@@ -1405,13 +1349,16 @@ include '../../includes/header.php';
         });
     }
 
+    let sheinImportedQuantity = null;
     document.addEventListener('yaman:shein-cart-change', event => {
         const quantityInput = document.querySelector('input[name="items[0][item_count]"]');
         const totalInput = document.querySelector('input[name="items[0][total]"]');
         if (event.detail) {
+            sheinImportedQuantity = Number(event.detail.item_count) || 0;
             quantityInput.value = String(event.detail.item_count);
             totalInput.value = Number(event.detail.cart_total_yer).toFixed(2);
         } else {
+            sheinImportedQuantity = null;
             quantityInput.value = '1';
             totalInput.value = '0';
         }
@@ -1432,7 +1379,12 @@ include '../../includes/header.php';
 
         if (totalInput && quantityInput) {
             subtotal = parseFloat(totalInput.value) || 0;
-            totalQuantity = parseInt(quantityInput.value) || 0;
+            if (sheinImportedQuantity !== null) {
+                totalQuantity = sheinImportedQuantity;
+            } else {
+                totalQuantity = Array.from(document.querySelectorAll('input[name$="[item_count]"]'))
+                    .reduce((sum, input) => sum + (parseInt(input.value, 10) || 0), 0);
+            }
         }
 
         const discountInput = document.getElementById('automaticDiscountPercentage');

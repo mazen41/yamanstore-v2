@@ -162,6 +162,34 @@ function yaman_shein_expand_order_lines(array $products, int $requestedLineCount
     return $lines;
 }
 
+/** Keep only meaningful product rows and report partially entered invalid rows. */
+function yaman_shein_filter_valid_order_items(array $items): array
+{
+    $valid = [];
+    $errors = [];
+    foreach ($items as $index => $item) {
+        if (!is_array($item)) continue;
+        $name = trim((string)($item['name'] ?? $item['title'] ?? $item['product_name'] ?? ''));
+        $sku = trim((string)($item['goods_sn'] ?? $item['sku'] ?? $item['shein_sku'] ?? ''));
+        $price = 0.0;
+        foreach (['unit_price_sar', 'unit_price_yer', 'unit_price', 'price_sar', 'price_yer', 'price', 'line_total_yer', 'total'] as $key) {
+            if (isset($item[$key]) && is_numeric($item[$key]) && is_finite((float)$item[$key])) {
+                $price = max($price, (float)$item[$key]);
+            }
+        }
+        $hasOtherInput = trim((string)($item['notes'] ?? '')) !== ''
+            || trim((string)($item['link'] ?? $item['product_url'] ?? '')) !== ''
+            || (isset($item['quantity']) && is_numeric($item['quantity']) && (int)$item['quantity'] > 1);
+        if ($name === '' && $sku === '' && $price <= 0 && !$hasOtherInput) continue;
+        if ($name === '' || ($sku === '' && $price <= 0)) {
+            $errors[] = 'السطر ' . ((int)$index + 1) . ': أدخل اسم المنتج ورمز SKU أو سعراً أكبر من صفر.';
+            continue;
+        }
+        $valid[] = $item;
+    }
+    return ['items' => $valid, 'errors' => $errors];
+}
+
 /** Line-based SHEIN SKU progress: quantity does not multiply the denominator. */
 function yaman_shein_sku_line_counts(array $items): array
 {

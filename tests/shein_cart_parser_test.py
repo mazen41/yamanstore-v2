@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from shein_cart_parser import extract_cart_display_metadata, extract_quantity, split_attributes
+from shein_cart_parser import extract_cart_display_metadata, extract_quantity, explicit_quantity, split_attributes
 
 
 class SheinCartParserTest(unittest.TestCase):
@@ -22,6 +22,8 @@ class SheinCartParserTest(unittest.TestCase):
 
     def test_missing_shared_link_quantity_defaults_to_one(self):
         self.assertEqual(extract_quantity({"goods_sn": "SKU"}), 1)
+        self.assertIsNone(explicit_quantity({"goods_sn": "SKU"}))
+        self.assertEqual(explicit_quantity({"goods_sn": "SKU", "quantity": "3"}), 3)
 
     def test_attributes_preserve_color_size_and_remaining_details(self):
         self.assertEqual(

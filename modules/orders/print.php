@@ -252,7 +252,7 @@ $page_title = 'طباعة الطلب #' . htmlspecialchars($order['order_number'
                             <td><?php echo $index + 1; ?></td>
                             <td><?php echo $isEmptySkuPlaceholder ? '' : htmlspecialchars($item['product_name']); ?></td>
                             <td class="text-center"><?php echo $item['quantity']; ?></td>
-                            <td class="text-left"><?php if (!$isEmptySkuPlaceholder): ?><?php echo number_format($item['unit_price'], 0, '', ''); ?> ريال<?php endif; ?><?php if (!empty($item['shein_sku'])): ?><div style="font-size:8pt;font-family:monospace;direction:ltr">SKU: <?php echo htmlspecialchars($item['shein_sku']); ?></div><?php endif; ?></td>
+                            <td class="text-left"><?php if (!$isEmptySkuPlaceholder): ?><?php echo number_format($item['unit_price'], 0, '', ''); ?> ريال<?php endif; ?></td>
                             <td class="text-left"><?php if (!$isEmptySkuPlaceholder): ?><?php echo number_format($item['total_price'], 0, '', ''); ?> ريال<?php endif; ?><?php if (!empty($item['shein_sku'])): ?><div style="font-size:8pt;font-family:monospace;direction:ltr">SKU: <?php echo htmlspecialchars($item['shein_sku']); ?></div><?php endif; ?></td>
                         </tr>
                     <?php endforeach; ?>

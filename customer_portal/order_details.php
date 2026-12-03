@@ -307,7 +307,7 @@ $remaining_amount = $final_amount - $paid_amount;
 
                 <div class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
                     <div class="bg-gray-50 px-6 py-4 border-b border-gray-200">
-                        <h3 class="font-bold text-gray-800 text-sm"><i class="fas fa-boxes ml-2 text-[#C7A46D]"></i> منتجات الطلب (<?= count($items) ?>)</h3>
+                        <div class="flex items-center justify-between"><h3 class="font-bold text-gray-800 text-sm"><i class="fas fa-boxes ml-2 text-[#C7A46D]"></i> منتجات الطلب (<?= count($items) ?>)</h3><button type="button" id="portalOrderLinesToggle" aria-expanded="true" onclick="togglePortalOrderLines()" class="rounded-lg border bg-white px-3 py-1.5 text-sm text-gray-700"><span>طي المنتجات</span> <i id="portalOrderLinesChevron" class="fas fa-chevron-up transition-transform"></i></button></div>
                     </div>
                     <div class="flex flex-wrap gap-2 border-b border-gray-200 px-4 py-3 no-print" aria-label="تصفية المنتجات">
                         <button type="button" class="portal-order-line-tab rounded-full border px-3 py-1 text-sm font-semibold bg-indigo-600 text-white border-indigo-600" data-state="all" onclick="filterPortalOrderLines('all',this)">الكل (<?= count($items) ?>)</button>
@@ -652,6 +652,16 @@ function filterPortalOrderLines(state, button) {
     document.querySelectorAll('[data-portal-order-line]').forEach(line => { line.style.display = state === 'all' || line.dataset.sortState === state ? '' : 'none'; });
     document.querySelectorAll('.portal-order-line-tab').forEach(tab => tab.classList.remove('bg-indigo-600','text-white','border-indigo-600'));
     if (button) button.classList.add('bg-indigo-600','text-white','border-indigo-600');
+}
+function togglePortalOrderLines() {
+    const list = document.getElementById('portalOrderLines');
+    const button = document.getElementById('portalOrderLinesToggle');
+    const icon = document.getElementById('portalOrderLinesChevron');
+    const expanded = button.getAttribute('aria-expanded') === 'true';
+    button.setAttribute('aria-expanded', expanded ? 'false' : 'true');
+    list.classList.toggle('hidden', expanded);
+    button.querySelector('span').textContent = expanded ? 'عرض المنتجات' : 'طي المنتجات';
+    icon.classList.toggle('rotate-180', expanded);
 }
 </script>
 

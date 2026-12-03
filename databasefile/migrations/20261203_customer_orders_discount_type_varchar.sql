@@ -1,0 +1,2 @@
+ALTER TABLE customer_orders
+    MODIFY COLUMN discount_type VARCHAR(32) NULL DEFAULT NULL;

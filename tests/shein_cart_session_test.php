@@ -88,6 +88,14 @@ assert_shein_same('MANUAL-8', $mixedRows['items'][6]['goods_sn'], 'The manual SK
 assert_shein_same(2, $mixedRows['items'][6]['quantity'], 'The manual quantity remains attached to its row after imported-row removal');
 $expandedMore = yaman_shein_expand_order_lines(array_fill(0, 12, ['sku'=>'sku']), 10);
 assert_shein_same(12, count($expandedMore), 'Imported products beyond requested count are kept');
+$filteredRows = yaman_shein_filter_valid_order_items([
+    ['name' => '', 'goods_sn' => '', 'unit_price_sar' => 0, 'quantity' => 1],
+    ['name' => 'Valid SKU row', 'goods_sn' => 'SKU-1', 'unit_price_sar' => 0, 'quantity' => 1],
+    ['name' => 'Valid priced row', 'goods_sn' => '', 'unit_price_sar' => 2.5, 'quantity' => 1],
+    ['name' => '', 'goods_sn' => '', 'unit_price_sar' => 2.5, 'quantity' => 1],
+]);
+assert_shein_same(2, count($filteredRows['items']), 'Only valid named rows with SKU or positive price are savable');
+assert_shein_same(1, count($filteredRows['errors']), 'Partially entered invalid rows are reported');
 assert_shein_same(47161, yaman_portal_order_total_and_deposit(188640.20)['minimum_deposit'], 'minimum deposit rounds up');
 
 $_SESSION[YAMAN_SHEIN_IMPORT_SESSION_KEY][$token]['created_at'] = time() - YAMAN_SHEIN_IMPORT_TTL_SECONDS - 1;

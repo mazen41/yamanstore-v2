@@ -145,11 +145,11 @@ try {
     }
     
     $allowed_payment_methods = ['cash', 'transfer', 'customer_card'];
+    if (!in_array($final_data['payment_method'], $allowed_payment_methods, true)) {
+        $final_data['payment_method'] = 'cash';
+    }
     if ($final_data['paid_amount'] > 0.009 && !in_array($final_data['payment_method'], $allowed_payment_methods, true)) {
         throw new Exception('طريقة الدفع المحددة غير مدعومة.');
-    }
-    if (empty($final_data['payment_method'])) {
-        throw new Exception('يرجى اختيار طريقة الدفع قبل الموافقة.');
     }
 
     // --- NEW: Payment Method Server-Side Validation ---
@@ -385,53 +385,7 @@ try {
         ]);
     }
     
-    // --- 9. IMAGE MANAGEMENT (Order Approval Images) ---
-    // (This block is fine, no changes needed)
-    $deleted_images_json = $_POST['deleted_images'] ?? '[]';
-    $deleted_image_ids = json_decode($deleted_images_json, true);
-
-    if (!empty($deleted_image_ids) && is_array($deleted_image_ids)) {
-        foreach ($deleted_image_ids as $img_id) {
-            $delete_stmt = $db->prepare("SELECT image_path FROM order_approvals_images WHERE id = ? AND approval_id = ?");
-            $delete_stmt->execute([$img_id, $approval_id]);
-            $image_to_delete = $delete_stmt->fetchColumn();
-
-            if ($image_to_delete) {
-                $full_path = '../../../' . $image_to_delete;
-                $safe_project_root = realpath(__DIR__ . '/../../..');
-                $safe_image_path = realpath($full_path);
-                if ($safe_project_root && $safe_image_path && str_starts_with($safe_image_path, $safe_project_root . DIRECTORY_SEPARATOR)) {
-                    $db->prepare("DELETE FROM order_approvals_images WHERE id = ? AND approval_id = ?")->execute([(int)$img_id, $approval_id]);
-                    $delete_approval_image_paths[] = $safe_image_path;
-                }
-            }
-        }
-    }
-
-    if (isset($_FILES['new_approval_images']) && is_array($_FILES['new_approval_images']['name'])) {
-        $upload_dir_approval_images = '../../../uploads/order_approval_images/';
-        if (!is_dir($upload_dir_approval_images)) { mkdir($upload_dir_approval_images, 0755, true); }
-        
-        $image_insert_stmt = $db->prepare("INSERT INTO order_approvals_images (approval_id, image_path, image_name, image_type, image_size, display_order) VALUES (?, ?, ?, ?, ?, ?)");
-
-        foreach ($_FILES['new_approval_images']['name'] as $key => $filename) {
-            if ($_FILES['new_approval_images']['error'][$key] === UPLOAD_ERR_OK) {
-                $file_tmp = $_FILES['new_approval_images']['tmp_name'][$key];
-                $file_type = $_FILES['new_approval_images']['type'][$key];
-                $file_size = $_FILES['new_approval_images']['size'][$key];
-                $file_ext = pathinfo($filename, PATHINFO_EXTENSION);
-                $new_filename = 'approval_' . $approval_id . '_' . $customer['id'] . '_' . time() . '_' . $key . '.' . $file_ext;
-                
-                if (move_uploaded_file($file_tmp, $upload_dir_approval_images . $new_filename)) {
-                    $new_approval_image_paths[] = $upload_dir_approval_images . $new_filename;
-                    $image_insert_stmt->execute([$approval_id, 'uploads/order_approval_images/' . $new_filename, $filename, $file_type, $file_size, $key]);
-                }
-            }
-        }
-    }
-
-    // --- 9a. IMAGE MIGRATION ---
-    // (This block is fine, no changes needed)
+    // --- 9. Preserve original approval images and copy them to the approved order. ---
     $approval_images_stmt = $db->prepare("SELECT * FROM order_approvals_images WHERE approval_id = ?");
     $approval_images_stmt->execute([$approval_id]);
     $approval_images_to_migrate = $approval_images_stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -453,10 +407,9 @@ try {
             $new_filename = 'order_' . $order_id . '_' . time() . '_' . $image['id'] . '.' . $file_ext;
             $destination_file = $destination_dir_base . $new_filename;
             
-            if (file_exists($source_file) && rename($source_file, $destination_file)) {
+            if (file_exists($source_file) && copy($source_file, $destination_file)) {
                 $migrated_order_image_paths[] = ['source' => $source_file, 'destination' => $destination_file];
                 $order_image_stmt->execute([$order_id, $db_path_prefix . $new_filename, $image['image_name'], $image['image_type'], $image['image_size'], $image['display_order'], $user_id]);
-                $db->prepare("DELETE FROM order_approvals_images WHERE id = ?")->execute([$image['id']]);
             } else {
                 error_log("Approval Image Migration FAILED: Could not find or move file: " . $source_file);
                 throw new Exception('تعذر نقل إحدى صور الطلب؛ تم إلغاء الاعتماد للحفاظ على الملفات المرتبطة.');

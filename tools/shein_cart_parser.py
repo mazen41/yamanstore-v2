@@ -9,10 +9,10 @@ QUANTITY_FIELDS = (
 )
 
 
-def extract_quantity(product):
-    """Return an explicit positive integer quantity, defaulting only when absent."""
+def explicit_quantity(product):
+    """Return an explicit positive integer quantity, or None when unavailable."""
     if not isinstance(product, dict):
-        return 1
+        return None
     candidates = [product]
     for key in ("skuInfo", "sku_info", "goodsInfo", "goods_info", "productInfo", "product_info"):
         nested = product.get(key)
@@ -28,7 +28,12 @@ def extract_quantity(product):
                 parsed = int(match.group(1))
                 if parsed > 0:
                     return parsed
-    return 1
+    return None
+
+
+def extract_quantity(product):
+    """Return the explicit quantity or one; callers can separately test availability."""
+    return explicit_quantity(product) or 1
 
 
 def split_attributes(value):

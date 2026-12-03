@@ -14,7 +14,6 @@ $sheinAllowManualRows = !empty($sheinAllowManualRows);
         </button>
     </div>
     <input type="hidden" id="sheinCartImportToken" name="shein_cart_import_token" value="">
-    <input type="hidden" id="sheinRequestedLineCount" name="shein_requested_line_count" value="">
     <div id="sheinCartImportMessage" class="hidden rounded-lg p-3 text-sm" role="status"></div>
     <p id="sheinPriceDifferenceWarning" class="hidden rounded-lg bg-amber-100 p-3 text-sm font-semibold text-amber-900" role="alert">إجمالي التطبيق يختلف عن الإجمالي المحسوب للمنتجات.</p>
     <div id="sheinFormValidationMessage" class="hidden rounded-lg bg-red-100 p-3 text-sm text-red-800" role="alert"></div>
@@ -24,6 +23,9 @@ $sheinAllowManualRows = !empty($sheinAllowManualRows);
         <div>إجمالي السطور المحول: <strong id="sheinTotalYer">0.00</strong> YER</div>
         <div>الإجمالي قبل خصومات المنتجات: <strong id="sheinOriginalTotalSar">0.00</strong> SAR</div>
         <div>خصم أسعار المنتجات: <strong id="sheinProductDiscountSar">0.00</strong> SAR</div>
+        <label class="block font-semibold" for="sheinRequestedLineCount">عدد القطع
+            <input type="number" id="sheinRequestedLineCount" name="shein_requested_line_count" min="1" step="1" value="" class="mt-1 w-full rounded border p-2 text-left font-normal" inputmode="numeric">
+        </label>
         <label class="block font-semibold" for="sheinAppCheckoutTotalSar">إجمالي SHEIN app checkout (SAR)
             <input type="number" id="sheinAppCheckoutTotalSar" name="shein_app_checkout_total_sar" min="0" step="0.01" class="mt-1 w-full rounded border p-2 text-left font-normal" inputmode="decimal" placeholder="الإجمالي المحسوب تلقائياً">
         </label>

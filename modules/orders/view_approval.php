@@ -174,7 +174,6 @@ include '../../includes/header.php';
         <form method="POST" action="api/approve_order.php" id="approvalForm" enctype="multipart/form-data">
             <?php echo yaman_csrf_field(); ?>
             <input type="hidden" name="approval_id" value="<?php echo $approval_id; ?>">
-            <input type="hidden" name="deleted_images" id="deletedImages" value="">
 
             <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
                 
@@ -227,10 +226,6 @@ include '../../includes/header.php';
                                     <div class="image-thumbnail-container h-24">
                                         <img src="<?php echo $image_path_full; ?>" alt="<?php echo htmlspecialchars($image['image_name']); ?>" class="image-thumbnail-img">
                                         <div class="zoom-overlay" onclick="openLightbox('<?php echo $image_path_full; ?>')"><i class="fas fa-search-plus text-white text-xl"></i></div>
-                                        <label class="image-delete-label" title="حذف الصورة">
-                                            <input type="checkbox" onchange="markForDeletion(this)" value="<?php echo $image['id']; ?>">
-                                            <i class="fas fa-trash-alt"></i>
-                                        </label>
                                     </div>
                                 <?php endforeach; ?>
                             <?php else: ?>
@@ -240,13 +235,6 @@ include '../../includes/header.php';
                             <?php endif; ?>
                         </div>
 
-                        <div class="mt-4 pt-4 border-t border-gray-200">
-                            <label for="new_approval_images" class="block text-sm font-medium text-gray-700 mb-1">رفع صور جديدة (اختياري)</label>
-                            <input type="file" id="new_approval_images" name="new_approval_images[]" multiple 
-                                class="w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-primary-gold/10 file:text-primary-gold hover:file:bg-primary-gold/20" 
-                                onchange="previewNewImages(this)">
-                            <div id="newImagePreviewContainer" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4 mt-4 hidden"></div>
-                        </div>
                     </div>
                     <!-- END Order Approval Images Card -->
 
@@ -594,21 +582,6 @@ include '../../includes/header.php';
     function closeModal() { document.getElementById('rejectModal').classList.remove('show'); }
 
     let itemIndex = <?php echo count($items); ?>;
-    let deletedImageIds = []; 
-
-    function markForDeletion(checkbox) {
-        const imageId = checkbox.value;
-        const parentContainer = checkbox.closest('.image-thumbnail-container');
-        if (checkbox.checked) {
-            deletedImageIds.push(imageId);
-            parentContainer.classList.add('opacity-50');
-        } else {
-            deletedImageIds = deletedImageIds.filter(id => id !== imageId);
-            parentContainer.classList.remove('opacity-50');
-        }
-        document.getElementById('deletedImages').value = JSON.stringify(deletedImageIds);
-    }
-
     function removeItem(button) {
         button.closest('.item-row').remove();
         updateItemCardNumbers();
@@ -691,23 +664,6 @@ include '../../includes/header.php';
         totalInput.value = (Math.round(unitTotal * nextQuantity * 100) / 100).toFixed(2);
         updateTotals();
     });
-
-    function previewNewImages(input) {
-        const container = document.getElementById('newImagePreviewContainer');
-        container.innerHTML = ''; 
-        if (input.files && input.files.length > 0) {
-            container.classList.remove('hidden');
-            for (const file of input.files) {
-                const reader = new FileReader();
-                reader.onload = e => {
-                    container.innerHTML += `<div class="relative group"><img src="${e.target.result}" class="w-full h-24 object-cover rounded-lg border"></div>`;
-                };
-                reader.readAsDataURL(file);
-            }
-        } else {
-            container.classList.add('hidden');
-        }
-    }
 
     function previewPaymentProof(input) {
         const previewContainer = document.getElementById('paymentProofPreviewContainer');

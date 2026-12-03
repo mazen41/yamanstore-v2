@@ -166,7 +166,6 @@ function handle_scan(PDO $db): void
     }
     $groupInfo  = get_group_info($db, $item['order_id']);
     $allItems   = get_all_items($db, $item['order_id']);
-    $orderImages = get_order_images($db, $item['order_id']);
 
     // Enrich product name from shein_products if item name is generic
     if ($product && !empty($product['name']) && (
@@ -188,7 +187,6 @@ function handle_scan(PDO $db): void
         'product'         => $product ?: ['shein_sku' => $sku, 'name' => '', 'image' => '', 'link' => ''],
         'item'            => $item,
         'all_items'       => $allItems,
-        'order_images'    => $orderImages,
         'counts'          => $counts,
         'group_info'      => $groupInfo,
         'next_item'       => $nextItem,
@@ -272,10 +270,15 @@ function handle_sort_purchase_group(PDO $db): void
         }
     }
 
+    $groupCountsStmt = $db->prepare("SELECT COUNT(*) AS total_items, COALESCE(SUM(oi.status = 'scanned'), 0) AS scanned_items FROM order_items oi JOIN customer_orders co ON co.id = oi.order_id LEFT JOIN purchase_baskets pb ON pb.id = co.basket_id WHERE COALESCE(co.purchase_group_id, pb.purchase_group_id) = ?");
+    $groupCountsStmt->execute([$purchaseGroupId]);
+    $groupCounts = $groupCountsStmt->fetch(PDO::FETCH_ASSOC) ?: ['total_items' => 0, 'scanned_items' => 0];
+
     echo json_encode([
         'success' => true,
         'sorted_items' => $sortedItems,
         'pending_before' => $before,
+        'counts' => ['total_items' => (int)$groupCounts['total_items'], 'scanned_items' => (int)$groupCounts['scanned_items']],
         'message' => 'تم فرز جميع منتجات مجموعة الشراء المحددة بنجاح',
     ], JSON_UNESCAPED_UNICODE);
 }
@@ -405,15 +408,6 @@ function get_all_items(PDO $db, int $orderId): array
     ");
     $stmt->execute([$orderId]);
     return $stmt->fetchAll(PDO::FETCH_ASSOC);
-}
-
-function get_order_images(PDO $db, int $orderId): array
-{
-    try {
-        $stmt = $db->prepare("SELECT image_path, image_name FROM order_images WHERE order_id = ? ORDER BY display_order ASC");
-        $stmt->execute([$orderId]);
-        return $stmt->fetchAll(PDO::FETCH_ASSOC);
-    } catch (PDOException $e) { return []; }
 }
 
 function get_next_pending(PDO $db, int $orderId, int $skipItemId): ?array

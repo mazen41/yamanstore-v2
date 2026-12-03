@@ -48,6 +48,25 @@
         lineCounter.textContent = `SKU: ${importedSkuCount + manualSkuCount}/${totalLines}`;
     }
 
+    function syncRequestedLineCount() {
+        if (!importedCart) return;
+        const fetchedLineCount = importedCart.items.filter(item => !item._removed).length;
+        let requested = parseInt(requestedLineCount.value, 10);
+        if (!Number.isInteger(requested) || requested < 1) requested = fetchedLineCount;
+        requested = Math.max(fetchedLineCount, requested);
+        requestedLineCount.value = String(requested);
+        let desiredManualRows = requested - fetchedLineCount;
+        while (manualRows.length < desiredManualRows) manualRows.push({ name: '', sku: '', unit_price_sar: '', quantity: '' });
+        while (manualRows.length > desiredManualRows) {
+            const last = manualRows[manualRows.length - 1];
+            const blank = !String(last.name || '').trim() && !String(last.sku || '').trim()
+                && !String(last.unit_price_sar || '').trim() && !String(last.quantity || '').trim();
+            if (!blank) break;
+            manualRows.pop();
+        }
+        requestedLineCount.value = String(fetchedLineCount + manualRows.length);
+    }
+
     function recalculate() {
         if (!importedCart) {
             updateLineCounter();
@@ -202,9 +221,10 @@
             <div class="font-mono text-xs text-gray-500" dir="ltr">SKU: ${escapeHtml(item.goods_sn || '')}</div>
             <div class="shein-cart-quantity-selector">
                 <button type="button" class="shein-quantity-step" data-delta="-1" aria-label="تقليل الكمية">−</button>
-                <input type="number" min="1" max="10000" value="${Math.max(1, parseInt(item.quantity, 10) || 1)}" class="shein-item-quantity" name="shein_items[${index}][quantity]" aria-label="الكمية">
+                <input type="number" min="1" max="10000" value="${Math.max(1, parseInt(item.quantity, 10) || 1)}" class="shein-item-quantity" name="shein_items[${index}][quantity]" aria-label="الكمية" inputmode="numeric">
                 <button type="button" class="shein-quantity-step" data-delta="1" aria-label="زيادة الكمية">+</button>
             </div>
+            ${item.quantity_available === false ? '<p class="text-xs text-amber-700">الكمية غير متاحة من الرابط، عدلها يدوي</p>' : ''}
             <span class="shein-line-sar hidden">${formatMoney(Number(item.unit_price_sar) * Number(item.quantity))}</span>
             <span class="shein-line-yer hidden">${formatMoney(Number(item.unit_price_yer) * Number(item.quantity))}</span>
         </div><button type="button" class="shein-remove-row rounded border border-red-200 px-2 py-1 text-sm text-red-700" aria-label="حذف السطر">حذف</button>`;
@@ -217,6 +237,7 @@
         card.className = 'shein-cart-card shein-cart-card-no-image shein-manual-row';
         card.dataset.sheinManualIndex = String(index);
         card.innerHTML = `<div class="shein-cart-content w-full">
+            <span class="inline-block mb-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">يدوي</span>
             <label class="block text-sm font-semibold">اسم المنتج<input type="text" class="shein-item-name mt-1 w-full rounded border p-2" name="shein_items[${formIndex}][name]" value="${escapeHtml(item.name)}"></label>
             <label class="block text-sm font-semibold">سعر الوحدة (SAR)<input type="number" min="0" step="0.01" inputmode="decimal" class="shein-item-price-sar mt-1 w-full rounded border p-2" name="shein_items[${formIndex}][unit_price_sar]" value="${escapeHtml(item.unit_price_sar)}"></label>
             <label class="block text-sm font-semibold">الكمية<input type="number" min="1" max="10000" class="shein-item-quantity mt-1 w-full rounded border p-2" name="shein_items[${formIndex}][quantity]" value="${escapeHtml(item.quantity)}"></label>
@@ -228,6 +249,7 @@
     }
 
     function renderRows() {
+        syncRequestedLineCount();
         rows.replaceChildren();
         if (importedCart) importedCart.items.forEach(renderImportedItem);
         manualRows.forEach(renderManualRow);
@@ -238,6 +260,7 @@
     function addManualRow() {
         if (!canAddManualRows) return;
         manualRows.push({ name: '', sku: '', unit_price_sar: '', quantity: '' });
+        requestedLineCount.value = String(importedCart ? importedCart.items.filter(item => !item._removed).length + manualRows.length : manualRows.length);
         renderRows();
         manualRows[manualRows.length - 1] && rows.querySelector(`[data-shein-manual-index="${manualRows.length - 1}"] .shein-item-name`)?.focus();
     }
@@ -259,6 +282,7 @@
         if (importedCard && importedCart) importedCart.items[Number(importedCard.dataset.sheinIndex)]._removed = true;
         const manualCard = remove.closest('[data-shein-manual-index]');
         if (manualCard) manualRows.splice(Number(manualCard.dataset.sheinManualIndex), 1);
+        if (importedCart) syncRequestedLineCount();
         renderRows();
     });
     rows.addEventListener('input', event => {
@@ -275,6 +299,11 @@
         if (event.target.matches('.shein-item-quantity, .shein-item-price-sar, .shein-item-name, .shein-item-sku')) recalculate();
     });
     addRowButton.addEventListener('click', addManualRow);
+    requestedLineCount.addEventListener('input', () => {
+        if (!importedCart) return;
+        syncRequestedLineCount();
+        renderRows();
+    });
 
     appTotalInput.addEventListener('input', () => { appTotalManuallyEdited = true; appTotalEditedCurrency.value = 'sar'; recalculate(); });
     appTotalYerInput.addEventListener('input', () => { appTotalManuallyEdited = true; appTotalEditedCurrency.value = 'yer'; recalculate(); });
@@ -304,7 +333,6 @@
     fetchButton.addEventListener('click', async () => {
         const url = urlInput.value.trim();
         if (!url) return showMessage('أدخل رابط سلة SHEIN أولاً.', 'error');
-        const declaredCount = document.querySelector('input[name="items[0][item_count]"]')?.value || '';
         fetchButton.disabled = true;
         fetchButton.textContent = 'جاري جلب السلة…';
         message.className = 'hidden';
@@ -319,9 +347,10 @@
             const data = await response.json();
             if (!response.ok || !data.success) throw new Error(data.message || 'تعذر جلب السلة.');
             tokenInput.value = data.import_token;
-            requestedLineCount.value = declaredCount;
             data.link_cart_total_sar = Number(data.cart_total_sar);
             importedCart = data;
+            manualRows = [];
+            requestedLineCount.value = String(data.items.filter(item => !item._removed).length);
             renderRows();
             setManualFieldsEnabled(false);
             formWarning.classList.add('hidden');
