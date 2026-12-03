@@ -386,6 +386,9 @@ if (is_array($orders)) {
                         <span>المنتجات</span>
                     </a>
                 <?php endif; ?>
+                <?php if (!empty($customer['is_sorting_delegate'])): ?>
+                    <a href="sorting_portal.php?token=<?php echo htmlspecialchars($token, ENT_QUOTES, 'UTF-8'); ?>" class="inline-flex items-center px-3 py-1.5 text-sm font-semibold rounded-full text-white bg-indigo-600 hover:bg-indigo-700 transition-colors whitespace-nowrap"><i class="fas fa-barcode ml-1"></i><span>فرز عملائي</span></a>
+                <?php endif; ?>
                 <img src="../assets/images/yamman_logo.png" alt="Yamman Logo" class="h-9 md:h-12 w-auto object-contain nav-logo" style="border-radius: 8px;">
             </div>
 
@@ -406,6 +409,9 @@ if (is_array($orders)) {
                     <a href="products.php?token=<?php echo htmlspecialchars($token); ?>" class="block w-full text-center py-3 rounded-xl bg-red-500 hover:bg-red-600 font-bold text-white" onclick="document.getElementById('portalNavDrawer').classList.remove('is-open')">
                         <i class="fas fa-store-alt ml-2"></i> المنتجات
                     </a>
+                <?php endif; ?>
+                <?php if (!empty($customer['is_sorting_delegate'])): ?>
+                    <a href="sorting_portal.php?token=<?php echo htmlspecialchars($token, ENT_QUOTES, 'UTF-8'); ?>" class="block w-full text-center py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 font-bold text-white" onclick="document.getElementById('portalNavDrawer').classList.remove('is-open')"><i class="fas fa-barcode ml-2"></i> فرز عملائي</a>
                 <?php endif; ?>
                 <?php if ($customer['enable_create_self_order'] === 'active'): ?>
                     <a href="create_order.php?token=<?php echo htmlspecialchars($token); ?>" class="block w-full text-center py-3 rounded-xl bg-green-600 hover:bg-green-700 font-bold text-white" onclick="document.getElementById('portalNavDrawer').classList.remove('is-open')">

@@ -80,6 +80,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
     // **NEW**: Get the customer notes from the form
     $customer_notes = trim($_POST['customer_notes'] ?? '');
+    $is_sorting_delegate = isset($_POST['is_sorting_delegate']) ? 1 : 0;
 
     // Currency is always Yemeni Rial (YER) regardless of form input
     $currency = 'YER';
@@ -101,7 +102,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                     alternative_number = ?, email = ?, address = ?, location_url = ?, location_area = ?, 
                     customer_type_id = ?, credit_limit = ?, 
                     city_id = ?, city_name = ?, 
-                    currency = ?, customer_notes = ?, updated_at = NOW()
+                    currency = ?, customer_notes = ?, is_sorting_delegate = ?, updated_at = NOW()
                 WHERE id = ?
             ");
             
@@ -111,7 +112,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 ($alternative_number ?: null), ($email ?: null), ($address ?: null), 
                 ($location_url ?: null), ($location_area ?: null), $customer_type_id, 
                 $credit_limit, ($city_id ?: null), ($city_name ?: null), 
-                $currency, ($customer_notes ?: null),
+                $currency, ($customer_notes ?: null), $is_sorting_delegate,
                 $customer_id // The ID of the customer to update.
             ]);
             
@@ -308,6 +309,10 @@ include '../../includes/header.php';
                 <div class="form-group">
                     <label for="customer_notes"><i class="fas fa-sticky-note"></i> ملاحظات العميل</label>
                     <textarea id="customer_notes" name="customer_notes" rows="3" class="form-control" placeholder="أدخل أي ملاحظات إضافية حول العميل"><?php echo htmlspecialchars($display_data['customer_notes'] ?? ''); ?></textarea>
+                </div>
+
+                <div class="form-group">
+                    <label><input type="checkbox" name="is_sorting_delegate" value="1" <?php echo !empty($display_data['is_sorting_delegate']) ? 'checked' : ''; ?>> تفعيل ميزة الفرز للمندوب</label>
                 </div>
 
                 <div class="btn-group">
