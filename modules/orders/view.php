@@ -80,10 +80,17 @@ try {
         header('Location: index.php');
         exit();
     }
-    // Use the same customer-credit subledger as the refund screen: overpayment less recorded payouts.
-    $order_customer_due = crOrderDue($db, (int)$order['id']);
-    $gross_customer_credit = max(0.0, (float)$order['paid_amount'] - (float)$order['final_amount']);
-    $order_remaining_display = crOrderRemainingDisplay((float)$order['final_amount'], (float)$order['paid_amount'], $gross_customer_credit - $order_customer_due);
+    // Use the deployed refund helper API: order credit less recorded refund allocations.
+    $order_customer_due = 0.0;
+    foreach (crOwedOrders($db, (int)$order['customer_id']) as $dueOrder) {
+        if ((int)$dueOrder['id'] === (int)$order['id']) {
+            $order_customer_due = max(0.0, (float)$dueOrder['owed']);
+            break;
+        }
+    }
+    $order_remaining_display = (float)$order['final_amount'] > (float)$order['paid_amount']
+        ? (float)$order['final_amount'] - (float)$order['paid_amount']
+        : -$order_customer_due;
 
     // 2. Fetch Order Items and derive real, database-backed sorting status
     $items_stmt = $db->prepare("
