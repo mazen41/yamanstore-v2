@@ -299,7 +299,7 @@
         if (event.target.matches('.shein-item-quantity, .shein-item-price-sar, .shein-item-name, .shein-item-sku')) recalculate();
     });
     addRowButton.addEventListener('click', addManualRow);
-    requestedLineCount.addEventListener('input', () => {
+    requestedLineCount.addEventListener('change', () => {
         if (!importedCart) return;
         syncRequestedLineCount();
         renderRows();
