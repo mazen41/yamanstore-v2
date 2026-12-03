@@ -34,7 +34,7 @@ $replace1 = '    }
             SELECT COUNT(*) AS total_sku_items,
                    SUM(CASE WHEN status = \'scanned\' THEN 1 ELSE 0 END) AS scanned_items
             FROM order_items
-            WHERE order_id = ? AND shein_sku IS NOT NULL AND shein_sku <> \'\'
+            WHERE order_id = ?
         ");
         $sorting_check->execute([$order_id]);
         $sort_counts  = $sorting_check->fetch(PDO::FETCH_ASSOC);

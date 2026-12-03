@@ -29,6 +29,7 @@ function formatToYemenTime($dateString, $format = 'Y-m-d h:i A') {
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../includes/status_helpers.php';
 require_once __DIR__ . '/../includes/shein_cart_item_view.php';
+require_once __DIR__ . '/../includes/sorting_status_helpers.php';
 
 // Get token and order_id
 $token = $_GET['token'] ?? '';
@@ -74,11 +75,16 @@ try {
     $items = $items_stmt->fetchAll(PDO::FETCH_ASSOC);
     $isSheinOrder = ($order['shein_exchange_rate_sar_yer'] ?? null) !== null
         || (bool)array_filter($items, static fn($item) => !empty($item['shein_sku']));
+    $sorting_summary = getOrderSortingSummaryFromItems($items);
 
-    // 4. Fetch Order Images
-    $images_stmt = $db->prepare("SELECT * FROM order_images WHERE order_id = ? ORDER BY display_order");
-    $images_stmt->execute([$order_id]);
-    $images = $images_stmt->fetchAll(PDO::FETCH_ASSOC);
+    // Product images are rendered on their product lines; keep only non-image attachments.
+    $attachments_stmt = $db->prepare("SELECT * FROM order_attachments WHERE order_id = ? ORDER BY created_at DESC");
+    $attachments_stmt->execute([$order_id]);
+    $attachments = array_values(array_filter($attachments_stmt->fetchAll(PDO::FETCH_ASSOC), static function (array $file): bool {
+        $mime = strtolower((string)($file['file_type'] ?? ''));
+        $ext = strtolower(pathinfo((string)($file['file_name'] ?? ''), PATHINFO_EXTENSION));
+        return !str_starts_with($mime, 'image/') && !in_array($ext, ['jpg','jpeg','png','gif','webp','bmp','svg'], true);
+    }));
 
     // 5. Fetch History (General Edits)
     $history_stmt = $db->prepare("
@@ -299,20 +305,21 @@ $remaining_amount = $final_amount - $paid_amount;
                     </div>
                 </div>
 
-                <?php if ($isSheinOrder): ?>
                 <div class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
                     <div class="bg-gray-50 px-6 py-4 border-b border-gray-200">
-                        <h3 class="font-bold text-gray-800 text-sm"><i class="fas fa-boxes ml-2 text-[#C7A46D]"></i> منتجات SHEIN</h3>
+                        <h3 class="font-bold text-gray-800 text-sm"><i class="fas fa-boxes ml-2 text-[#C7A46D]"></i> منتجات الطلب (<?= count($items) ?>)</h3>
                     </div>
-                    <div class="p-4 space-y-3">
-                        <?php foreach ($items as $item): ?>
-                            <?php if (!empty($item['shein_sku'])): ?>
-                                <?= yaman_shein_render_readonly_card($item) ?>
-                            <?php endif; ?>
-                        <?php endforeach; ?>
+                    <div class="flex flex-wrap gap-2 border-b border-gray-200 px-4 py-3 no-print" aria-label="تصفية المنتجات">
+                        <button type="button" class="portal-order-line-tab rounded-full border px-3 py-1 text-sm font-semibold bg-indigo-600 text-white border-indigo-600" data-state="all" onclick="filterPortalOrderLines('all',this)">الكل (<?= count($items) ?>)</button>
+                        <button type="button" class="portal-order-line-tab rounded-full border px-3 py-1 text-sm font-semibold" data-state="sorted" onclick="filterPortalOrderLines('sorted',this)">مفروز (<?= (int)$sorting_summary['sorted'] ?>)</button>
+                        <button type="button" class="portal-order-line-tab rounded-full border px-3 py-1 text-sm font-semibold" data-state="unsorted" onclick="filterPortalOrderLines('unsorted',this)">غير مفروز (<?= (int)$sorting_summary['pending'] ?>)</button>
                     </div>
+                    <?php if ($isSheinOrder): ?>
+                    <div class="p-4 space-y-3" id="portalOrderLines"><?php foreach ($items as $item): ?><div data-portal-order-line data-sort-state="<?= isProductSorted($item) ? 'sorted' : 'unsorted' ?>"><?= yaman_shein_render_readonly_card($item) ?><div class="px-1 pt-1"><?= renderProductSortingBadge($item) ?></div></div><?php endforeach; ?></div>
+                    <?php else: ?>
+                    <div class="overflow-x-auto p-4" id="portalOrderLines"><table class="min-w-full text-sm"><thead><tr class="border-b text-right"><th class="p-2">#</th><th class="p-2">المنتج</th><th class="p-2 text-center">الكمية</th><th class="p-2 text-center">السعر</th><th class="p-2 text-center">الإجمالي</th><th class="p-2 text-center">حالة الفرز</th></tr></thead><tbody><?php foreach ($items as $index=>$item): ?><tr data-portal-order-line data-sort-state="<?= isProductSorted($item) ? 'sorted' : 'unsorted' ?>" class="border-b"><td class="p-2"><?= $index+1 ?></td><td class="p-2"><?= htmlspecialchars((string)($item['product_name'] ?? '')) ?><?php if (!empty($item['shein_sku'])): ?><div class="font-mono text-xs text-gray-500" dir="ltr">SKU: <?= htmlspecialchars($item['shein_sku']) ?></div><?php endif; ?></td><td class="p-2 text-center"><?= (int)($item['quantity'] ?? 1) ?></td><td class="p-2 text-center"><?= number_format((float)($item['unit_price'] ?? 0),2,'.',',') ?><?php if (!empty($item['shein_sku'])): ?><div class="font-mono text-xs text-gray-500" dir="ltr">SKU: <?= htmlspecialchars($item['shein_sku']) ?></div><?php endif; ?></td><td class="p-2 text-center"><?= number_format((float)($item['total_price'] ?? 0),2,'.',',') ?><?php if (!empty($item['shein_sku'])): ?><div class="font-mono text-xs text-gray-500" dir="ltr">SKU: <?= htmlspecialchars($item['shein_sku']) ?></div><?php endif; ?></td><td class="p-2 text-center"><?= renderProductSortingBadge($item) ?></td></tr><?php endforeach; ?></tbody></table></div>
+                    <?php endif; ?>
                 </div>
-                <?php endif; ?>
 
                 <!-- 3. Payments List (NO TABLE) -->
                 <div class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden animate-entry" style="animation-delay: 0.2s;">
@@ -395,30 +402,13 @@ $remaining_amount = $final_amount - $paid_amount;
                     </div>
                 </div>
 
-                <!-- 4. Images -->
-                <?php if (!empty($images)): ?>
+                <!-- 4. Non-image attachments -->
+                <?php if (!empty($attachments)): ?>
                 <div class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden animate-entry" style="animation-delay: 0.3s;">
                     <div class="bg-gray-50 px-6 py-4 border-b border-gray-200">
-                        <h3 class="font-bold text-purple-700 flex items-center"><i class="fas fa-images ml-2"></i> المرفقات والصور</h3>
+                        <h3 class="font-bold text-purple-700 flex items-center"><i class="fas fa-paperclip ml-2"></i> مرفقات الطلب</h3>
                     </div>
-                    <div class="p-6 grid grid-cols-2 md:grid-cols-4 gap-4">
-                        <?php $gallery_paths = []; ?>
-                        <?php foreach ($images as $idx => $img):
-                             $path = $img['image_path'];
-                             if (strpos($path, 'uploads/') === 0) {
-                                 $path = '../' . $path;
-                             }
-                             $gallery_paths[] = $path;
-                        ?>
-                        <button type="button" onclick="openOrderGallery(<?php echo (int)$idx; ?>)" class="block group relative overflow-hidden rounded-xl border border-gray-200 shadow-sm text-right" aria-label="عرض الصورة">
-                            <div class="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition z-10"></div>
-                            <img src="<?php echo htmlspecialchars($path ?? ''); ?>" class="w-full h-32 object-cover transform group-hover:scale-110 transition duration-500 ease-in-out" alt="صورة مرفقة">
-                            <div class="absolute bottom-2 right-2 z-20 opacity-0 group-hover:opacity-100 transition translate-y-2 group-hover:translate-y-0">
-                                <span class="bg-white/90 p-1.5 rounded-full shadow text-gray-700 text-xs"><i class="fas fa-search-plus"></i></span>
-                            </div>
-                        </button>
-                        <?php endforeach; ?>
-                    </div>
+                    <div class="p-6 space-y-2"><?php foreach ($attachments as $file): ?><a class="block text-blue-700 hover:underline" href="../<?= htmlspecialchars(ltrim((string)$file['file_path'],'/')) ?>" target="_blank" rel="noopener"><?= htmlspecialchars($file['file_name']) ?></a><?php endforeach; ?></div>
                 </div>
                 <?php endif; ?>
 
@@ -657,44 +647,13 @@ $remaining_amount = $final_amount - $paid_amount;
 
 
 
-<?php if (!empty($images)): ?>
-<div id="orderGalleryModal" class="fixed inset-0 z-[9998] hidden bg-black/90 items-center justify-center p-4" onclick="if(event.target === this) closeOrderGallery()">
-    <button type="button" onclick="closeOrderGallery()" class="gallery-modal-btn absolute top-4 left-4 w-10 h-10 rounded-full bg-white text-gray-800 flex items-center justify-center shadow" aria-label="إغلاق"><i class="fas fa-times"></i></button>
-    <button type="button" onclick="showOrderGalleryImage(currentOrderGalleryIndex - 1)" class="gallery-modal-btn absolute right-4 md:right-8 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-white/90 text-gray-900 flex items-center justify-center shadow" aria-label="السابق"><i class="fas fa-chevron-right"></i></button>
-    <img id="orderGalleryImage" src="" alt="صورة مرفقة" class="max-w-full max-h-[85vh] rounded-lg shadow-2xl bg-white object-contain">
-    <button type="button" onclick="showOrderGalleryImage(currentOrderGalleryIndex + 1)" class="gallery-modal-btn absolute left-4 md:left-8 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-white/90 text-gray-900 flex items-center justify-center shadow" aria-label="التالي"><i class="fas fa-chevron-left"></i></button>
-    <div id="orderGalleryCounter" class="absolute bottom-4 left-1/2 -translate-x-1/2 bg-white/90 text-gray-800 px-4 py-1 rounded-full text-sm font-bold"></div>
-</div>
 <script>
-const orderGalleryImages = <?php echo json_encode($gallery_paths ?? [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE); ?>;
-let currentOrderGalleryIndex = 0;
-function openOrderGallery(index) {
-    const modal = document.getElementById('orderGalleryModal');
-    modal.classList.remove('hidden');
-    modal.classList.add('flex');
-    showOrderGalleryImage(index);
+function filterPortalOrderLines(state, button) {
+    document.querySelectorAll('[data-portal-order-line]').forEach(line => { line.style.display = state === 'all' || line.dataset.sortState === state ? '' : 'none'; });
+    document.querySelectorAll('.portal-order-line-tab').forEach(tab => tab.classList.remove('bg-indigo-600','text-white','border-indigo-600'));
+    if (button) button.classList.add('bg-indigo-600','text-white','border-indigo-600');
 }
-function closeOrderGallery() {
-    const modal = document.getElementById('orderGalleryModal');
-    modal.classList.add('hidden');
-    modal.classList.remove('flex');
-    document.getElementById('orderGalleryImage').src = '';
-}
-function showOrderGalleryImage(index) {
-    if (!orderGalleryImages.length) return;
-    currentOrderGalleryIndex = (index + orderGalleryImages.length) % orderGalleryImages.length;
-    document.getElementById('orderGalleryImage').src = orderGalleryImages[currentOrderGalleryIndex];
-    document.getElementById('orderGalleryCounter').textContent = (currentOrderGalleryIndex + 1) + ' / ' + orderGalleryImages.length;
-}
-document.addEventListener('keydown', function(event) {
-    const modal = document.getElementById('orderGalleryModal');
-    if (!modal || modal.classList.contains('hidden')) return;
-    if (event.key === 'Escape') closeOrderGallery();
-    if (event.key === 'ArrowRight') showOrderGalleryImage(currentOrderGalleryIndex - 1);
-    if (event.key === 'ArrowLeft') showOrderGalleryImage(currentOrderGalleryIndex + 1);
-});
 </script>
-<?php endif; ?>
 
 <div id="paymentImageModal" class="fixed inset-0 z-[9999] hidden bg-black/80 items-center justify-center p-4" onclick="if(event.target === this) closePaymentImageModal()">
     <button type="button" onclick="closePaymentImageModal()" class="absolute top-4 left-4 w-10 h-10 rounded-full bg-white text-gray-800 flex items-center justify-center shadow"><i class="fas fa-times"></i></button>

@@ -243,19 +243,24 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             $cartImport['items'] = $savedTotals['items'];
             $cartImport['cart_total_sar'] = $savedTotals['cart_total_sar'];
             $cartImport['cart_total_yer'] = $savedTotals['cart_total_yer'];
-            $rawAppTotal = trim((string)($_POST['shein_app_checkout_total_sar'] ?? ''));
+            $editedAppCurrency = ($_POST['shein_app_checkout_total_edited_currency'] ?? 'sar') === 'yer' ? 'yer' : 'sar';
+            $rawAppTotal = trim((string)($_POST[$editedAppCurrency === 'yer' ? 'shein_app_checkout_total_yer' : 'shein_app_checkout_total_sar'] ?? ''));
+            $manualAppTotal = (($_POST['shein_app_checkout_total_mode'] ?? 'auto') === 'manual' && $rawAppTotal !== '');
             if ($rawAppTotal !== '') {
                 if (!is_numeric($rawAppTotal) || !is_finite((float)$rawAppTotal) || (float)$rawAppTotal < 0) {
                     $errors[] = 'إجمالي تطبيق SHEIN يجب أن يكون مبلغًا صحيحًا غير سالب.';
                 } else {
-                    $sheinAppTotalSar = (float)$rawAppTotal;
+                    if ($manualAppTotal) {
+                        $sheinAppTotalSar = yaman_shein_checkout_total_to_sar((float)$rawAppTotal, strtoupper($editedAppCurrency), $sheinExchangeRate);
+                    }
                 }
             }
             $appAdjustment = yaman_shein_app_total_adjustment(
                 (float)$savedTotals['cart_total_sar'],
                 (float)$savedTotals['cart_total_yer'],
                 $sheinAppTotalSar,
-                $sheinExchangeRate
+                $sheinExchangeRate,
+                !$manualAppTotal
             );
             $sheinAppTotalSar = $appAdjustment['app_total_sar'];
             $sheinAccountDiscountSar = $appAdjustment['account_discount_sar'];

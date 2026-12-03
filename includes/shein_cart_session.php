@@ -99,6 +99,22 @@ function yaman_shein_recalculate_items(array $products, float $exchangeRate, arr
     ];
 }
 
+/** Expand imported SKU rows to the user's requested order-line count without multiplying by quantity. */
+function yaman_shein_expand_order_lines(array $products, int $requestedLineCount): array
+{
+    $lines = array_values($products);
+    $target = max(count($lines), max(0, $requestedLineCount));
+    while (count($lines) < $target) {
+        $lines[] = [
+            'sku' => '', 'goods_sn' => '', 'sku_code' => '', 'name' => '', 'image' => '', 'link' => '',
+            'quantity' => 1, 'price' => 0.0, 'price_sar' => null, 'imported_price_sar' => null,
+            'original_price_sar' => null, 'color' => '', 'size' => '', 'details' => '',
+            'seller_name' => '', 'short_note' => '', 'is_placeholder' => true,
+        ];
+    }
+    return $lines;
+}
+
 function yaman_portal_order_total_and_deposit(float $subtotal, float $automaticDiscount = 0, float $couponDiscount = 0): array
 {
     $discount = max(0, $automaticDiscount) + max(0, $couponDiscount);
@@ -113,16 +129,16 @@ function yaman_portal_order_total_and_deposit(float $subtotal, float $automaticD
     ];
 }
 
-function yaman_shein_app_total_adjustment(float $itemsSar, float $itemsYer, ?float $appTotalSar, float $exchangeRate): array
+function yaman_shein_app_total_adjustment(float $itemsSar, float $itemsYer, ?float $appTotalSar, float $exchangeRate, bool $automatic = false): array
 {
     if (!is_finite($itemsSar) || !is_finite($itemsYer) || !is_finite($exchangeRate) || $exchangeRate <= 0) {
         throw new InvalidArgumentException('Invalid SHEIN app-total calculation input');
     }
     if ($appTotalSar === null) {
         return [
-            'app_total_sar' => null,
-            'account_discount_sar' => null,
-            'account_discount_yer' => null,
+            'app_total_sar' => $automatic ? round($itemsSar, 2) : null,
+            'account_discount_sar' => $automatic ? 0.0 : null,
+            'account_discount_yer' => $automatic ? 0.0 : null,
             'effective_total_yer' => round($itemsYer, 2),
         ];
     }
@@ -137,4 +153,15 @@ function yaman_shein_app_total_adjustment(float $itemsSar, float $itemsYer, ?flo
         'account_discount_yer' => round($discountSar * $exchangeRate, 2),
         'effective_total_yer' => $effectiveTotalYer,
     ];
+}
+
+/** Normalize either editable checkout currency to the SAR value stored by the legacy schema. */
+function yaman_shein_checkout_total_to_sar(float $amount, string $currency, float $exchangeRate): float
+{
+    if (!is_finite($amount) || $amount < 0 || !is_finite($exchangeRate) || $exchangeRate <= 0) {
+        throw new InvalidArgumentException('Invalid SHEIN checkout total');
+    }
+    if ($currency === 'SAR') return round($amount, 2);
+    if ($currency === 'YER') return round($amount / $exchangeRate, 2);
+    throw new InvalidArgumentException('Unsupported SHEIN checkout currency');
 }

@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/../includes/shein_cart_session.php';
+require_once __DIR__ . '/../includes/order_totals.php';
 
 function assert_shein_same($expected, $actual, string $label): void
 {
@@ -37,6 +38,23 @@ $adjustment = yaman_shein_app_total_adjustment(100.00, 14000.00, 90.00, 140);
 assert_shein_same(-10.00, $adjustment['account_discount_sar'], 'app discount SAR');
 assert_shein_same(-1400.00, $adjustment['account_discount_yer'], 'app discount YER');
 assert_shein_same(12600.00, $adjustment['effective_total_yer'], 'app total drives order total');
+$automaticAdjustment = yaman_shein_app_total_adjustment(92.22, 12910.80, null, 140, true);
+assert_shein_same(92.22, $automaticAdjustment['app_total_sar'], 'automatic app total is prefilled with computed cart SAR');
+assert_shein_same(12910.80, $automaticAdjustment['effective_total_yer'], 'automatic app total preserves exact computed YER amount');
+assert_shein_same(92.22, yaman_shein_checkout_total_to_sar(92.22, 'SAR', 140), 'SAR checkout input normalizes unchanged');
+assert_shein_same(92.22, yaman_shein_checkout_total_to_sar(12910.80, 'YER', 140), 'YER checkout input converts at the imported rate');
+$autoOrder = yaman_calculate_order_totals($automaticAdjustment['effective_total_yer'], 0, 0, 0);
+assert_shein_same(12910.80, $autoOrder['total'], 'automatic order total and journal receivable basis agree');
+$manualOrderAdjustment = yaman_shein_app_total_adjustment(100.00, 14000.00, 90.00, 140, false);
+$manualOrder = yaman_calculate_order_totals($manualOrderAdjustment['effective_total_yer'], 0, 0, 0);
+assert_shein_same(12600.00, $manualOrder['total'], 'manual app override drives saved order and journal total');
+$expanded = yaman_shein_expand_order_lines(array_fill(0, 7, ['sku'=>'sku']), 10);
+assert_shein_same(10, count($expanded), 'SHEIN import expands to declared line count');
+assert_shein_same(7, count(array_filter($expanded, static fn(array $line): bool => $line['sku'] !== '')), 'SHEIN import retains seven filled SKU lines');
+$expanded[7]['sku'] = 'manual-sku';
+assert_shein_same(8, count(array_filter($expanded, static fn(array $line): bool => $line['sku'] !== '')), 'Filling a placeholder advances SKU column numerator by one');
+$expandedMore = yaman_shein_expand_order_lines(array_fill(0, 12, ['sku'=>'sku']), 10);
+assert_shein_same(12, count($expandedMore), 'Imported products beyond requested count are kept');
 assert_shein_same(47161, yaman_portal_order_total_and_deposit(188640.20)['minimum_deposit'], 'minimum deposit rounds up');
 
 $_SESSION[YAMAN_SHEIN_IMPORT_SESSION_KEY][$token]['created_at'] = time() - YAMAN_SHEIN_IMPORT_TTL_SECONDS - 1;

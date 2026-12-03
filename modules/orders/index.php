@@ -146,8 +146,8 @@ try {
                         COALESCE(o.final_amount, 0) as final_amount,
                         COALESCE(o.paid_amount, 0) as paid_amount,
                         COALESCE((SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = o.id), 0) as total_quantity,
-                        (SELECT COALESCE(SUM(oi_sort.quantity), 0) FROM order_items oi_sort WHERE oi_sort.order_id = o.id) as sorting_total_items,
-                        (SELECT COALESCE(SUM(oi_sort.quantity), 0) FROM order_items oi_sort WHERE oi_sort.order_id = o.id AND oi_sort.status = 'scanned') as sorting_sorted_items,
+                        (SELECT COUNT(*) FROM order_items oi_sort WHERE oi_sort.order_id = o.id) as sorting_total_items,
+                        (SELECT COUNT(*) FROM order_items oi_sort WHERE oi_sort.order_id = o.id AND oi_sort.status = 'scanned') as sorting_sorted_items,
                         (SELECT COALESCE(SUM(price), 0) FROM order_damaged_items odi WHERE odi.order_id = o.id) as damaged_amount,
                         (SELECT oi.product_link FROM order_items oi WHERE oi.order_id = o.id AND oi.product_link IS NOT NULL AND oi.product_link <> '' ORDER BY oi.id LIMIT 1) as first_product_link,
                         (SELECT COUNT(*) FROM order_items oi WHERE oi.order_id = o.id AND oi.shein_sku IS NOT NULL AND oi.shein_sku <> '') as sku_items_count,
@@ -224,13 +224,13 @@ try {
     }
     if ($sorted_state_filter !== '') {
         if ($sorted_state_filter === 'sorted') {
-            $query .= " AND (SELECT COALESCE(SUM(oi_sort.quantity), 0) FROM order_items oi_sort WHERE oi_sort.order_id = o.id) > 0";
-            $query .= " AND (SELECT COALESCE(SUM(oi_sort.quantity), 0) FROM order_items oi_sort WHERE oi_sort.order_id = o.id AND oi_sort.status = 'scanned') >= (SELECT COALESCE(SUM(oi_sort.quantity), 0) FROM order_items oi_sort WHERE oi_sort.order_id = o.id)";
-            $count_query .= " AND (SELECT COALESCE(SUM(oi_sort.quantity), 0) FROM order_items oi_sort WHERE oi_sort.order_id = o.id) > 0";
-            $count_query .= " AND (SELECT COALESCE(SUM(oi_sort.quantity), 0) FROM order_items oi_sort WHERE oi_sort.order_id = o.id AND oi_sort.status = 'scanned') >= (SELECT COALESCE(SUM(oi_sort.quantity), 0) FROM order_items oi_sort WHERE oi_sort.order_id = o.id)";
+            $query .= " AND (SELECT COUNT(*) FROM order_items oi_sort WHERE oi_sort.order_id = o.id) > 0";
+            $query .= " AND (SELECT COUNT(*) FROM order_items oi_sort WHERE oi_sort.order_id = o.id AND oi_sort.status = 'scanned') >= (SELECT COUNT(*) FROM order_items oi_sort WHERE oi_sort.order_id = o.id)";
+            $count_query .= " AND (SELECT COUNT(*) FROM order_items oi_sort WHERE oi_sort.order_id = o.id) > 0";
+            $count_query .= " AND (SELECT COUNT(*) FROM order_items oi_sort WHERE oi_sort.order_id = o.id AND oi_sort.status = 'scanned') >= (SELECT COUNT(*) FROM order_items oi_sort WHERE oi_sort.order_id = o.id)";
         } elseif ($sorted_state_filter === 'unsorted') {
-            $query .= " AND ((SELECT COALESCE(SUM(oi_sort.quantity), 0) FROM order_items oi_sort WHERE oi_sort.order_id = o.id) = 0 OR (SELECT COALESCE(SUM(oi_sort.quantity), 0) FROM order_items oi_sort WHERE oi_sort.order_id = o.id AND oi_sort.status = 'scanned') < (SELECT COALESCE(SUM(oi_sort.quantity), 0) FROM order_items oi_sort WHERE oi_sort.order_id = o.id))";
-            $count_query .= " AND ((SELECT COALESCE(SUM(oi_sort.quantity), 0) FROM order_items oi_sort WHERE oi_sort.order_id = o.id) = 0 OR (SELECT COALESCE(SUM(oi_sort.quantity), 0) FROM order_items oi_sort WHERE oi_sort.order_id = o.id AND oi_sort.status = 'scanned') < (SELECT COALESCE(SUM(oi_sort.quantity), 0) FROM order_items oi_sort WHERE oi_sort.order_id = o.id))";
+            $query .= " AND ((SELECT COUNT(*) FROM order_items oi_sort WHERE oi_sort.order_id = o.id) = 0 OR (SELECT COUNT(*) FROM order_items oi_sort WHERE oi_sort.order_id = o.id AND oi_sort.status = 'scanned') < (SELECT COUNT(*) FROM order_items oi_sort WHERE oi_sort.order_id = o.id))";
+            $count_query .= " AND ((SELECT COUNT(*) FROM order_items oi_sort WHERE oi_sort.order_id = o.id) = 0 OR (SELECT COUNT(*) FROM order_items oi_sort WHERE oi_sort.order_id = o.id AND oi_sort.status = 'scanned') < (SELECT COUNT(*) FROM order_items oi_sort WHERE oi_sort.order_id = o.id))";
         }
     }
 

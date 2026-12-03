@@ -10,9 +10,14 @@
     const rows = document.getElementById('sheinProductGroups');
     const summary = document.getElementById('sheinImportSummary');
     const appTotalInput = document.getElementById('sheinAppCheckoutTotalSar');
+    const appTotalYerInput = document.getElementById('sheinAppCheckoutTotalYer');
+    const appTotalMode = document.getElementById('sheinAppCheckoutTotalMode');
+    const appTotalEditedCurrency = document.getElementById('sheinAppCheckoutTotalEditedCurrency');
+    const useComputedTotalButton = document.getElementById('sheinUseComputedTotal');
     const formWarning = document.getElementById('sheinFormValidationMessage');
     const priceDifferenceWarning = document.getElementById('sheinPriceDifferenceWarning');
     let importedCart = null;
+    let appTotalManuallyEdited = false;
 
     function escapeHtml(value) {
         return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' }[char]));
@@ -71,16 +76,28 @@
         importedCart.item_count = quantity;
         importedCart.item_rows_total_sar = totalSar;
         importedCart.item_rows_total_yer = totalYer;
-        const appTotal = appTotalInput.value.trim() === '' ? null : Number(appTotalInput.value);
-        const hasAppTotal = appTotal !== null && Number.isFinite(appTotal) && appTotal >= 0;
-        const accountDiscountSar = hasAppTotal ? Math.round((appTotal - totalSar + Number.EPSILON) * 100) / 100 : null;
-        const accountDiscountYer = hasAppTotal ? Math.round((accountDiscountSar * importedCart.exchange_rate_sar_yer + Number.EPSILON) * 100) / 100 : null;
+        if (!appTotalManuallyEdited) {
+            appTotalInput.value = totalSar.toFixed(2);
+            appTotalYerInput.value = totalYer.toFixed(2);
+        }
+        const appTotalSar = appTotalInput.value.trim() === '' ? null : Number(appTotalInput.value);
+        const appTotalYer = appTotalYerInput.value.trim() === '' ? null : Number(appTotalYerInput.value);
+        const appTotal = appTotalEditedCurrency.value === 'yer' && appTotalYer !== null
+            ? Math.round((appTotalYer / importedCart.exchange_rate_sar_yer + Number.EPSILON) * 100) / 100
+            : appTotalSar;
+        if (appTotal !== null && Number.isFinite(appTotal)) {
+            if (appTotalEditedCurrency.value === 'yer') appTotalInput.value = appTotal.toFixed(2);
+            else appTotalYerInput.value = (Math.round((appTotal * importedCart.exchange_rate_sar_yer + Number.EPSILON) * 100) / 100).toFixed(2);
+        }
+        const hasAppTotal = appTotalManuallyEdited && appTotal !== null && Number.isFinite(appTotal) && appTotal >= 0;
+        const accountDiscountSar = hasAppTotal ? Math.round((appTotal - totalSar + Number.EPSILON) * 100) / 100 : 0;
+        const accountDiscountYer = hasAppTotal ? Math.round((accountDiscountSar * importedCart.exchange_rate_sar_yer + Number.EPSILON) * 100) / 100 : 0;
         const effectiveTotalYer = hasAppTotal
             ? Math.round((appTotal * importedCart.exchange_rate_sar_yer + Number.EPSILON) * 100) / 100
             : totalYer;
         importedCart.cart_total_sar = hasAppTotal ? appTotal : totalSar;
         importedCart.cart_total_yer = effectiveTotalYer;
-        importedCart.shein_app_checkout_total_sar = hasAppTotal ? appTotal : null;
+        importedCart.shein_app_checkout_total_sar = hasAppTotal ? appTotal : totalSar;
         importedCart.shein_account_discount_sar = accountDiscountSar;
         importedCart.shein_account_discount_yer = accountDiscountYer;
         document.getElementById('sheinTotalSar').textContent = formatMoney(totalSar);
@@ -91,8 +108,9 @@
         document.getElementById('sheinAccountDiscountSar').textContent = hasAppTotal ? formatMoney(accountDiscountSar) : '—';
         document.getElementById('sheinAccountDiscountYer').textContent = hasAppTotal ? formatMoney(accountDiscountYer) : '—';
         document.getElementById('sheinEffectiveTotalYer').textContent = formatMoney(effectiveTotalYer);
-        const linkTotal = Number(importedCart.link_cart_total_sar ?? totalSar);
-        priceDifferenceWarning.classList.toggle('hidden', hasAppTotal && linkTotal > 0 && Math.abs(appTotal - linkTotal) / linkTotal <= 0.01);
+        priceDifferenceWarning.classList.toggle('hidden', !hasAppTotal || Math.abs(appTotal - totalSar) < 0.005);
+        useComputedTotalButton.classList.toggle('hidden', !appTotalManuallyEdited);
+        appTotalMode.value = appTotalManuallyEdited ? 'manual' : 'auto';
         const orderLinkSelector = panel.dataset.orderLinkSelector;
         const orderLink = orderLinkSelector ? document.querySelector(orderLinkSelector) : null;
         if (orderLink) orderLink.value = urlInput.value.trim();
@@ -152,7 +170,13 @@
         if (event.target.matches('.shein-item-quantity, .shein-item-price-sar')) recalculate();
     });
 
-    appTotalInput.addEventListener('input', recalculate);
+    appTotalInput.addEventListener('input', () => { appTotalManuallyEdited = true; appTotalEditedCurrency.value = 'sar'; recalculate(); });
+    appTotalYerInput.addEventListener('input', () => { appTotalManuallyEdited = true; appTotalEditedCurrency.value = 'yer'; recalculate(); });
+    useComputedTotalButton.addEventListener('click', () => {
+        appTotalManuallyEdited = false;
+        appTotalEditedCurrency.value = 'sar';
+        if (importedCart) recalculate();
+    });
 
     function setManualFieldsEnabled(enabled) {
         const selector = panel.dataset.manualFieldsSelector;
@@ -178,6 +202,8 @@
         fetchButton.textContent = 'جاري جلب السلة…';
         message.className = 'hidden';
         appTotalInput.value = '';
+        appTotalYerInput.value = '';
+        appTotalManuallyEdited = false;
         priceDifferenceWarning.classList.add('hidden');
         try {
             const csrfToken = document.querySelector('input[name="csrf_token"]')?.value || '';
@@ -216,6 +242,9 @@
         rows.replaceChildren();
         summary.classList.add('hidden');
         appTotalInput.value = '';
+        appTotalYerInput.value = '';
+        appTotalManuallyEdited = false;
+        appTotalEditedCurrency.value = 'sar';
         priceDifferenceWarning.classList.add('hidden');
         setManualFieldsEnabled(true);
         message.className = 'hidden';

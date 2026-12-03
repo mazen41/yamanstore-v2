@@ -23,8 +23,8 @@ $needle1 = "                        (SELECT GROUP_CONCAT(CONCAT(ci.id, ':', ci.i
 
 $replace1 = "                        (SELECT GROUP_CONCAT(CONCAT(ci.id, ':', ci.invoice_number) SEPARATOR ';')
                          FROM customer_invoices ci WHERE ci.order_id = o.id) as invoice_data,
-                        (SELECT COUNT(*) FROM order_items oi2 WHERE oi2.order_id = o.id AND oi2.shein_sku IS NOT NULL AND oi2.shein_sku <> '') as sort_total_items,
-                        (SELECT SUM(CASE WHEN oi2.status = 'scanned' THEN 1 ELSE 0 END) FROM order_items oi2 WHERE oi2.order_id = o.id AND oi2.shein_sku IS NOT NULL AND oi2.shein_sku <> '') as sort_scanned_items,";
+                        (SELECT COUNT(*) FROM order_items oi2 WHERE oi2.order_id = o.id) as sort_total_items,
+                        (SELECT COUNT(*) FROM order_items oi2 WHERE oi2.order_id = o.id AND oi2.status = 'scanned') as sort_scanned_items,";
 
 if (strpos($content, 'sort_total_items') === false) {
     $content = str_replace($needle1, $replace1, $content);

@@ -31,6 +31,7 @@ require_once '../../config/database.php';
 require_once '../../includes/formatting.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/status_helpers.php';
+require_once '../../includes/customer_refund_helpers.php';
 require_once '../../includes/shein_helpers.php';
 require_once '../../includes/sorting_status_helpers.php';
 require_once '../../includes/shein_cart_item_view.php';
@@ -79,6 +80,10 @@ try {
         header('Location: index.php');
         exit();
     }
+    // Use the same customer-credit subledger as the refund screen: overpayment less recorded payouts.
+    $order_customer_due = crOrderDue($db, (int)$order['id']);
+    $gross_customer_credit = max(0.0, (float)$order['paid_amount'] - (float)$order['final_amount']);
+    $order_remaining_display = crOrderRemainingDisplay((float)$order['final_amount'], (float)$order['paid_amount'], $gross_customer_credit - $order_customer_due);
 
     // 2. Fetch Order Items and derive real, database-backed sorting status
     $items_stmt = $db->prepare("
@@ -94,10 +99,14 @@ try {
         || (bool)array_filter($items, static fn($item) => !empty($item['shein_sku']));
     $sorting_summary = getOrderSortingSummaryFromItems($items);
 
-    // 3. Fetch Order Images
-    $images_stmt = $db->prepare("SELECT * FROM order_images WHERE order_id = ? ORDER BY display_order");
-    $images_stmt->execute([$order_id]);
-    $images = $images_stmt->fetchAll(PDO::FETCH_ASSOC);
+    // Product images render on product lines; only non-image attachments are listed separately.
+    $attachments_stmt = $db->prepare("SELECT * FROM order_attachments WHERE order_id = ? ORDER BY created_at DESC");
+    $attachments_stmt->execute([$order_id]);
+    $attachments = array_values(array_filter($attachments_stmt->fetchAll(PDO::FETCH_ASSOC), static function (array $file): bool {
+        $mime = strtolower((string)($file['file_type'] ?? ''));
+        $ext = strtolower(pathinfo((string)($file['file_name'] ?? ''), PATHINFO_EXTENSION));
+        return !str_starts_with($mime, 'image/') && !in_array($ext, ['jpg','jpeg','png','gif','webp','bmp','svg'], true);
+    }));
 
     // ############### START: FETCHING FROM BOTH HISTORY TABLES ###############
 
@@ -289,12 +298,16 @@ include '../../includes/header.php';
                         <h3 class="card-title text-indigo-600"><i class="fas fa-shopping-cart"></i> منتجات الطلب (<?php echo count($items); ?>)</h3>
                         <span id="orderItemsToggleIcon" class="text-gray-400"><i class="fas fa-chevron-<?php echo $isSheinBasketOrder ? 'up' : 'down'; ?>"></i></span>
                     </div>
+                    <div class="flex flex-wrap gap-2 border-b border-gray-200 bg-white px-4 py-3" aria-label="تصفية المنتجات">
+                        <button type="button" class="order-line-tab rounded-full border px-3 py-1 text-sm font-semibold" data-state="all" onclick="filterOrderLines('all',this)">الكل (<?= count($items) ?>)</button>
+                        <button type="button" class="order-line-tab rounded-full border px-3 py-1 text-sm font-semibold" data-state="sorted" onclick="filterOrderLines('sorted',this)">مفروز (<?= (int)$sorting_summary['sorted'] ?>)</button>
+                        <button type="button" class="order-line-tab rounded-full border px-3 py-1 text-sm font-semibold" data-state="unsorted" onclick="filterOrderLines('unsorted',this)">غير مفروز (<?= (int)$sorting_summary['pending'] ?>)</button>
+                    </div>
                     <div id="orderItemsBody" style="display:<?php echo $isSheinBasketOrder ? 'block' : 'none'; ?>">
                     <?php if ($isSheinBasketOrder): ?>
                         <div class="space-y-3 p-4">
                             <?php foreach ($items as $item): ?>
-                                <?php if (!empty($item['shein_sku'])): ?>
-                                    <div class="space-y-2">
+                                <div class="space-y-2 order-item-line" data-order-item-line data-sort-state="<?= isProductSorted($item) ? 'sorted' : 'unsorted' ?>">
                                         <?php echo yaman_shein_render_readonly_card($item); ?>
                                         <div class="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-gray-600">
                                             <div><?php echo renderProductSortingBadge($item); ?></div>
@@ -302,8 +315,7 @@ include '../../includes/header.php';
                                                 <span><i class="fas fa-user-check ml-1"></i><?php echo htmlspecialchars($item['sorted_by_name']); ?></span>
                                             <?php endif; ?>
                                         </div>
-                                    </div>
-                                <?php endif; ?>
+                                </div>
                             <?php endforeach; ?>
                         </div>
                     <?php else: ?>
@@ -324,7 +336,7 @@ include '../../includes/header.php';
                             </thead>
                             <tbody>
                                 <?php foreach ($items as $index => $item): ?>
-                                    <tr>
+                                    <tr data-order-item-line data-sort-state="<?= isProductSorted($item) ? 'sorted' : 'unsorted' ?>">
                                         <td><?php echo $index + 1; ?></td>
                                         <td class="font-semibold text-gray-800"><?php echo htmlspecialchars($item['product_name']); ?></td>
                                         <td class="text-center">
@@ -343,8 +355,8 @@ include '../../includes/header.php';
                                         </td>
                                         <td class="text-sm"><?php echo htmlspecialchars($item['notes'] ?: '-'); ?></td>
                                         <td class="text-center font-bold bg-gray-50"><?php echo $item['quantity']; ?></td>
-                                        <td class="text-center dir-ltr text-gray-600"><?php echo yaman_format_amount($item['unit_price']); ?></td>
-                                        <td class="text-center dir-ltr font-bold text-indigo-600"><?php echo yaman_format_amount($item['total_price']); ?></td>
+                                        <td class="text-center dir-ltr text-gray-600"><?php echo yaman_format_amount($item['unit_price']); ?><?php if (!empty($item['shein_sku'])): ?><small class="block text-xs font-mono text-gray-500" dir="ltr">SKU: <?= htmlspecialchars($item['shein_sku']) ?></small><?php endif; ?></td>
+                                        <td class="text-center dir-ltr font-bold text-indigo-600"><?php echo yaman_format_amount($item['total_price']); ?><?php if (!empty($item['shein_sku'])): ?><small class="block text-xs font-mono text-gray-500" dir="ltr">SKU: <?= htmlspecialchars($item['shein_sku']) ?></small><?php endif; ?></td>
                                         <td class="text-center">
                                             <?php echo renderProductSortingBadge($item); ?>
                                             <?php if (!empty($item['sorted_by_name'])): ?>
@@ -395,31 +407,11 @@ include '../../includes/header.php';
                     </div>
                 </div>
                 
-                <!-- Order Images -->
-                <?php if (!empty($images)): ?>
+                <!-- Non-image Order Attachments -->
+                <?php if (!empty($attachments)): ?>
                     <div class="card-box">
-                        <div class="card-header"><h3 class="card-title text-purple-600"><i class="fas fa-images"></i> صور ومرفقات الطلب</h3></div>
-                        <div class="card-body">
-                            <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
-                                <?php $gallery_images = []; foreach ($images as $img) {
-                                    $stored_path_for_gallery = $img['image_path'] ?? '';
-                                    $gallery_images[] = ($stored_path_for_gallery !== '' && strpos($stored_path_for_gallery, 'uploads/') === 0) ? '../../' . $stored_path_for_gallery : $stored_path_for_gallery;
-                                } ?>
-                                <?php foreach ($images as $gallery_index => $img):
-                                    $stored_path = $img['image_path'] ?? '';
-                                    if ($stored_path !== '' && strpos($stored_path, 'uploads/') === 0) {
-                                        $image_url = '../../' . $stored_path;
-                                    } else {
-                                        $image_url = $stored_path;
-                                    }
-                                    ?>
-                                    <button type="button" onclick="openOrderImageGallery(<?php echo $gallery_index; ?>)" class="block group w-full text-right">
-                                        <img src="<?php echo htmlspecialchars($image_url); ?>" alt="Order Image" class="img-thumbnail">
-                                        <div class="mt-1 text-xs text-center text-gray-500 truncate"><?php echo htmlspecialchars($img['image_name']); ?></div>
-                                    </button>
-                                <?php endforeach; ?>
-                            </div>
-                        </div>
+                        <div class="card-header"><h3 class="card-title text-purple-600"><i class="fas fa-paperclip"></i> مرفقات الطلب</h3></div>
+                        <div class="card-body space-y-2"><?php foreach ($attachments as $file): ?><a class="block text-blue-700 hover:underline" href="../../<?= htmlspecialchars(ltrim((string)$file['file_path'],'/')) ?>" target="_blank" rel="noopener"><?= htmlspecialchars($file['file_name']) ?></a><?php endforeach; ?></div>
                     </div>
                 <?php endif; ?>
 
@@ -541,7 +533,7 @@ include '../../includes/header.php';
                         <div class="bg-gray-50 p-3 rounded-lg mt-2 border border-gray-200">
                             <div class="flex justify-between items-center mb-2"><span class="text-gray-700 font-bold text-lg">الإجمالي النهائي</span><span class="text-indigo-600 font-bold text-xl dir-ltr"><?php echo yaman_format_amount((float)$order['final_amount'], 2); ?> ريال يمني</span></div>
                             <div class="flex justify-between items-center text-sm text-green-600"><span>المدفوع</span><span class="dir-ltr"><?php echo yaman_format_amount((float)$order['paid_amount'], 2); ?> ريال يمني</span></div>
-                            <div class="flex justify-between items-center text-sm text-red-600 font-semibold mt-1"><span>المتبقي</span><span class="dir-ltr"><?php echo yaman_format_amount((float)$order['final_amount'] - (float)$order['paid_amount'], 2); ?> ريال يمني</span></div>
+                            <div class="flex justify-between items-center text-sm text-red-600 font-semibold mt-1"><span>المتبقي</span><span class="dir-ltr"><?php echo yaman_format_amount($order_remaining_display, 2); ?> ريال يمني</span></div>
                         </div>
                     </div>
                 </div>
@@ -589,36 +581,6 @@ include '../../includes/header.php';
 </div>
 
 
-<?php if (!empty($images)): ?>
-<div id="orderImageGalleryModal" class="fixed inset-0 z-[9999] hidden bg-black/90 items-center justify-center p-4" onclick="if(event.target === this) closeOrderImageGallery()">
-    <button type="button" onclick="closeOrderImageGallery()" class="absolute top-4 left-4 w-10 h-10 rounded-full bg-white text-gray-800 flex items-center justify-center shadow z-10"><i class="fas fa-times"></i></button>
-    <button type="button" onclick="changeOrderGalleryImage(-1)" class="absolute right-4 md:right-8 top-1/2 -translate-y-1/2 w-12 h-12 rounded-full bg-white/90 text-gray-800 flex items-center justify-center shadow z-10"><i class="fas fa-chevron-right"></i></button>
-    <img id="orderGalleryImage" src="" alt="Order Image" class="max-w-full max-h-[85vh] object-contain rounded-lg shadow-2xl">
-    <button type="button" onclick="changeOrderGalleryImage(1)" class="absolute left-4 md:left-8 top-1/2 -translate-y-1/2 w-12 h-12 rounded-full bg-white/90 text-gray-800 flex items-center justify-center shadow z-10"><i class="fas fa-chevron-left"></i></button>
-</div>
-<script>
-const orderGalleryImages = <?php echo json_encode($gallery_images ?? [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE); ?>;
-let currentOrderGalleryIndex = 0;
-function openOrderImageGallery(index) {
-    currentOrderGalleryIndex = index;
-    document.getElementById('orderGalleryImage').src = orderGalleryImages[currentOrderGalleryIndex] || '';
-    const modal = document.getElementById('orderImageGalleryModal');
-    modal.classList.remove('hidden');
-    modal.classList.add('flex');
-}
-function closeOrderImageGallery() {
-    const modal = document.getElementById('orderImageGalleryModal');
-    modal.classList.add('hidden');
-    modal.classList.remove('flex');
-}
-function changeOrderGalleryImage(delta) {
-    if (!orderGalleryImages.length) return;
-    currentOrderGalleryIndex = (currentOrderGalleryIndex + delta + orderGalleryImages.length) % orderGalleryImages.length;
-    document.getElementById('orderGalleryImage').src = orderGalleryImages[currentOrderGalleryIndex];
-}
-</script>
-<?php endif; ?>
-
 <script>
 function toggleOrderItems() {
     const body = document.getElementById('orderItemsBody');
@@ -627,5 +589,13 @@ function toggleOrderItems() {
     body.style.display = open ? 'none' : 'block';
     icon.innerHTML = open ? '<i class="fas fa-chevron-down"></i>' : '<i class="fas fa-chevron-up"></i>';
 }
+function filterOrderLines(state, button) {
+    document.querySelectorAll('[data-order-item-line]').forEach(line => {
+        line.style.display = state === 'all' || line.dataset.sortState === state ? '' : 'none';
+    });
+    document.querySelectorAll('.order-line-tab').forEach(tab => tab.classList.remove('bg-indigo-600','text-white','border-indigo-600'));
+    if (button) button.classList.add('bg-indigo-600','text-white','border-indigo-600');
+}
+filterOrderLines('all', document.querySelector('.order-line-tab[data-state="all"]'));
 </script>
 <?php include '../../includes/footer.php'; ?>

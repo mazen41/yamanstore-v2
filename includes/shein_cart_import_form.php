@@ -14,7 +14,7 @@ $sheinOrderLinkSelector = $sheinOrderLinkSelector ?? '';
     </div>
     <input type="hidden" id="sheinCartImportToken" name="shein_cart_import_token" value="">
     <div id="sheinCartImportMessage" class="hidden rounded-lg p-3 text-sm" role="status"></div>
-    <p id="sheinPriceDifferenceWarning" class="hidden rounded-lg bg-amber-100 p-3 text-sm font-semibold text-amber-900" role="alert">Link prices may differ from the SHEIN app. Enter the app total to match it.</p>
+    <p id="sheinPriceDifferenceWarning" class="hidden rounded-lg bg-amber-100 p-3 text-sm font-semibold text-amber-900" role="alert">إجمالي التطبيق يختلف عن الإجمالي المحسوب للمنتجات.</p>
     <div id="sheinFormValidationMessage" class="hidden rounded-lg bg-red-100 p-3 text-sm text-red-800" role="alert"></div>
     <div id="sheinImportSummary" class="hidden grid grid-cols-1 gap-2 rounded-lg bg-white p-3 text-sm sm:grid-cols-3">
         <div>إجمالي أسعار السطور: <strong id="sheinTotalSar">0.00</strong> SAR</div>
@@ -22,9 +22,15 @@ $sheinOrderLinkSelector = $sheinOrderLinkSelector ?? '';
         <div>إجمالي السطور المحول: <strong id="sheinTotalYer">0.00</strong> YER</div>
         <div>الإجمالي قبل خصومات المنتجات: <strong id="sheinOriginalTotalSar">0.00</strong> SAR</div>
         <div>خصم أسعار المنتجات: <strong id="sheinProductDiscountSar">0.00</strong> SAR</div>
-        <label class="block font-semibold" for="sheinAppCheckoutTotalSar">SHEIN app checkout total (SAR)
-            <input type="number" id="sheinAppCheckoutTotalSar" name="shein_app_checkout_total_sar" min="0" step="0.01" class="mt-1 w-full rounded border p-2 text-left font-normal" inputmode="decimal" placeholder="أدخل الإجمالي الظاهر في تطبيق SHEIN">
+        <label class="block font-semibold" for="sheinAppCheckoutTotalSar">إجمالي SHEIN app checkout (SAR)
+            <input type="number" id="sheinAppCheckoutTotalSar" name="shein_app_checkout_total_sar" min="0" step="0.01" class="mt-1 w-full rounded border p-2 text-left font-normal" inputmode="decimal" placeholder="الإجمالي المحسوب تلقائياً">
         </label>
+        <label class="block font-semibold" for="sheinAppCheckoutTotalYer">الإجمالي بعملة الطلب (YER)
+            <input type="number" id="sheinAppCheckoutTotalYer" name="shein_app_checkout_total_yer" min="0" step="0.01" class="mt-1 w-full rounded border p-2 text-left font-normal" inputmode="decimal" placeholder="الإجمالي المحسوب تلقائياً">
+        </label>
+        <input type="hidden" id="sheinAppCheckoutTotalMode" name="shein_app_checkout_total_mode" value="auto">
+        <input type="hidden" id="sheinAppCheckoutTotalEditedCurrency" name="shein_app_checkout_total_edited_currency" value="sar">
+        <button type="button" id="sheinUseComputedTotal" class="hidden text-sm font-semibold text-purple-700 underline" data-computed-shein-total>استخدام الإجمالي المحسوب</button>
         <div>SHEIN account discount / adjustment: <strong id="sheinAccountDiscountSar">—</strong> SAR · <strong id="sheinAccountDiscountYer">—</strong> YER</div>
         <div>الإجمالي الأساسي المستخدم للطلب: <strong id="sheinEffectiveTotalYer">0.00</strong> YER</div>
         <p class="sm:col-span-3 text-xs text-gray-500">قد لا يتضمن رابط المشاركة كميات المنتجات؛ راجع الكمية لكل سطر قبل الحفظ.</p>
