@@ -137,6 +137,76 @@ function yamanPostCashMovement(PDO $db, float $amount, string $direction, string
         ->execute([$amount, $direction, $description, $userId]);
 }
 
+/** Post a balanced cash-box adjustment against a selected chart account.
+ * Caller must hold an open DB transaction.
+ */
+function yamanPostCashBoxAdjustment(PDO $db, float $amount, string $direction, int $counterAccountId, string $note, int $userId): array
+{
+    if (!$db->inTransaction()) throw new RuntimeException('يجب تنفيذ حركة الصندوق داخل معاملة قاعدة بيانات.');
+    if (!in_array($direction, ['cash_deposit', 'cash_withdraw'], true)) throw new InvalidArgumentException('نوع حركة الصندوق غير صالح.');
+    if (!is_finite($amount) || $amount <= 0) throw new InvalidArgumentException('مبلغ الحركة يجب أن يكون أكبر من صفر.');
+    if ($userId <= 0) throw new InvalidArgumentException('مستخدم الحركة غير صالح.');
+
+    $cashAccountId = (int)(get_accounting_setting($db, 'default_cash_account_id') ?: 0);
+    if ($cashAccountId <= 0) throw new RuntimeException('حساب الصندوق 1000 غير مربوط في إعدادات المحاسبة.');
+
+    $accounts = $db->prepare("SELECT id, code, name, type, currency, is_active FROM accounts WHERE id IN (?, ?) FOR UPDATE");
+    $accounts->execute([$cashAccountId, $counterAccountId]);
+    $rows = [];
+    foreach ($accounts->fetchAll(PDO::FETCH_ASSOC) as $row) $rows[(int)$row['id']] = $row;
+    $cash = $rows[$cashAccountId] ?? null;
+    $counter = $rows[$counterAccountId] ?? null;
+    if (!$cash || !(int)$cash['is_active'] || $cash['type'] !== 'asset' || normalizeArabicDigits($cash['code']) !== '1000') {
+        throw new RuntimeException('حساب الصندوق النشط 1000 غير موجود أو غير مضبوط.');
+    }
+    if (!$counter || !(int)$counter['is_active']) throw new RuntimeException('اختر حساب مقابل نشطاً.');
+    if ((int)$counter['id'] === $cashAccountId) throw new RuntimeException('لا يمكن اختيار الصندوق نفسه كحساب مقابل.');
+    $cashCurrency = strtoupper(trim((string)($cash['currency'] ?? '')));
+    if ($cashCurrency === '') $cashCurrency = 'YER';
+    if ($cashCurrency !== 'YER') throw new RuntimeException('عملة حساب الصندوق يجب أن تكون YER (ريال يمني).');
+    $counterCurrency = strtoupper(trim((string)($counter['currency'] ?? '')));
+    if ($counterCurrency === '') $counterCurrency = 'YER';
+    if ($counterCurrency !== $cashCurrency) throw new RuntimeException('يجب أن تطابق عملة الحساب المقابل عملة الصندوق (YER).');
+    if (!in_array($counter['type'], ['asset','liability','equity','revenue'], true)) {
+        throw new RuntimeException('نوع الحساب المقابل غير مدعوم.');
+    }
+    $amount = round($amount, 2);
+    if ($amount <= 0) throw new InvalidArgumentException('المبلغ بعد التقريب يجب أن يكون أكبر من صفر.');
+    $balanceBefore = round(getChartAccountBalance($db, $cashAccountId, 'asset'), 2);
+    if ($direction === 'cash_withdraw' && $amount > $balanceBefore + 0.0001) {
+        throw new RuntimeException('الرصيد النقدي غير كافٍ للسحب. الرصيد الحالي ' . number_format(max(0, $balanceBefore), 2, '.', ',') . ' ريال يمني.');
+    }
+    $description = $direction === 'cash_deposit' ? 'إيداع نقدي في الصندوق' : 'سحب نقدي من الصندوق';
+    $note = trim($note);
+    if ($note !== '') $description .= ' — ' . mb_substr($note, 0, 170, 'UTF-8');
+
+    $entryId = create_journal_entry($db, date('Y-m-d'), $description, [
+        ['account_id' => $cashAccountId, 'type' => $direction === 'cash_deposit' ? 'debit' : 'credit', 'amount' => $amount],
+        ['account_id' => $counterAccountId, 'type' => $direction === 'cash_deposit' ? 'credit' : 'debit', 'amount' => $amount],
+    ], $direction, null, $userId);
+
+    $balanceAfter = round(getChartAccountBalance($db, $cashAccountId, 'asset'), 2);
+    $db->prepare('UPDATE journal_entries SET source_id = ? WHERE id = ?')->execute([$entryId, $entryId]);
+    return ['entry_id' => $entryId, 'cash_account_id' => $cashAccountId, 'counter_account_id' => $counterAccountId,
+        'description' => $description, 'balance_before' => $balanceBefore, 'balance_after' => $balanceAfter, 'amount' => $amount];
+}
+
+/** Build the balanced universal-transfer lines and enforce funds only for asset sources. */
+function yamanBuildUniversalTransferJournalLines(int $fromAccountId, string $fromNature, int $toAccountId, string $toNature, float $amount, float $sourceBalance): array
+{
+    $allowedNatures = ['asset', 'liability', 'equity', 'revenue'];
+    if (!in_array($fromNature, $allowedNatures, true) || !in_array($toNature, $allowedNatures, true)) {
+        throw new RuntimeException('يجب أن يكون الحساب المصدر والهدف من الأصول أو الخصوم أو حقوق الملكية أو الإيرادات.');
+    }
+    if ($fromNature === 'asset' && $sourceBalance + 0.0005 < $amount) {
+        throw new RuntimeException('الرصيد في الحساب المصدر غير كافٍ.');
+    }
+    return [
+        ['account_id' => $toAccountId, 'type' => 'debit', 'amount' => round($amount, 2)],
+        ['account_id' => $fromAccountId, 'type' => 'credit', 'amount' => round($amount, 2)],
+    ];
+}
+
 /**
  * True once the nullable bank_accounts.chart_account_id column exists (P3 migration run).
  * Until then the code behaves as if no bank is linked.

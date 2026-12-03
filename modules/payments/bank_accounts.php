@@ -86,12 +86,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $iban                = trim($_POST['iban'] ?? '') ?: null;
             $initial_balance     = filter_input(INPUT_POST, 'initial_balance', FILTER_VALIDATE_FLOAT, ['options' => ['default' => 0]]);
             $show_in_checkout    = isset($_POST['show_in_checkout']) ? 1 : 0;
-            $currency             = in_array($_POST['currency'] ?? '', ['YER', 'SAR'], true) ? $_POST['currency'] : 'YER';
+            // New bank accounts are always denominated in the system currency.
+            $currency             = 'YER';
             $chart_account_id     = filter_var($_POST['account_id'] ?? '', FILTER_VALIDATE_INT);
 
             if (empty($bank_name) || empty($account_name) || empty($account_holder_name) || empty($account_number)) {
                 $error_message = 'يرجى تعبئة الحقول الإلزامية (البنك، اسم الحساب، صاحب الحساب، رقم الحساب).';
             } else {
+                if (!empty($_POST['account_id'])) {
+                    $linkedChart = $db->prepare("SELECT id FROM accounts WHERE id = ? AND type = 'asset' AND is_active = 1 AND currency = 'YER'");
+                    $linkedChart->execute([(int)$chart_account_id]);
+                    if (!$linkedChart->fetchColumn()) throw new Exception('اربط الحساب الجديد بحساب أصل نشط بعملة YER.');
+                }
                 $db->beginTransaction();
                 $stmt = $db->prepare(
                     "INSERT INTO bank_accounts (account_id, bank_name, account_name, account_holder_name, account_number, currency, iban, initial_balance, current_balance, is_active, show_in_checkout, created_by)
@@ -126,7 +132,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $account_number      = trim($_POST['account_number'] ?? '');
             $iban                = trim($_POST['iban'] ?? '') ?: null;
             $show_in_checkout    = isset($_POST['show_in_checkout']) ? 1 : 0;
-            $currency             = in_array($_POST['currency'] ?? '', ['YER', 'SAR'], true) ? $_POST['currency'] : 'YER';
             $chart_account_id     = filter_var($_POST['account_id'] ?? '', FILTER_VALIDATE_INT);
 
             if (empty($bank_name) || empty($account_name) || empty($account_holder_name) || empty($account_number)) {
@@ -135,9 +140,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $account_to_edit = ['id' => $id, 'bank_name' => $bank_name];
             } else {
                 $stmt = $db->prepare(
-                    "UPDATE bank_accounts SET account_id=?, bank_name=?, account_name=?, account_holder_name=?, account_number=?, currency=?, iban=?, show_in_checkout=?, updated_at=NOW() WHERE id=?"
+                    "UPDATE bank_accounts SET account_id=?, bank_name=?, account_name=?, account_holder_name=?, account_number=?, iban=?, show_in_checkout=?, updated_at=NOW() WHERE id=?"
                 );
-                $stmt->execute([$chart_account_id ?: null, $bank_name, $account_name, $account_holder_name, $account_number, $currency, $iban, $show_in_checkout, $id]);
+                $stmt->execute([$chart_account_id ?: null, $bank_name, $account_name, $account_holder_name, $account_number, $iban, $show_in_checkout, $id]);
                 $_SESSION['success_message'] = "✓ تم تحديث بيانات الحساب البنكي بنجاح.";
                 header('Location: bank_accounts.php');
                 exit();
@@ -329,8 +334,11 @@ $val_iban                = $_POST['iban']                ?? ($account_to_edit['i
 $val_initial_balance     = $_POST['initial_balance']     ?? ($account_to_edit['initial_balance']     ?? '0.000');
 $val_show_in_checkout    = isset($_POST['show_in_checkout']) ? 1 : ($account_to_edit['show_in_checkout'] ?? 1);
 $val_id                  = $_POST['id']                  ?? ($account_to_edit['id']                  ?? 0);
-$chart_accounts = array_values(array_filter(getAccountsForSelect($db), static function ($account) {
+$all_chart_accounts = array_values(array_filter(getAccountsForSelect($db), static function ($account) {
     return $account['type'] === 'asset';
+}));
+$chart_accounts = array_values(array_filter($all_chart_accounts, static function ($account) {
+    return strtoupper(trim((string)($account['currency'] ?? 'YER'))) === 'YER';
 }));
 
 include '../../includes/header.php';
@@ -1203,7 +1211,7 @@ include '../../includes/header.php';
                     </div>
                     <div class="form-group">
                         <label for="add_currency">عملة الحساب</label>
-                        <select id="add_currency" name="currency" class="form-control"><option value="YER" selected>YER - ريال يمني</option><option value="SAR">SAR - ريال سعودي</option></select>
+                        <select id="add_currency" name="currency" class="form-control"><option value="YER" selected>YER - ريال يمني</option></select>
                     </div>
                     <div class="form-group">
                         <label for="add_account_id">حساب دليل الحسابات المرتبط</label>
@@ -1278,11 +1286,11 @@ include '../../includes/header.php';
                     </div>
                     <div class="form-group">
                         <label for="edit_currency">عملة الحساب</label>
-                        <select id="edit_currency" name="currency" class="form-control"><option value="YER">YER - ريال يمني</option><option value="SAR">SAR - ريال سعودي</option></select>
+                        <input type="text" id="edit_currency" class="form-control" readonly aria-readonly="true">
                     </div>
                     <div class="form-group">
                         <label for="edit_account_id">حساب دليل الحسابات المرتبط</label>
-                        <select id="edit_account_id" name="account_id" class="form-control"><option value="">-- اختر حساباً --</option><?php foreach ($chart_accounts as $chart_account): ?><option value="<?php echo (int)$chart_account['id']; ?>">[<?php echo htmlspecialchars($chart_account['code']); ?>] <?php echo htmlspecialchars($chart_account['name']); ?></option><?php endforeach; ?></select>
+                        <select id="edit_account_id" name="account_id" class="form-control"><option value="">-- اختر حساباً --</option><?php foreach ($all_chart_accounts as $chart_account): ?><option value="<?php echo (int)$chart_account['id']; ?>">[<?php echo htmlspecialchars($chart_account['code']); ?>] <?php echo htmlspecialchars($chart_account['name']); ?></option><?php endforeach; ?></select>
                     </div>
                 </div>
                 <div class="form-row">

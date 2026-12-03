@@ -1,0 +1,180 @@
+<?php
+session_start();
+if (!isset($_SESSION['user_id'])) {
+    header('Location: ../../login.php');
+    exit();
+}
+
+require_once '../../config/database.php';
+require_once '../../includes/check_permissions.php';
+require_once '../../includes/account_helpers.php';
+require_once '../../includes/accounting_functions.php';
+require_once '../../includes/formatting.php';
+require_once '../../includes/csrf.php';
+yaman_csrf_require_post();
+
+$userId = (int)$_SESSION['user_id'];
+if (!hasPermission($userId, 'financial', 'edit')) {
+    header('Location: ../../no-permissions.php');
+    exit();
+}
+$canEdit = true;
+$page_title = 'حركة الصندوق النقدي';
+$errorMessage = '';
+$successMessage = '';
+$csrfToken = yaman_csrf_token();
+$cashAccountId = (int)(get_accounting_setting($db, 'default_cash_account_id') ?: 0);
+$cashAccount = null;
+$cashBalance = 0.0;
+$counterAccounts = [];
+
+try {
+    if ($cashAccountId <= 0) throw new RuntimeException('حساب الصندوق 1000 غير مربوط في إعدادات المحاسبة.');
+    $cashStmt = $db->prepare("SELECT id, code, name, type, currency, is_active FROM accounts WHERE id = ?");
+    $cashStmt->execute([$cashAccountId]);
+    $cashAccount = $cashStmt->fetch(PDO::FETCH_ASSOC);
+    if (!$cashAccount || !(int)$cashAccount['is_active'] || $cashAccount['type'] !== 'asset' || normalizeArabicDigits($cashAccount['code']) !== '1000') {
+        throw new RuntimeException('لم يتم العثور على حساب الصندوق النشط 1000.');
+    }
+    $cashCurrency = strtoupper(trim((string)($cashAccount['currency'] ?? '')));
+    if ($cashCurrency === '') $cashCurrency = 'YER';
+    if ($cashCurrency !== 'YER') throw new RuntimeException('عملة حساب الصندوق يجب أن تكون YER (ريال يمني).');
+    $cashBalance = round(getChartAccountBalance($db, $cashAccountId, 'asset'), 2);
+} catch (Throwable $e) {
+    $errorMessage = $e->getMessage();
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $errorMessage === '') {
+    if (!$canEdit) {
+        http_response_code(403);
+        exit('ليس لديك صلاحية لإيداع أو سحب النقد من الصندوق.');
+    }
+    try {
+        yaman_setup_gate_response($db);
+        $postedToken = is_string($_POST['csrf_token'] ?? null) ? $_POST['csrf_token'] : '';
+        if (!hash_equals($csrfToken, $postedToken)) throw new RuntimeException('انتهت صلاحية الصفحة. حدّث الصفحة وحاول مرة أخرى.');
+        $action = is_string($_POST['action'] ?? null) ? $_POST['action'] : '';
+        if (!in_array($action, ['cash_deposit', 'cash_withdraw'], true)) throw new InvalidArgumentException('اختر إيداعاً نقدياً أو سحباً نقدياً.');
+        $rawAmount = $_POST['amount'] ?? null;
+        $amount = is_scalar($rawAmount) ? filter_var((string)$rawAmount, FILTER_VALIDATE_FLOAT) : false;
+        if ($amount === false || !is_finite((float)$amount) || (float)$amount <= 0) throw new InvalidArgumentException('أدخل مبلغاً رقمياً أكبر من صفر.');
+        $counterRaw = $_POST['counter_account_id'] ?? null;
+        $counterId = is_scalar($counterRaw) ? filter_var((string)$counterRaw, FILTER_VALIDATE_INT) : false;
+        if ($counterId === false || (int)$counterId <= 0) throw new InvalidArgumentException('اختر الحساب المقابل للحركة.');
+        $note = is_string($_POST['note'] ?? null) ? trim($_POST['note']) : '';
+        $db->beginTransaction();
+        $result = yamanPostCashBoxAdjustment($db, (float)$amount, $action, (int)$counterId, $note, $userId);
+        $db->commit();
+        $_SESSION['cash_movement_success'] = ($action === 'cash_deposit' ? 'تم تسجيل الإيداع النقدي' : 'تم تسجيل السحب النقدي')
+            . ' بنجاح. رقم القيد: #' . $result['entry_id'] . '، الرصيد بعد الحركة: ' . number_format($result['balance_after'], 2, '.', ',') . ' ريال يمني.';
+        header('Location: cash.php');
+        exit();
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) $db->rollBack();
+        $errorMessage = $e->getMessage();
+    }
+}
+
+if (isset($_SESSION['cash_movement_success'])) {
+    $successMessage = (string)$_SESSION['cash_movement_success'];
+    unset($_SESSION['cash_movement_success']);
+}
+
+if ($cashAccount && $errorMessage === '') {
+    $counterAccounts = array_values(array_filter(getAccountsForSelect($db), static function (array $account) use ($cashAccountId): bool {
+        return (int)$account['id'] !== $cashAccountId
+            && strtoupper(trim((string)($account['currency'] ?? 'YER'))) === 'YER'
+            && in_array($account['type'], ['asset','liability','equity','revenue'], true);
+    }));
+}
+
+include '../../includes/header.php';
+?>
+<div class="min-h-screen bg-gray-50 py-8" dir="rtl">
+  <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div><h1 class="text-2xl font-bold text-gray-900"><i class="fas fa-cash-register ml-2 text-emerald-600"></i>حركة الصندوق النقدي</h1><p class="mt-1 text-gray-600">كل إيداع أو سحب يسجل قيداً يومياً متوازناً بعملة الريال اليمني.</p></div>
+      <a href="index.php" class="rounded-lg border border-gray-300 bg-white px-4 py-2 text-gray-700 hover:bg-gray-50"><i class="fas fa-arrow-right ml-1"></i>العودة للمالية</a>
+    </div>
+    <?php if ($errorMessage !== ''): ?><div class="rounded-lg border border-red-200 bg-red-50 p-4 text-red-800" role="alert"><?= htmlspecialchars($errorMessage, ENT_QUOTES, 'UTF-8') ?></div><?php endif; ?>
+    <?php if ($successMessage !== ''): ?><div class="rounded-lg border border-green-200 bg-green-50 p-4 text-green-800" role="status"><?= htmlspecialchars($successMessage, ENT_QUOTES, 'UTF-8') ?></div><?php endif; ?>
+    <?php if ($cashAccount && $errorMessage === ''): ?>
+      <section class="rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-4">
+          <div><p class="text-sm text-gray-500">الحساب النقدي</p><h2 class="text-lg font-bold text-gray-900">[<?= htmlspecialchars(normalizeArabicDigits($cashAccount['code']), ENT_QUOTES, 'UTF-8') ?>] <?= htmlspecialchars($cashAccount['name'], ENT_QUOTES, 'UTF-8') ?></h2></div>
+          <div class="text-left"><p class="text-sm text-gray-500">الرصيد الحالي</p><strong class="text-2xl text-emerald-700" dir="ltr"><?= number_format($cashBalance, 2, '.', ',') ?> ر.ي</strong></div>
+        </div>
+        <?php if ($canEdit): ?>
+        <div class="mt-6 flex flex-wrap gap-3">
+          <button type="button" onclick="openCashMovement('cash_deposit')" class="rounded-lg bg-emerald-600 px-5 py-3 font-bold text-white shadow hover:bg-emerald-700"><i class="fas fa-arrow-down ml-2"></i>إيداع نقدي</button>
+          <button type="button" onclick="openCashMovement('cash_withdraw')" class="rounded-lg bg-rose-600 px-5 py-3 font-bold text-white shadow hover:bg-rose-700"><i class="fas fa-arrow-up ml-2"></i>سحب نقدي</button>
+        </div>
+        <?php endif; ?>
+      </section>
+      <section class="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+        <div class="border-b border-gray-200 bg-gray-50 px-5 py-4"><h2 class="font-bold text-gray-800">آخر حركات الصندوق</h2></div>
+        <div class="divide-y divide-gray-100">
+          <?php
+          $movementStmt = $db->prepare("SELECT je.id, je.entry_date, je.description, je.source_module, je.created_at, je.created_by, u.full_name AS user_name, MAX(CASE WHEN jei.type='debit' AND jei.account_id=? THEN jei.amount ELSE 0 END) AS debit_cash, MAX(CASE WHEN jei.type='credit' AND jei.account_id=? THEN jei.amount ELSE 0 END) AS credit_cash FROM journal_entries je JOIN journal_entry_items jei ON jei.entry_id=je.id LEFT JOIN users u ON u.id=je.created_by WHERE je.source_module IN ('cash_deposit','cash_withdraw') GROUP BY je.id, je.entry_date, je.description, je.source_module, je.created_at, je.created_by, u.full_name ORDER BY je.id DESC LIMIT 25");
+          $movementStmt->execute([$cashAccountId, $cashAccountId]);
+          $movementRows = $movementStmt->fetchAll(PDO::FETCH_ASSOC);
+          ?>
+          <?php if (!$movementRows): ?><p class="p-6 text-center text-sm text-gray-500">لا توجد حركات مسجلة بعد.</p><?php endif; ?>
+          <?php foreach ($movementRows as $movement): $isDeposit = $movement['source_module'] === 'cash_deposit'; $displayAmount = $isDeposit ? (float)$movement['debit_cash'] : (float)$movement['credit_cash']; ?>
+            <div class="flex flex-wrap items-center justify-between gap-3 p-4">
+              <div><div class="font-semibold text-gray-800"><?= htmlspecialchars($movement['description'], ENT_QUOTES, 'UTF-8') ?></div><div class="mt-1 text-xs text-gray-500">قيد #<?= (int)$movement['id'] ?> · <?= htmlspecialchars($movement['entry_date'], ENT_QUOTES, 'UTF-8') ?> · <?= htmlspecialchars($movement['user_name'] ?: ('مستخدم #' . (int)$movement['created_by']), ENT_QUOTES, 'UTF-8') ?></div></div>
+              <span class="font-bold <?= $isDeposit ? 'text-emerald-700' : 'text-rose-700' ?>" dir="ltr"><?= $isDeposit ? '+' : '−' ?><?= number_format($displayAmount, 2, '.', ',') ?> ر.ي</span>
+            </div>
+          <?php endforeach; ?>
+        </div>
+      </section>
+    <?php endif; ?>
+  </div>
+</div>
+
+<?php if ($cashAccount && $errorMessage === '' && $canEdit): ?>
+<div id="cashMovementModal" class="fixed inset-0 z-[9999] hidden items-center justify-center bg-gray-900/60 p-4" role="dialog" aria-modal="true" aria-labelledby="cashModalTitle" onclick="if(event.target===this) closeCashMovement()">
+  <div class="w-full max-w-lg overflow-hidden rounded-xl bg-white shadow-2xl">
+    <form method="POST" id="cashMovementForm" onsubmit="return confirmCashMovement()">
+      <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
+      <input type="hidden" name="action" id="cashMovementAction" value="">
+      <div class="flex items-center justify-between border-b border-gray-200 px-6 py-4"><h2 id="cashModalTitle" class="text-lg font-bold text-gray-900">إيداع نقدي</h2><button type="button" class="rounded p-2 text-gray-400 hover:bg-gray-100 hover:text-gray-800" onclick="closeCashMovement()" aria-label="إغلاق">&times;</button></div>
+      <div class="space-y-4 p-6">
+        <div class="rounded-lg bg-emerald-50 p-4 text-sm text-gray-700">الرصيد الحالي في الصندوق: <strong id="cashModalBalance" class="text-lg text-emerald-800" dir="ltr"><?= number_format($cashBalance, 2, '.', ',') ?> ريال يمني</strong></div>
+        <div><label for="cashAmount" class="mb-1 block text-sm font-bold text-gray-700">المبلغ (ريال يمني) <span class="text-red-600">*</span></label><input type="number" id="cashAmount" name="amount" min="0.01" step="0.01" required class="w-full rounded-lg border border-gray-300 px-4 py-3 text-left focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200" inputmode="decimal" placeholder="0.00"></div>
+        <div><label for="cashCounterAccount" class="mb-1 block text-sm font-bold text-gray-700">الحساب المقابل <span class="text-red-600">*</span></label><select id="cashCounterAccount" name="counter_account_id" required class="w-full rounded-lg border border-gray-300 bg-white px-4 py-3"><option value="">اختر الحساب</option><?php foreach ($counterAccounts as $account): ?><option value="<?= (int)$account['id'] ?>" <?= normalizeArabicDigits($account['code']) === '3000' ? 'selected' : '' ?>>[<?= htmlspecialchars($account['code'], ENT_QUOTES, 'UTF-8') ?>] <?= htmlspecialchars($account['name'], ENT_QUOTES, 'UTF-8') ?> — <?= htmlspecialchars($account['type'], ENT_QUOTES, 'UTF-8') ?></option><?php endforeach; ?></select><p class="mt-1 text-xs text-gray-500">يُسجل الإيداع مديناً للصندوق ودائناً للحساب المختار، والسحب بالعكس.</p></div>
+        <div><label for="cashNote" class="mb-1 block text-sm font-bold text-gray-700">ملاحظة (اختياري)</label><textarea id="cashNote" name="note" rows="2" maxlength="170" class="w-full rounded-lg border border-gray-300 px-4 py-3" placeholder="أضف بياناً مختصراً للحركة"></textarea></div>
+      </div>
+      <div class="flex justify-end gap-3 border-t border-gray-200 px-6 py-4"><button type="button" onclick="closeCashMovement()" class="rounded-lg border border-gray-300 px-4 py-2 font-semibold text-gray-700 hover:bg-gray-50">إلغاء</button><button type="submit" id="cashConfirmButton" class="rounded-lg bg-emerald-600 px-5 py-2 font-bold text-white hover:bg-emerald-700">تأكيد الإيداع</button></div>
+    </form>
+  </div>
+</div>
+<script>
+const cashBalanceBefore = <?= json_encode($cashBalance) ?>;
+function openCashMovement(action) {
+  const modal = document.getElementById('cashMovementModal');
+  const deposit = action === 'cash_deposit';
+  document.getElementById('cashMovementAction').value = action;
+  document.getElementById('cashModalTitle').textContent = deposit ? 'إيداع نقدي في الصندوق' : 'سحب نقدي من الصندوق';
+  document.getElementById('cashConfirmButton').textContent = deposit ? 'تأكيد الإيداع' : 'تأكيد السحب';
+  document.getElementById('cashConfirmButton').className = `rounded-lg px-5 py-2 font-bold text-white hover:opacity-90 ${deposit ? 'bg-emerald-600' : 'bg-rose-600'}`;
+  document.getElementById('cashAmount').value = '';
+  document.getElementById('cashAmount').max = deposit ? '' : String(cashBalanceBefore);
+  document.getElementById('cashCounterAccount').value = Array.from(document.getElementById('cashCounterAccount').options).find(o => o.text.includes('[3000]'))?.value || '';
+  document.getElementById('cashNote').value = '';
+  modal.classList.remove('hidden'); modal.classList.add('flex');
+  setTimeout(() => document.getElementById('cashAmount').focus(), 120);
+}
+function closeCashMovement() { const modal=document.getElementById('cashMovementModal'); modal.classList.add('hidden'); modal.classList.remove('flex'); }
+function confirmCashMovement() {
+  const action=document.getElementById('cashMovementAction').value;
+  const amount=Number(document.getElementById('cashAmount').value);
+  const label=action === 'cash_deposit' ? 'إيداع نقدي' : 'سحب نقدي';
+  if (!Number.isFinite(amount) || amount <= 0) { alert('أدخل مبلغاً رقمياً أكبر من صفر.'); return false; }
+  if (action === 'cash_withdraw' && amount > cashBalanceBefore + 0.0001) { alert(`الرصيد النقدي غير كافٍ. الرصيد الحالي ${cashBalanceBefore.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})} ريال يمني.`); return false; }
+  return window.confirm(`تأكيد ${label} بمبلغ ${amount.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})} ريال يمني؟`);
+}
+document.addEventListener('keydown', event => { if (event.key === 'Escape') closeCashMovement(); });
+</script>
+<?php endif; ?>
+<?php include '../../includes/footer.php'; ?>

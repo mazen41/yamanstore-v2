@@ -226,6 +226,9 @@ include '../../includes/header.php';
                                 ?>
                             </td>
                             <td class="px-6 py-4 text-center flex justify-center gap-2">
+                                <?php if (normalizeArabicDigits($acc['code']) === '1000' && $acc['type'] === 'asset'): ?>
+                                <a href="cash.php" class="inline-flex items-center rounded-lg bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-100" title="إيداع أو سحب من الصندوق"><i class="fas fa-cash-register ml-1"></i>حركة الصندوق</a>
+                                <?php endif; ?>
                                 <button @click="openModal(<?php echo htmlspecialchars(json_encode($acc)); ?>)" class="text-blue-500 hover:text-blue-700 p-1"><i class="fas fa-edit"></i></button>
                                 <a href="?delete=<?php echo $acc['id']; ?>" onclick="return confirm('هل أنت متأكد من حذف هذا الحساب؟')" class="text-red-500 hover:text-red-700 p-1"><i class="fas fa-trash"></i></a>
                             </td>

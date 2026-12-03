@@ -83,6 +83,7 @@ include '../../includes/header.php';
                         <a href="transaction-add.php" class="inline-flex items-center px-4 py-2 bg-yellow-600 text-white rounded-lg hover:bg-yellow-700 transition duration-200"><i class="fas fa-plus ml-2"></i>معاملة مالية جديدة</a>
                         <a href="accounts.php" class="inline-flex items-center px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition duration-200"><i class="fas fa-list ml-2"></i>دليل الحسابات</a>
                         <a href="reports.php" class="inline-flex items-center px-4 py-2 bg-amber-600 text-white rounded-lg hover:bg-amber-700 transition duration-200"><i class="fas fa-chart-bar ml-2"></i>التقارير المالية</a>
+                        <a href="cash.php" class="inline-flex items-center px-4 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 transition duration-200"><i class="fas fa-cash-register ml-2"></i>إيداع / سحب الصندوق</a>
                     </div>
                 </div>
             </div>

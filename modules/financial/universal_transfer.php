@@ -96,14 +96,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $to_currency = strtoupper(trim($to_account['currency'] ?? ''));
         if ($from_currency === '') $from_currency = 'YER';
         if ($to_currency === '') $to_currency = 'YER';
-        if (($from_account['nature'] ?? '') !== 'asset' || ($to_account['nature'] ?? '') !== 'asset') {
-            throw new Exception('التحويل المباشر متاح بين الحسابات البنكية وحسابات الأصول فقط.');
+        if ($from_currency !== $to_currency) {
+            throw new Exception('لا يمكن التحويل بين حسابين بعملتين مختلفتين. اختر حسابين بنفس العملة.');
         }
-        if ((float)$from_account['current_balance'] + 0.0005 < (float)$amount) {
-            throw new Exception('الرصيد في الحساب المصدر غير كافٍ.');
+        if ($from_currency !== 'YER') {
+            throw new Exception('التحويل المباشر متاح بعملة الريال اليمني فقط.');
         }
-        $base_amount = yamanCurrencyToBase($db, (float)$amount, $from_currency);
-        $to_native_amount = yamanBaseToCurrency($db, $base_amount, $to_currency);
+        $base_amount = round((float)$amount, 2);
+        $to_native_amount = $base_amount;
 
         $from_display_name = $from_account['display_name'];
         $to_display_name = $to_account['display_name'];
@@ -162,17 +162,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $to_chart_id = $to_type === 'account' ? (int)$to_id : resolveBankChartAccountId($db, (int)$to_id);
         if (!$from_chart_id || !$to_chart_id) throw new Exception('اربط كل حساب بنكي بحسابه المحاسبي قبل التحويل.');
         if ($from_chart_id === $to_chart_id) throw new Exception('الحسابان البنكيان مرتبطان بنفس حساب الدليل؛ اربط كل بنك بحساب أصل مستقل قبل التحويل.');
-        $chart_check = $db->prepare("SELECT COUNT(*) FROM accounts WHERE id IN (?, ?) AND is_active = 1 AND type = 'asset'");
+        $chart_check = $db->prepare("SELECT id, type FROM accounts WHERE id IN (?, ?) AND is_active = 1");
         $chart_check->execute([$from_chart_id, $to_chart_id]);
-        if ((int)$chart_check->fetchColumn() !== 2) throw new Exception('اربط التحويل بحسابي أصل نشطين في دليل الحسابات.');
+        $chart_types = [];
+        foreach ($chart_check->fetchAll(PDO::FETCH_ASSOC) as $chart_row) $chart_types[(int)$chart_row['id']] = (string)$chart_row['type'];
+        if (count($chart_types) !== 2
+            || !in_array($chart_types[$from_chart_id] ?? '', ['asset', 'liability', 'equity', 'revenue'], true)
+            || !in_array($chart_types[$to_chart_id] ?? '', ['asset', 'liability', 'equity', 'revenue'], true)) {
+            throw new Exception('اربط طرفي التحويل بحسابين نشطين من الأصول أو الخصوم أو حقوق الملكية أو الإيرادات.');
+        }
+        if (($from_type === 'bank' && ($chart_types[$from_chart_id] ?? '') !== 'asset')
+            || ($to_type === 'bank' && ($chart_types[$to_chart_id] ?? '') !== 'asset')) {
+            throw new Exception('يجب ربط الحساب البنكي بحساب أصل نشط في دليل الحسابات.');
+        }
+        $journalLines = yamanBuildUniversalTransferJournalLines(
+            $from_chart_id,
+            $chart_types[$from_chart_id],
+            $to_chart_id,
+            $chart_types[$to_chart_id],
+            (float)$base_amount,
+            (float)$from_account['current_balance']
+        );
         create_journal_entry(
             $db,
             $transaction_date,
             $description !== '' ? $description : 'تحويل بين الحسابات',
-            [
-                ['account_id' => $to_chart_id, 'type' => 'debit', 'amount' => $base_amount],
-                ['account_id' => $from_chart_id, 'type' => 'credit', 'amount' => $base_amount],
-            ],
+            $journalLines,
             'universal_transfer',
             $transfer_id,
             $user_id
@@ -446,6 +461,11 @@ include '../../includes/header.php';
             const toCurrency = toSelect.options[toSelect.selectedIndex].dataset.currency;
             if (!fromCurrency || !toCurrency || fromCurrency !== toCurrency) {
                 alert('لا يمكن التحويل بين حسابين بعملتين مختلفتين. اختر حسابين بنفس العملة.');
+                event.preventDefault();
+                return;
+            }
+            if (fromCurrency !== 'YER' || toCurrency !== 'YER') {
+                alert('التحويل المباشر متاح بعملة الريال اليمني فقط.');
                 event.preventDefault();
                 return;
             }

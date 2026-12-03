@@ -41,8 +41,8 @@ try {
 
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     try {
-        $currency = strtoupper(trim($_POST['currency'] ?? ''));
-        if (!in_array($currency, ['YER', 'SAR'], true)) throw new Exception('عملة الحساب غير مدعومة. اختر YER أو SAR.');
+        // Preserve existing legacy currency until its balance has been reviewed.
+        $currency = strtoupper(trim((string)($item['currency'] ?? 'YER')));
         $chart_id = (int)($_POST['chart_account_id'] ?? 0);
         if ($chart_id <= 0) throw new Exception('اربط الحساب البنكي بحساب محاسبي.');
         $account = $db->prepare("SELECT id, currency FROM accounts WHERE id = ? AND type = 'asset' AND is_active = 1");
@@ -54,8 +54,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         $duplicate = $db->prepare("SELECT COUNT(*) FROM bank_accounts WHERE is_active=1 AND `$column`=? AND id<>?");
         $duplicate->execute([$chart_id, $id]);
         if ((int)$duplicate->fetchColumn() > 0) throw new Exception('هذا الحساب المحاسبي مرتبط ببنك آخر. اختر حساب أصل مستقل لكل بنك.');
-        $db->prepare("UPDATE bank_accounts SET currency = ?, `$column` = ? WHERE id = ?")
-            ->execute([$currency, $chart_id, $id]);
+        $db->prepare("UPDATE bank_accounts SET `$column` = ? WHERE id = ?")
+            ->execute([$chart_id, $id]);
         $_SESSION['success_message'] = 'تم التعديل بنجاح';
         header('Location: index.php');
         exit();
@@ -78,10 +78,7 @@ include '../../includes/header.php';
             
             <div>
                 <label class="block text-sm font-medium text-gray-700 mb-2">العملة</label>
-                <select name="currency" required class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500">
-                    <option value="YER" <?php echo ($item['currency'] ?? '') == 'YER' ? 'selected' : ''; ?>>ريال يمني (YER)</option>
-                    <option value="SAR" <?php echo ($item['currency'] ?? '') == 'SAR' ? 'selected' : ''; ?>>ريال سعودي (SAR)</option>
-                </select>
+                <input type="text" value="<?php echo htmlspecialchars($item['currency'] ?? 'YER', ENT_QUOTES, 'UTF-8'); ?>" readonly aria-readonly="true" class="w-full px-4 py-2 border border-gray-300 rounded-lg bg-gray-100">
             </div>
             <?php $link_column = bankChartLinkColumn($db); if ($link_column !== null): ?>
             <div>
