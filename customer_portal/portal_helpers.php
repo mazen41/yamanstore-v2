@@ -4,8 +4,7 @@
  */
 
 /**
- * Format price for customer portal — comma thousands separator, NO decimals.
- * Examples: 20000 → "20,000", 25000.00 → "25,000", 1250000 → "1,250,000", 20000.50 → "20,001"
+ * Format price for customer portal — comma thousands separator, no decimals.
  */
 function formatPrice($amount) {
     return number_format(round((float)$amount), 0, '.', ',');

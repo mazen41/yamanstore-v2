@@ -11,6 +11,8 @@ require_once '../../includes/account_helpers.php';
 require_once '../../includes/accounting_functions.php';
 require_once '../../includes/formatting.php';
 require_once '../../includes/csrf.php';
+require_once '../../includes/customer_refund_helpers.php';
+require_once '../../includes/customer_refund_save.php';
 yaman_csrf_require_post();
 
 $userId = (int)$_SESSION['user_id'];
@@ -27,6 +29,7 @@ $cashAccountId = (int)(get_accounting_setting($db, 'default_cash_account_id') ?:
 $cashAccount = null;
 $cashBalance = 0.0;
 $counterAccounts = [];
+$cashCustomersOwed = [];
 
 try {
     if ($cashAccountId <= 0) throw new RuntimeException('حساب الصندوق 1000 غير مربوط في إعدادات المحاسبة.');
@@ -54,6 +57,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $errorMessage === '') {
         $postedToken = is_string($_POST['csrf_token'] ?? null) ? $_POST['csrf_token'] : '';
         if (!hash_equals($csrfToken, $postedToken)) throw new RuntimeException('انتهت صلاحية الصفحة. حدّث الصفحة وحاول مرة أخرى.');
         $action = is_string($_POST['action'] ?? null) ? $_POST['action'] : '';
+        if ($action === 'cash_customer_refund') {
+            $formToken = is_string($_POST['form_token'] ?? null) ? $_POST['form_token'] : '';
+            if (!crConsumeFormToken($_SESSION, $formToken, 'cash_customer_refund_token')) {
+                throw new RuntimeException('هذا الطلب مكرر أو انتهت صلاحيته. لم يتم تسجيل دفعة جديدة.');
+            }
+            $rawAmount = $_POST['amount'] ?? null;
+            if (!is_scalar($rawAmount) || !is_numeric((string)$rawAmount)) throw new InvalidArgumentException('أدخل مبلغاً رقمياً صحيحاً.');
+            $customerRaw = $_POST['customer_id'] ?? null;
+            $customerId = is_scalar($customerRaw) ? filter_var((string)$customerRaw, FILTER_VALIDATE_INT) : false;
+            if ($customerId === false || (int)$customerId <= 0) throw new InvalidArgumentException('اختر العميل المستحق.');
+            $refundId = crSaveCashPayout($db, $cashAccountId, (int)$customerId, (float)$rawAmount,
+                is_string($_POST['note'] ?? null) ? trim($_POST['note']) : '', $userId);
+            $_SESSION['cash_movement_success'] = 'تم دفع مستحقات العميل نقداً بنجاح. رقم الدفعة #' . $refundId . '.';
+            header('Location: cash.php');
+            exit();
+        }
         if (!in_array($action, ['cash_deposit', 'cash_withdraw'], true)) throw new InvalidArgumentException('اختر إيداعاً نقدياً أو سحباً نقدياً.');
         $rawAmount = $_POST['amount'] ?? null;
         $amount = is_scalar($rawAmount) ? filter_var((string)$rawAmount, FILTER_VALIDATE_FLOAT) : false;
@@ -86,7 +105,10 @@ if ($cashAccount && $errorMessage === '') {
             && strtoupper(trim((string)($account['currency'] ?? 'YER'))) === 'YER'
             && in_array($account['type'], ['asset','liability','equity','revenue'], true);
     }));
+    $cashCustomersOwed = crCustomersOwed($db);
 }
+$_SESSION['cash_customer_refund_token'] = bin2hex(random_bytes(16));
+$cashRefundFormToken = $_SESSION['cash_customer_refund_token'];
 
 include '../../includes/header.php';
 ?>
@@ -108,6 +130,7 @@ include '../../includes/header.php';
         <div class="mt-6 flex flex-wrap gap-3">
           <button type="button" onclick="openCashMovement('cash_deposit')" class="rounded-lg bg-emerald-600 px-5 py-3 font-bold text-white shadow hover:bg-emerald-700"><i class="fas fa-arrow-down ml-2"></i>إيداع نقدي</button>
           <button type="button" onclick="openCashMovement('cash_withdraw')" class="rounded-lg bg-rose-600 px-5 py-3 font-bold text-white shadow hover:bg-rose-700"><i class="fas fa-arrow-up ml-2"></i>سحب نقدي</button>
+          <button type="button" onclick="openCashCustomerRefund()" class="rounded-lg bg-blue-600 px-5 py-3 font-bold text-white shadow hover:bg-blue-700"><i class="fas fa-hand-holding-usd ml-2"></i>دفع مستحقات عميل</button>
         </div>
         <?php endif; ?>
       </section>
@@ -115,7 +138,7 @@ include '../../includes/header.php';
         <div class="border-b border-gray-200 bg-gray-50 px-5 py-4"><h2 class="font-bold text-gray-800">آخر حركات الصندوق</h2></div>
         <div class="divide-y divide-gray-100">
           <?php
-          $movementStmt = $db->prepare("SELECT je.id, je.entry_date, je.description, je.source_module, je.created_at, je.created_by, u.full_name AS user_name, MAX(CASE WHEN jei.type='debit' AND jei.account_id=? THEN jei.amount ELSE 0 END) AS debit_cash, MAX(CASE WHEN jei.type='credit' AND jei.account_id=? THEN jei.amount ELSE 0 END) AS credit_cash FROM journal_entries je JOIN journal_entry_items jei ON jei.entry_id=je.id LEFT JOIN users u ON u.id=je.created_by WHERE je.source_module IN ('cash_deposit','cash_withdraw') GROUP BY je.id, je.entry_date, je.description, je.source_module, je.created_at, je.created_by, u.full_name ORDER BY je.id DESC LIMIT 25");
+          $movementStmt = $db->prepare("SELECT je.id, je.entry_date, je.description, je.source_module, je.created_at, je.created_by, u.full_name AS user_name, MAX(CASE WHEN jei.type='debit' AND jei.account_id=? THEN jei.amount ELSE 0 END) AS debit_cash, MAX(CASE WHEN jei.type='credit' AND jei.account_id=? THEN jei.amount ELSE 0 END) AS credit_cash FROM journal_entries je JOIN journal_entry_items jei ON jei.entry_id=je.id LEFT JOIN users u ON u.id=je.created_by WHERE je.source_module IN ('cash_deposit','cash_withdraw','cash_customer_refund') GROUP BY je.id, je.entry_date, je.description, je.source_module, je.created_at, je.created_by, u.full_name ORDER BY je.id DESC LIMIT 25");
           $movementStmt->execute([$cashAccountId, $cashAccountId]);
           $movementRows = $movementStmt->fetchAll(PDO::FETCH_ASSOC);
           ?>
@@ -149,8 +172,29 @@ include '../../includes/header.php';
     </form>
   </div>
 </div>
+<div id="cashCustomerRefundModal" class="fixed inset-0 z-[10000] hidden items-center justify-center bg-gray-900/60 p-4" role="dialog" aria-modal="true" aria-labelledby="cashRefundTitle" onclick="if(event.target===this) closeCashCustomerRefund()">
+  <div class="w-full max-w-lg overflow-hidden rounded-xl bg-white shadow-2xl">
+    <form method="POST" onsubmit="return confirmCashCustomerRefund()">
+      <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
+      <input type="hidden" name="form_token" value="<?= htmlspecialchars($cashRefundFormToken, ENT_QUOTES, 'UTF-8') ?>">
+      <input type="hidden" name="action" value="cash_customer_refund">
+      <div class="flex items-center justify-between border-b border-gray-200 px-6 py-4"><h2 id="cashRefundTitle" class="text-lg font-bold text-gray-900">دفع مستحقات عميل نقداً</h2><button type="button" class="rounded p-2 text-gray-400 hover:bg-gray-100" onclick="closeCashCustomerRefund()" aria-label="إغلاق">&times;</button></div>
+      <div class="space-y-4 p-6">
+        <div class="rounded-lg bg-emerald-50 p-4 text-sm text-gray-700">الرصيد الحالي للصندوق [1000]: <strong class="text-lg text-emerald-800" dir="ltr"><?= number_format($cashBalance, 2, '.', ',') ?> ريال يمني</strong></div>
+        <?php if (!$cashCustomersOwed): ?><p class="rounded-lg bg-gray-50 p-4 text-gray-600">لا يوجد عملاء لديهم مبالغ مستحقة.</p><?php else: ?>
+        <div><label for="cashRefundCustomer" class="mb-1 block text-sm font-bold text-gray-700">العميل المستحق</label><select id="cashRefundCustomer" name="customer_id" required onchange="updateCashRefundDue()" class="w-full rounded-lg border border-gray-300 bg-white px-4 py-3"><option value="">اختر العميل</option><?php foreach ($cashCustomersOwed as $customer): ?><option value="<?= (int)$customer['customer_id'] ?>" data-due="<?= htmlspecialchars(number_format((float)$customer['total_owed'], 3, '.', ''), ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($customer['name'] ?? ('#' . $customer['customer_id']), ENT_QUOTES, 'UTF-8') ?> — مستحق <?= number_format((float)$customer['total_owed'], 2, '.', ',') ?> ر.ي</option><?php endforeach; ?></select></div>
+        <div class="grid grid-cols-2 gap-3 text-sm"><div class="rounded-lg bg-gray-50 p-3">مستحق العميل: <strong id="cashRefundDue" dir="ltr">—</strong></div><div class="rounded-lg bg-gray-50 p-3">الحد الأقصى: <strong id="cashRefundMax" dir="ltr">—</strong></div></div>
+        <div><label for="cashRefundAmount" class="mb-1 block text-sm font-bold text-gray-700">المبلغ (ريال يمني)</label><input type="number" id="cashRefundAmount" name="amount" min="0.001" step="0.001" required class="w-full rounded-lg border border-gray-300 px-4 py-3 text-left" inputmode="decimal" placeholder="0.000"></div>
+        <div><label for="cashRefundNote" class="mb-1 block text-sm font-bold text-gray-700">ملاحظة (اختياري)</label><input type="text" id="cashRefundNote" name="note" maxlength="255" class="w-full rounded-lg border border-gray-300 px-4 py-3"></div>
+        <?php endif; ?>
+      </div>
+      <div class="flex justify-end gap-3 border-t border-gray-200 px-6 py-4"><button type="button" onclick="closeCashCustomerRefund()" class="rounded-lg border border-gray-300 px-4 py-2 font-semibold text-gray-700">إلغاء</button><button type="submit" <?= !$cashCustomersOwed ? 'disabled' : '' ?> class="rounded-lg bg-blue-600 px-5 py-2 font-bold text-white disabled:opacity-50">تأكيد الدفع</button></div>
+    </form>
+  </div>
+</div>
 <script>
 const cashBalanceBefore = <?= json_encode($cashBalance) ?>;
+const cashRefundAvailable = <?= json_encode($cashBalance) ?>;
 function openCashMovement(action) {
   const modal = document.getElementById('cashMovementModal');
   const deposit = action === 'cash_deposit';
@@ -166,6 +210,22 @@ function openCashMovement(action) {
   setTimeout(() => document.getElementById('cashAmount').focus(), 120);
 }
 function closeCashMovement() { const modal=document.getElementById('cashMovementModal'); modal.classList.add('hidden'); modal.classList.remove('flex'); }
+function openCashCustomerRefund() { const modal=document.getElementById('cashCustomerRefundModal'); modal.classList.remove('hidden'); modal.classList.add('flex'); updateCashRefundDue(); }
+function closeCashCustomerRefund() { const modal=document.getElementById('cashCustomerRefundModal'); modal.classList.add('hidden'); modal.classList.remove('flex'); }
+function updateCashRefundDue() {
+  const select=document.getElementById('cashRefundCustomer'); if (!select) return;
+  const due=Number(select.selectedOptions[0]?.dataset.due || 0); const max=Math.min(due,cashRefundAvailable);
+  document.getElementById('cashRefundDue').textContent=due ? `${due.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})} ر.ي` : '—';
+  document.getElementById('cashRefundMax').textContent=due ? `${max.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})} ر.ي` : '—';
+  const amount=document.getElementById('cashRefundAmount'); amount.max=max ? String(max) : ''; amount.value='';
+}
+function confirmCashCustomerRefund() {
+  const select=document.getElementById('cashRefundCustomer'); const amount=Number(document.getElementById('cashRefundAmount').value);
+  const due=Number(select?.selectedOptions[0]?.dataset.due || 0);
+  if (!select?.value || due<=0) { alert('اختر عميلاً لديه مبلغ مستحق.'); return false; }
+  if (!Number.isFinite(amount) || amount<=0 || amount>due+0.0005 || amount>cashRefundAvailable+0.0005) { alert('تحقق من المبلغ؛ يجب ألا يتجاوز مستحق العميل أو رصيد الصندوق.'); return false; }
+  return window.confirm(`تأكيد دفع ${amount.toLocaleString('en-US',{minimumFractionDigits:3,maximumFractionDigits:3})} ريال يمني نقداً؟`);
+}
 function confirmCashMovement() {
   const action=document.getElementById('cashMovementAction').value;
   const amount=Number(document.getElementById('cashAmount').value);
@@ -174,7 +234,7 @@ function confirmCashMovement() {
   if (action === 'cash_withdraw' && amount > cashBalanceBefore + 0.0001) { alert(`الرصيد النقدي غير كافٍ. الرصيد الحالي ${cashBalanceBefore.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})} ريال يمني.`); return false; }
   return window.confirm(`تأكيد ${label} بمبلغ ${amount.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})} ريال يمني؟`);
 }
-document.addEventListener('keydown', event => { if (event.key === 'Escape') closeCashMovement(); });
+document.addEventListener('keydown', event => { if (event.key === 'Escape') { closeCashMovement(); closeCashCustomerRefund(); } });
 </script>
 <?php endif; ?>
 <?php include '../../includes/footer.php'; ?>

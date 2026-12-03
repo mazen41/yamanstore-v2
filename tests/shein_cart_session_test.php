@@ -61,6 +61,31 @@ assert_shein_same(10, count($expanded), 'SHEIN import expands to declared line c
 assert_shein_same(7, count(array_filter($expanded, static fn(array $line): bool => $line['sku'] !== '')), 'SHEIN import retains seven filled SKU lines');
 $expanded[7]['sku'] = 'manual-sku';
 assert_shein_same(8, count(array_filter($expanded, static fn(array $line): bool => $line['sku'] !== '')), 'Filling a placeholder advances SKU column numerator by one');
+$sevenFetched = array_fill(0, 7, ['goods_sn' => 'SHEIN-SKU', 'unit_price_sar' => 1.0, 'quantity' => 1]);
+$threeBlankManual = [
+    7 => ['name' => '', 'sku' => '', 'unit_price_sar' => '', 'quantity' => ''],
+    8 => ['name' => '', 'sku' => '', 'unit_price_sar' => '', 'quantity' => ''],
+    9 => ['name' => '', 'sku' => '', 'unit_price_sar' => '', 'quantity' => ''],
+];
+$tenLines = yaman_shein_recalculate_items(yaman_shein_append_manual_rows($sevenFetched, $threeBlankManual, 140), 140, $threeBlankManual);
+$tenLineSkuCount = yaman_shein_sku_line_counts($tenLines['items']);
+assert_shein_same(10, $tenLineSkuCount['total'], 'Three added blank product rows make ten lines');
+assert_shein_same(7, $tenLineSkuCount['filled'], 'Seven fetched SKUs over ten lines read 7/10');
+$oneFilledManual = $threeBlankManual;
+$oneFilledManual[7]['sku'] = 'MANUAL-8';
+$eightOfTen = yaman_shein_recalculate_items(yaman_shein_append_manual_rows($sevenFetched, $oneFilledManual, 140), 140, $oneFilledManual);
+$eightOfTenSkuCount = yaman_shein_sku_line_counts($eightOfTen['items']);
+assert_shein_same(8, $eightOfTenSkuCount['filled'], 'Filling one blank line advances SKU count to 8/10');
+$removedOne = [0 => ['removed' => '1']];
+$afterRemove = yaman_shein_recalculate_items($sevenFetched, 140, $removedOne);
+assert_shein_same(6, count($afterRemove['items']), 'Removing an unwanted imported line excludes it from saved totals and rows');
+$mixedSubmission = $threeBlankManual;
+$mixedSubmission[0] = ['removed' => '1'];
+$mixedSubmission[7] = ['name' => 'Manual item', 'sku' => 'MANUAL-8', 'unit_price_sar' => '2.00', 'quantity' => '2'];
+$mixedRows = yaman_shein_recalculate_items(yaman_shein_append_manual_rows($sevenFetched, $mixedSubmission, 140), 140, $mixedSubmission);
+assert_shein_same(9, count($mixedRows['items']), 'Manual rows remain aligned after an imported line is removed');
+assert_shein_same('MANUAL-8', $mixedRows['items'][6]['goods_sn'], 'The manual SKU remains attached to its row after imported-row removal');
+assert_shein_same(2, $mixedRows['items'][6]['quantity'], 'The manual quantity remains attached to its row after imported-row removal');
 $expandedMore = yaman_shein_expand_order_lines(array_fill(0, 12, ['sku'=>'sku']), 10);
 assert_shein_same(12, count($expandedMore), 'Imported products beyond requested count are kept');
 assert_shein_same(47161, yaman_portal_order_total_and_deposit(188640.20)['minimum_deposit'], 'minimum deposit rounds up');

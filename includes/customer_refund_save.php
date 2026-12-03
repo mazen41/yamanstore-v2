@@ -12,9 +12,7 @@ require_once __DIR__ . '/customer_refund_helpers.php';
  */
 function crSavePayout(PDO $db, int $bank_id, int $customer_id, float $amount, string $note, int $user_id): int
 {
-    if ($amount <= 0) {
-        throw new Exception('المبلغ يجب أن يكون أكبر من صفر.');
-    }
+    if (!is_finite($amount) || $amount <= 0) throw new Exception('المبلغ يجب أن يكون أكبر من صفر.');
     $amount = round($amount, 3);
 
     $db->beginTransaction();
@@ -111,6 +109,57 @@ function crSavePayout(PDO $db, int $bank_id, int $customer_id, float $amount, st
         if ($db->inTransaction()) {
             $db->rollBack();
         }
+        throw $e;
+    }
+}
+
+/** Pays the customer's due directly from chart account 1000, with allocations and journal in one transaction. */
+function crSaveCashPayout(PDO $db, int $cash_account_id, int $customer_id, float $amount, string $note, int $user_id): int
+{
+    if (!is_finite($amount) || $amount <= 0) throw new Exception('المبلغ يجب أن يكون أكبر من صفر.');
+    if ($customer_id <= 0 || $user_id <= 0) throw new Exception('اختر عميلاً ومستخدماً صالحين لإتمام الدفع.');
+    $db->beginTransaction();
+    try {
+        $cashStmt = $db->prepare("SELECT id,code,name,type,currency,is_active FROM accounts WHERE id=? FOR UPDATE");
+        $cashStmt->execute([$cash_account_id]);
+        $cash = $cashStmt->fetch(PDO::FETCH_ASSOC);
+        if (!$cash || !(int)$cash['is_active'] || $cash['type'] !== 'asset' || normalizeArabicDigits($cash['code']) !== '1000') {
+            throw new RuntimeException('حساب الصندوق النشط 1000 غير موجود أو غير مضبوط.');
+        }
+        $cashCurrency = strtoupper(trim((string)($cash['currency'] ?? '')));
+        if ($cashCurrency === '') $cashCurrency = 'YER';
+        if ($cashCurrency !== 'YER') throw new RuntimeException('عملة حساب الصندوق يجب أن تكون YER (ريال يمني).');
+
+        $customerLock = $db->prepare('SELECT id,name FROM customers WHERE id=? FOR UPDATE');
+        $customerLock->execute([$customer_id]);
+        $customer = $customerLock->fetch(PDO::FETCH_ASSOC);
+        if (!$customer) throw new RuntimeException('العميل غير موجود.');
+        $owed = crOwedOrders($db, $customer_id, true);
+        $totalDue = round(array_sum(array_map(static fn(array $row): float => (float)$row['owed'], $owed)), 3);
+        $cashBalance = round(getChartAccountBalance($db, $cash_account_id, 'asset'), 2);
+        $amount = crValidatePayoutAmount($amount, $totalDue, $cashBalance, $cashCurrency);
+        $allocations = crAllocate($owed, $amount);
+        $allocatedTotal = round(array_sum(array_column($allocations, 'amount')), 3);
+        if (abs($allocatedTotal - $amount) > 0.0005) throw new RuntimeException('تعذر توزيع مبلغ الدفع على مستحقات العميل.');
+
+        $liabilityId = (int)(get_accounting_setting($db, 'default_customer_deposit_liability_id') ?: 0);
+        if (!$liabilityId || get_account_type($db, $liabilityId) !== 'liability') throw new RuntimeException('اربط حساب التزامات مستحقات العملاء قبل تسجيل الدفع.');
+        $description = 'دفع مستحقات العميل ' . $customer['name'] . ' بمبلغ ' . number_format($amount, 3, '.', ',') . ' ريال يمني نقداً';
+        if (trim($note) !== '') $description .= ' — ' . mb_substr(trim($note), 0, 150, 'UTF-8');
+        $refundNumber = 'CR-CASH-' . date('Ymd') . '-' . strtoupper(bin2hex(random_bytes(4)));
+        $refundStmt = $db->prepare("INSERT INTO customer_refunds (refund_number,customer_id,bank_account_id,cash_account_id,amount,refund_date,note,created_by) VALUES (?, ?, NULL, ?, ?, CURDATE(), ?, ?)");
+        $refundStmt->execute([$refundNumber,$customer_id,$cash_account_id,$amount,$note,$user_id]);
+        $refundId = (int)$db->lastInsertId();
+        $allocationStmt = $db->prepare('INSERT INTO customer_refund_allocations (refund_id,order_id,amount) VALUES (?,?,?)');
+        foreach ($allocations as $allocation) $allocationStmt->execute([$refundId,$allocation['order_id'],$allocation['amount']]);
+
+        $entryId = create_journal_entry($db, date('Y-m-d'), $description,
+            crBuildCashPayoutLines($liabilityId, $cash_account_id, $amount), 'cash_customer_refund', $refundId, $user_id);
+        $db->prepare('UPDATE customer_refunds SET journal_entry_id=? WHERE id=?')->execute([$entryId,$refundId]);
+        $db->commit();
+        return $refundId;
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) $db->rollBack();
         throw $e;
     }
 }

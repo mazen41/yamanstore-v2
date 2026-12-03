@@ -3,8 +3,9 @@ $sheinImportEndpoint = $sheinImportEndpoint ?? '';
 $sheinImportUrlName = $sheinImportUrlName ?? '';
 $sheinManualFieldsSelector = $sheinManualFieldsSelector ?? '';
 $sheinOrderLinkSelector = $sheinOrderLinkSelector ?? '';
+$sheinAllowManualRows = !empty($sheinAllowManualRows);
 ?>
-<section id="sheinImportPanel" data-endpoint="<?php echo htmlspecialchars($sheinImportEndpoint, ENT_QUOTES, 'UTF-8'); ?>" data-manual-fields-selector="<?php echo htmlspecialchars($sheinManualFieldsSelector, ENT_QUOTES, 'UTF-8'); ?>" data-order-link-selector="<?php echo htmlspecialchars($sheinOrderLinkSelector, ENT_QUOTES, 'UTF-8'); ?>" class="rounded-xl border border-purple-200 bg-purple-50 p-4 space-y-3" dir="rtl">
+<section id="sheinImportPanel" data-allow-manual-rows="<?php echo $sheinAllowManualRows ? '1' : '0'; ?>" data-endpoint="<?php echo htmlspecialchars($sheinImportEndpoint, ENT_QUOTES, 'UTF-8'); ?>" data-manual-fields-selector="<?php echo htmlspecialchars($sheinManualFieldsSelector, ENT_QUOTES, 'UTF-8'); ?>" data-order-link-selector="<?php echo htmlspecialchars($sheinOrderLinkSelector, ENT_QUOTES, 'UTF-8'); ?>" class="rounded-xl border border-purple-200 bg-purple-50 p-4 space-y-3" dir="rtl">
     <label for="sheinBasketUrl" class="block text-sm font-semibold text-gray-700">رابط سلة SHEIN</label>
     <div class="flex gap-2">
         <input type="url" id="sheinBasketUrl" <?php if ($sheinImportUrlName !== ''): ?>name="<?php echo htmlspecialchars($sheinImportUrlName, ENT_QUOTES, 'UTF-8'); ?>"<?php endif; ?> class="form-input flex-1 dir-ltr" placeholder="https://onelink.shein.com/...">
@@ -13,6 +14,7 @@ $sheinOrderLinkSelector = $sheinOrderLinkSelector ?? '';
         </button>
     </div>
     <input type="hidden" id="sheinCartImportToken" name="shein_cart_import_token" value="">
+    <input type="hidden" id="sheinRequestedLineCount" name="shein_requested_line_count" value="">
     <div id="sheinCartImportMessage" class="hidden rounded-lg p-3 text-sm" role="status"></div>
     <p id="sheinPriceDifferenceWarning" class="hidden rounded-lg bg-amber-100 p-3 text-sm font-semibold text-amber-900" role="alert">إجمالي التطبيق يختلف عن الإجمالي المحسوب للمنتجات.</p>
     <div id="sheinFormValidationMessage" class="hidden rounded-lg bg-red-100 p-3 text-sm text-red-800" role="alert"></div>
@@ -34,6 +36,12 @@ $sheinOrderLinkSelector = $sheinOrderLinkSelector ?? '';
         <div>SHEIN account discount / adjustment: <strong id="sheinAccountDiscountSar">—</strong> SAR · <strong id="sheinAccountDiscountYer">—</strong> YER</div>
         <div>الإجمالي الأساسي المستخدم للطلب: <strong id="sheinEffectiveTotalYer">0.00</strong> YER</div>
         <p class="sm:col-span-3 text-xs text-gray-500">قد لا يتضمن رابط المشاركة كميات المنتجات؛ راجع الكمية لكل سطر قبل الحفظ.</p>
+    </div>
+    <div class="flex flex-wrap items-center justify-between gap-2">
+        <span id="sheinLineCounter" class="text-sm font-semibold text-gray-700" aria-live="polite"></span>
+        <button type="button" id="sheinAddManualRow" class="<?php echo $sheinAllowManualRows ? '' : 'hidden '; ?>rounded-lg border border-purple-300 bg-white px-3 py-1.5 text-sm font-semibold text-purple-700 hover:bg-purple-50 disabled:cursor-not-allowed disabled:opacity-50" title="إضافة سطر منتج">
+            <i class="fas fa-plus ml-1"></i> إضافة منتج
+        </button>
     </div>
     <div id="sheinProductGroups" class="space-y-3"></div>
 </section>

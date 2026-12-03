@@ -69,12 +69,16 @@ function yaman_shein_recalculate_items(array $products, float $exchangeRate, arr
     $quantityTotal = 0;
     foreach (array_values($products) as $index => $product) {
         if (!is_array($product)) throw new InvalidArgumentException('Invalid SHEIN product row');
-        $rawQuantity = $submittedRows[$index]['quantity'] ?? $product['quantity'] ?? 1;
+        $submittedIndex = (int)($product['_submitted_index'] ?? $index);
+        if (($submittedRows[$submittedIndex]['removed'] ?? '') === '1') continue;
+        $rawQuantity = $submittedRows[$submittedIndex]['quantity'] ?? $product['quantity'] ?? 1;
+        if (!is_scalar($rawQuantity) || trim((string)$rawQuantity) === '') $rawQuantity = $product['quantity'] ?? 1;
         $quantity = filter_var($rawQuantity, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 10000]]);
         if ($quantity === false) throw new InvalidArgumentException('Invalid SHEIN item quantity');
 
         $importedPriceSar = round((float)($product['unit_price_sar'] ?? 0), 2);
-        $rawPriceSar = $submittedRows[$index]['unit_price_sar'] ?? $importedPriceSar;
+        $rawPriceSar = $submittedRows[$submittedIndex]['unit_price_sar'] ?? $importedPriceSar;
+        if (!is_scalar($rawPriceSar) || trim((string)$rawPriceSar) === '') $rawPriceSar = $importedPriceSar;
         if (!is_numeric($rawPriceSar) || !is_finite((float)$rawPriceSar) || (float)$rawPriceSar < 0) {
             throw new InvalidArgumentException('Invalid SHEIN item price');
         }
@@ -89,6 +93,7 @@ function yaman_shein_recalculate_items(array $products, float $exchangeRate, arr
         $product['unit_price_yer'] = $priceYer;
         $product['quantity'] = $quantity;
         $product['line_total_yer'] = $lineYer;
+        unset($product['_submitted_index']);
         $items[] = $product;
     }
     return [
@@ -97,6 +102,48 @@ function yaman_shein_recalculate_items(array $products, float $exchangeRate, arr
         'cart_total_sar' => round($subtotalSar, 2),
         'cart_total_yer' => round($subtotalYer, 2),
     ];
+}
+
+/**
+ * Rows the admin added by hand after a basket fetch. Submitted rows at positions past the
+ * saved basket are appended as order lines; the saved basket rows keep their order.
+ * Blank manual rows are kept too, so the line count matches what the admin sees.
+ */
+function yaman_shein_append_manual_rows(array $savedItems, array $submittedRows, float $exchangeRate): array
+{
+    $items = array_values($savedItems);
+    $savedCount = count($items);
+    $manual = [];
+    foreach ($submittedRows as $key => $row) {
+        $index = (int)$key;
+        if ($index < $savedCount || !is_array($row)) continue;
+        $manual[$index] = $row;
+    }
+    ksort($manual);
+    foreach ($manual as $index => $row) {
+        $priceSar = round(max(0, (float)($row['unit_price_sar'] ?? 0)), 2);
+        $items[] = [
+            'title' => trim((string)($row['name'] ?? '')),
+            'goods_sn' => trim((string)($row['sku'] ?? '')),
+            'sku_code' => '',
+            'image_url' => '',
+            'product_url' => '',
+            'quantity' => max(1, (int)($row['quantity'] ?? 1)),
+            'unit_price_sar' => $priceSar,
+            'imported_unit_price_sar' => $priceSar,
+            'original_unit_price_sar' => $priceSar,
+            'unit_price_yer' => round($priceSar * $exchangeRate, 2),
+            'color' => '',
+            'size' => '',
+            'attributes' => '',
+            'seller_name' => '',
+            'short_note' => '',
+            'availability' => 'available',
+            'is_manual' => true,
+            '_submitted_index' => $index,
+        ];
+    }
+    return $items;
 }
 
 /** Expand imported SKU rows to the user's requested order-line count without multiplying by quantity. */
@@ -113,6 +160,17 @@ function yaman_shein_expand_order_lines(array $products, int $requestedLineCount
         ];
     }
     return $lines;
+}
+
+/** Line-based SHEIN SKU progress: quantity does not multiply the denominator. */
+function yaman_shein_sku_line_counts(array $items): array
+{
+    $filled = 0;
+    foreach ($items as $item) {
+        $sku = is_array($item) ? trim((string)($item['goods_sn'] ?? $item['sku'] ?? '')) : '';
+        if ($sku !== '') $filled++;
+    }
+    return ['filled' => $filled, 'total' => count($items)];
 }
 
 function yaman_portal_order_total_and_deposit(float $subtotal, float $automaticDiscount = 0, float $couponDiscount = 0): array

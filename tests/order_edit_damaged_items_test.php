@@ -26,13 +26,14 @@ class DamagedItemsFakeStatement extends PDOStatement
     }
 }
 
-$posted = [['id' => 0, 'name' => 'منتج منتهي', 'price' => '100.00', 'reason' => 'expired']];
+$posted = [['id' => 0, 'name' => 'منتج منتهي', 'price' => '100.00', 'reason' => 'expired', 'source_item_id' => 17, 'source_line_total' => '100.00']];
 $normalized = yaman_normalize_order_edit_damaged_items($posted);
 $db = new DamagedItemsFakePDO();
 yaman_replace_order_edit_damaged_items($db, 2247, $normalized);
 $insert = $db->calls[1] ?? null;
 damaged_test_assert($insert !== null && str_contains($insert['sql'], 'INSERT INTO order_damaged_items'), 'Damaged line is inserted into its dedicated table.');
 damaged_test_assert($insert['params'][0] === 2247 && $insert['params'][1] === 'منتج منتهي' && $insert['params'][3] === 100.0 && $insert['params'][4] === 'expired', 'Damaged line stores its order, name, price, and expired reason.');
+damaged_test_assert($insert['params'][6] === 17 && $insert['params'][7] === 100.0, 'A removed product retains its source line id and subtotal contribution in the editable damaged record.');
 
 // A fully paid order with a damaged-item allowance creates an equal customer
 // credit and must still balance exactly.

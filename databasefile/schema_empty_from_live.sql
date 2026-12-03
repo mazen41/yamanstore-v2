@@ -1915,6 +1915,8 @@ CREATE TABLE `order_damaged_items` (
   `price` decimal(10,2) NOT NULL,
   `reason` enum('damaged','expired','defective') NOT NULL,
   `notes` text DEFAULT NULL,
+  `source_item_id` int(11) DEFAULT NULL,
+  `source_line_total` decimal(15,2) NOT NULL DEFAULT 0.00,
   `created_at` timestamp NULL DEFAULT current_timestamp(),
   PRIMARY KEY (`id`),
   KEY `order_id` (`order_id`),

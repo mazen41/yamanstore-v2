@@ -91,17 +91,13 @@ try {
     $damaged_items_stmt->execute([$order_id]);
     $original_damaged_items = $damaged_items_stmt->fetchAll(PDO::FETCH_ASSOC);
 
-    $images_stmt = $db->prepare("SELECT * FROM order_images WHERE order_id = ? ORDER BY display_order, id");
-    $images_stmt->execute([$order_id]);
-    $existing_images = $images_stmt->fetchAll(PDO::FETCH_ASSOC);
-    $legacySheinImages = [];
-    foreach ($existing_images as $existingImage) {
-        $legacySku = trim((string)($existingImage['image_name'] ?? ''));
-        $legacyPath = trim((string)($existingImage['image_path'] ?? ''));
-        if ($legacySku !== '' && $legacyPath !== '' && preg_match('#^uploads/orders/images/[A-Za-z0-9._/-]+$#', $legacyPath)) {
-            $legacySheinImages[$legacySku] = '../../' . $legacyPath;
-        }
-    }
+    $attachments_stmt = $db->prepare("SELECT * FROM order_attachments WHERE order_id = ? AND (file_type IS NULL OR file_type NOT LIKE 'image/%') AND file_name NOT REGEXP '\\.(jpg|jpeg|png|gif|webp|bmp|svg)$' ORDER BY created_at DESC");
+    $attachments_stmt->execute([$order_id]);
+    $existing_attachments = array_values(array_filter($attachments_stmt->fetchAll(PDO::FETCH_ASSOC), static function (array $file): bool {
+        $mime = strtolower((string)($file['file_type'] ?? ''));
+        $ext = strtolower(pathinfo((string)($file['file_name'] ?? ''), PATHINFO_EXTENSION));
+        return !str_starts_with($mime, 'image/') && !in_array($ext, ['jpg','jpeg','png','gif','webp','bmp','svg'], true);
+    }));
     $orderLinkHost = strtolower((string)parse_url((string)($order['order_link'] ?? ''), PHP_URL_HOST));
     $isSheinImportedOrder = ($order['shein_exchange_rate_sar_yer'] ?? null) !== null
         || $orderLinkHost === 'shein.com'
@@ -137,7 +133,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
     $manual_total_after_discount = $manual_override ? floatval($_POST['manual_total_after_discount'] ?? 0) : 0;
     $manual_final_total      = $manual_override ? floatval($_POST['manual_final_total'] ?? 0) : 0;
 
-    if (empty($posted_items)) {
+    if (empty($posted_items) && empty($posted_damaged_items)) {
         $error_message = 'يجب إضافة منتج واحد على الأقل';
     } else {
         try {
@@ -167,13 +163,10 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                 abs($original_damaged_total_check - $posted_damaged_total_check) > 0.001
             );
 
-            // --- 1. Calculate New Totals (or preserve original values) ---
-            // Rebuild the subtotal from the submitted line amounts so edited/added/removed
-            // items cannot leave the order header out of sync with order_items.
+            // --- 1. Calculate new totals from the stored header plus line deltas. ---
             $posted_item_subtotal = 0.0;
-            $has_priced_posted_items = false;
             $new_total_quantity = 0;
-            foreach ($posted_items as $item) {
+            foreach ($posted_items as $itemIndex => &$item) {
                 if (!is_array($item) || !is_numeric($item['quantity'] ?? null) || !is_numeric($item['total'] ?? null)) {
                     throw new Exception('بيانات المنتج أو الكمية غير صالحة.');
                 }
@@ -182,21 +175,50 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                 if ($qty < 1 || abs((float)$item['quantity'] - $qty) > 0.000001 || !is_finite($line_total) || $line_total < 0) {
                     throw new Exception('يجب أن تكون كمية المنتج صحيحة وإجماليه غير سالب.');
                 }
+                $itemId = max(0, (int)($item['id'] ?? 0));
+                $isSarPrice = array_key_exists('unit_price_sar', $item);
+                $priceKey = $isSarPrice ? 'unit_price_sar' : 'unit_price';
+                $rawUnitPrice = $item[$priceKey] ?? null;
+                $priceEdited = ($item['price_edited'] ?? '0') === '1';
+                if (!$priceEdited && $rawUnitPrice !== null && (!is_scalar($rawUnitPrice) || trim((string)$rawUnitPrice) !== '')) {
+                    if ($itemId === 0) {
+                        $priceEdited = true;
+                    } else {
+                        $matchedOriginalPrice = false;
+                        foreach ($original_items as $originalItem) {
+                            if ((int)$originalItem['id'] !== $itemId) continue;
+                            $matchedOriginalPrice = true;
+                            $storedUnitPrice = $isSarPrice ? ($originalItem['unit_price_sar'] ?? null) : ($originalItem['unit_price'] ?? null);
+                            $priceEdited = !is_numeric($rawUnitPrice) || $storedUnitPrice === null || abs((float)$rawUnitPrice - (float)$storedUnitPrice) > 0.00001;
+                            break;
+                        }
+                        if (!$matchedOriginalPrice) $priceEdited = true;
+                    }
+                }
+                if ($priceEdited) {
+                    $unitPriceYer = yaman_order_edit_calculate_line_total(
+                        $rawUnitPrice,
+                        1,
+                        $isSarPrice ? 'SAR' : 'YER',
+                        (float)($order['shein_exchange_rate_sar_yer'] ?? 1)
+                    );
+                    $line_total = yaman_order_edit_calculate_line_total($unitPriceYer, $qty);
+                    $item['total'] = $line_total;
+                    $item['_unit_price_yer'] = $unitPriceYer;
+                    if ($isSarPrice) $item['_unit_price_sar'] = round((float)$rawUnitPrice, 2);
+                }
                 $posted_item_subtotal += $line_total;
-                $has_priced_posted_items = $has_priced_posted_items || $line_total > 0.009;
                 $new_total_quantity += $qty;
             }
+            unset($item);
             $posted_item_subtotal = round($posted_item_subtotal, 2);
-            $subtotal_amount = yaman_resolve_order_edit_subtotal(
-                $posted_item_subtotal,
-                (float)$order['subtotal_amount'],
-                $has_priced_posted_items,
-                $manual_override,
-                $manual_subtotal
+            $subtotal_amount = yaman_order_edit_subtotal_after_line_changes(
+                (float)$order['subtotal_amount'], $original_items, $posted_items, $posted_damaged_items,
+                $manual_override, $manual_subtotal
             );
             $expected_existing_tax = round(max(0, (float)$order['total_amount'] + (float)$order['shipping_cost']) * ($configured_tax_rate / 100), 2);
             $preserve_financial_values = !$manual_override &&
-                                         (!$has_priced_posted_items || abs($subtotal_amount - floatval($order['subtotal_amount'])) <= 0.001) &&
+                                         abs($subtotal_amount - floatval($order['subtotal_amount'])) <= 0.001 &&
                                          abs(floatval($order['shipping_cost']) - $shipping_cost) <= 0.001 &&
                                          abs(floatval($order['additional_discount']) - $additional_discount) <= 0.001 &&
                                          abs((float)($order['tax_amount'] ?? 0) - $expected_existing_tax) <= 0.001 &&
@@ -352,7 +374,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
             foreach ($posted_items as $item) {
                 $qty        = intval($item['quantity']);
                 $total_price = floatval($item['total']);
-                $unit_price  = ($qty > 0) ? ($total_price / $qty) : 0;
+                $unit_price  = isset($item['_unit_price_yer']) ? (float)$item['_unit_price_yer'] : (($qty > 0) ? ($total_price / $qty) : 0);
                 $sku_value   = trim($item['sku'] ?? '') !== '' ? trim($item['sku']) : null;
                 $item_status = trim($item['status'] ?? 'available');
                 if (empty($item_status)) {
@@ -369,24 +391,27 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                     $safe_status = ($existing_item['product_status'] === 'scanned') ? 'scanned' : $item_status;
                     // Also preserve shein_sku if form posted empty
                     $safe_sku = (!empty($sku_value)) ? $sku_value : ($existing_item['shein_sku'] ?? null);
+                    $unit_price_sar = array_key_exists('_unit_price_sar', $item)
+                        ? (float)$item['_unit_price_sar']
+                        : ($existing_item['unit_price_sar'] ?? null);
 
                     $update_stmt = $db->prepare("
                         UPDATE order_items SET
-                            product_name = ?, quantity = ?, unit_price = ?, total_price = ?,
+                            product_name = ?, quantity = ?, unit_price = ?, unit_price_sar = ?, total_price = ?,
                             notes = ?, product_link = ?, product_status = ?, shein_sku = ?,
                             updated_at = NOW()
                         WHERE id = ?
                     ");
                     $update_stmt->execute([
-                        $item_name, $qty, $unit_price, $total_price,
+                        $item_name, $qty, $unit_price, $unit_price_sar, $total_price,
                         $item_notes, $item_link, $safe_status, $safe_sku,
                         $item_id
                     ]);
                     $processed_ids[] = $item_id;
                 } else {
                     // Insert new item
-                    $item_stmt = $db->prepare("INSERT INTO order_items (order_id, product_name, quantity, unit_price, total_price, notes, product_link, product_status, shein_sku) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
-                    $item_stmt->execute([$order_id, $item_name, $qty, $unit_price, $total_price, $item_notes, $item_link, $item_status, $sku_value]);
+                    $item_stmt = $db->prepare("INSERT INTO order_items (order_id, product_name, quantity, unit_price, unit_price_sar, total_price, notes, product_link, product_status, shein_sku) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+                    $item_stmt->execute([$order_id, $item_name, $qty, $unit_price, $item['_unit_price_sar'] ?? null, $total_price, $item_notes, $item_link, $item_status, $sku_value]);
                 }
             }
 
@@ -400,38 +425,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
             // --- 5. Update Damaged Items ---
             yaman_replace_order_edit_damaged_items($db, $order_id, $posted_damaged_items);
 
-            // --- 6. Handle Image Uploads ---
-            if (isset($_FILES['order_images']) && !empty($_FILES['order_images']['name'][0])) {
-                $upload_dir = '../../uploads/orders/images/';
-                if (!file_exists($upload_dir)) { mkdir($upload_dir, 0755, true); }
-                foreach ($_FILES['order_images']['name'] as $key => $filename) {
-                    if ($_FILES['order_images']['error'][$key] === UPLOAD_ERR_OK) {
-                        $file_tmp = $_FILES['order_images']['tmp_name'][$key];
-                        $file_ext = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
-                        if (in_array($file_ext, ['jpg','jpeg','png','gif','webp'])) {
-                            $new_filename = 'order_' . $order_id . '_' . time() . '_' . $key . '.' . $file_ext;
-                            $file_path    = $upload_dir . $new_filename;
-                            if (move_uploaded_file($file_tmp, $file_path)) {
-                                $db->prepare("INSERT INTO order_images (order_id, image_path, image_name, image_type, image_size, display_order, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?)")
-                                   ->execute([$order_id, 'uploads/orders/images/' . $new_filename, $filename, $_FILES['order_images']['type'][$key], $_FILES['order_images']['size'][$key], 1, $_SESSION['user_id']]);
-                            }
-                        }
-                    }
-                }
-            }
-
-            // --- 7. Image Deletion ---
-            if (!empty($_POST['delete_images'])) {
-                foreach ($_POST['delete_images'] as $image_id) {
-                    $img_stmt = $db->prepare("SELECT image_path FROM order_images WHERE id = ? AND order_id = ?");
-                    $img_stmt->execute([$image_id, $order_id]);
-                    $img = $img_stmt->fetch(PDO::FETCH_ASSOC);
-                    if ($img && file_exists('../../' . $img['image_path'])) { unlink('../../' . $img['image_path']); }
-                    $db->prepare("DELETE FROM order_images WHERE id = ? AND order_id = ?")->execute([$image_id, $order_id]);
-                }
-            }
-
-            // --- 8. Accounting (reverse the prior entry, then post the replacement) ---
+            // --- 6. Accounting (reverse the prior entry, then post the replacement) ---
             if (!$preserve_financial_values) {
                 try {
                     reverse_latest_journal_entry_by_source(
@@ -668,7 +662,7 @@ include '../../includes/header.php';
             </div>
         <?php endif; ?>
 
-        <form method="POST" id="editOrderForm" enctype="multipart/form-data">
+        <form method="POST" id="editOrderForm">
             <?php echo yaman_csrf_field(); ?>
             <?php if ($isSheinImportedOrder && (float)($order['shein_exchange_rate_sar_yer'] ?? 0) > 0): ?>
                 <div class="mb-5 rounded-lg border border-purple-200 bg-purple-50 p-3 text-sm text-purple-900">
@@ -707,6 +701,7 @@ include '../../includes/header.php';
                                     <tr class="text-sm text-gray-600">
                                         <th class="py-2 text-right px-2">المنتج</th>
                                         <th class="p-2 w-24 text-center">الكمية</th>
+                                        <th class="p-2 w-32 text-center">سعر الوحدة / السعر</th>
                                         <th class="p-2 w-32 text-center">الإجمالي</th>
                                         <th class="p-2 w-36 text-center">SKU</th>
                                         <th class="w-16 text-center">حذف</th>
@@ -714,7 +709,7 @@ include '../../includes/header.php';
                                 </thead>
                                 <tbody id="items-container">
                                     <?php foreach ($original_items as $index => $item): ?>
-                                    <tr class="item-row border-b last:border-0">
+                                    <tr class="item-row border-b last:border-0" data-original-total="<?php echo number_format((float)($item['total_price'] ?? 0), 2, '.', ''); ?>" data-original-sar="<?php echo number_format((float)($item['shein_original_unit_price_sar'] ?? 0), 2, '.', ''); ?>">
                                         <?php if ($isSheinImportedOrder && !empty($item['shein_sku'])): ?>
                                         <?php
                                             $sheinImage = (string)($item['shein_image_url'] ?? '');
@@ -726,11 +721,12 @@ include '../../includes/header.php';
                                             $sheinQuantity = max(1, (int)($item['quantity'] ?? 1));
                                             $sheinLineYer = (float)($item['total_price'] ?? ((float)($item['unit_price'] ?? 0) * $sheinQuantity));
                                         ?>
-                                        <td class="p-2" colspan="5">
+                                        <td class="p-2" colspan="6">
                                             <input type="hidden" name="items[<?php echo $index; ?>][id]" value="<?php echo (int)$item['id']; ?>">
                                             <input type="hidden" name="items[<?php echo $index; ?>][status]" value="<?php echo htmlspecialchars($item['product_status'] ?? 'available'); ?>">
                                             <input type="hidden" name="items[<?php echo $index; ?>][notes_hidden]" value="<?php echo htmlspecialchars($item['notes'] ?? ''); ?>">
                                             <input type="hidden" name="items[<?php echo $index; ?>][link_hidden]" value="<?php echo htmlspecialchars($item['product_link'] ?? ''); ?>">
+                                            <input type="hidden" name="items[<?php echo $index; ?>][price_edited]" value="0" class="price-edited-flag">
                                             <article class="shein-cart-card">
                                                 <?php if ($showSheinImage): ?><img class="shein-cart-image" src="<?php echo htmlspecialchars($sheinImage, ENT_QUOTES, 'UTF-8'); ?>" alt="<?php echo htmlspecialchars($item['product_name'] ?? '', ENT_QUOTES, 'UTF-8'); ?>" loading="lazy"><?php endif; ?>
                                                 <div class="shein-cart-content">
@@ -740,10 +736,11 @@ include '../../includes/header.php';
                                                     <?php if ($variantText !== ''): ?><div class="shein-cart-variant"><?php echo htmlspecialchars($variantText); ?></div><?php endif; ?>
                                                     <?php if (!empty($item['shein_short_note'])): ?><div class="shein-cart-note"><?php echo htmlspecialchars($item['shein_short_note']); ?></div><?php endif; ?>
                                                     <div class="shein-cart-price-line">
-                                                        <?php if ($item['unit_price_sar'] !== null): ?><strong class="shein-cart-current-price"><?php echo number_format($sheinCurrentSar, 2, '.', ','); ?> <span>SAR</span></strong><?php endif; ?>
+                                                        <?php if ($item['unit_price_sar'] !== null): ?><label class="text-sm font-semibold">السعر (SAR)<input type="number" name="items[<?php echo $index; ?>][unit_price_sar]" value="<?php echo number_format($sheinCurrentSar, 2, '.', ''); ?>" min="0" step="0.01" class="form-input item-unit-price shein-item-price-sar dir-ltr" data-price-currency="SAR" aria-label="سعر المنتج بالريال السعودي"></label><?php endif; ?>
                                                         <?php if ($sheinOriginalSar > $sheinCurrentSar): ?><s class="shein-cart-original-price"><?php echo number_format($sheinOriginalSar, 2, '.', ','); ?> SAR</s><span class="shein-cart-discount">−<?php echo $sheinDiscountPercent; ?>%</span><?php endif; ?>
                                                     </div>
-                                                    <div class="shein-cart-yer-line"><?php echo number_format($sheinLineYer, 2, '.', ','); ?> YER</div>
+                                                    <div class="shein-cart-yer-line" data-line-yer><?php echo number_format($sheinLineYer, 2, '.', ','); ?> YER</div>
+                                                    <?php if (!empty($item['shein_sku'])): ?><div class="shein-cart-sku text-xs font-mono text-gray-500" dir="ltr">SKU: <?php echo htmlspecialchars($item['shein_sku']); ?></div><?php endif; ?>
                                                     <div class="shein-cart-quantity-selector">
                                                         <button type="button" class="shein-edit-quantity-step" data-delta="-1" aria-label="تقليل الكمية">−</button>
                                                         <input type="number" name="items[<?php echo $index; ?>][quantity]" value="<?php echo $sheinQuantity; ?>" data-previous-quantity="<?php echo $sheinQuantity; ?>" min="1" max="10000" class="item-quantity" aria-label="الكمية">
@@ -761,14 +758,14 @@ include '../../includes/header.php';
                                             <input type="hidden" name="items[<?php echo $index; ?>][status]" value="<?php echo htmlspecialchars($item['product_status'] ?? 'available'); ?>">
                                             <input type="hidden" name="items[<?php echo $index; ?>][notes_hidden]" value="<?php echo htmlspecialchars($item['notes'] ?? ''); ?>">
                                             <input type="hidden" name="items[<?php echo $index; ?>][link_hidden]" value="<?php echo htmlspecialchars($item['product_link'] ?? ''); ?>">
+                                            <input type="hidden" name="items[<?php echo $index; ?>][price_edited]" value="0" class="price-edited-flag">
                                             <div class="flex items-start gap-3">
                                                 <?php
-                                                    $sheinImage = (string)($item['shein_image_url'] ?? '');
-                                                    $sheinImageHost = strtolower((string)parse_url($sheinImage, PHP_URL_HOST));
-                                                    $showSheinImage = $isSheinImportedOrder && parse_url($sheinImage, PHP_URL_SCHEME) === 'https' && in_array($sheinImageHost, ['img.ltwebstatic.com', 'img.shein.com'], true);
-                                                    $sheinImageSource = $showSheinImage ? $sheinImage : ($legacySheinImages[(string)($item['shein_sku'] ?? '')] ?? '');
+                                                    $sheinImageSource = (string)($item['shein_image_url'] ?? '');
+                                                    $sheinImageHost = strtolower((string)parse_url($sheinImageSource, PHP_URL_HOST));
+                                                    $showSheinImage = $isSheinImportedOrder && parse_url($sheinImageSource, PHP_URL_SCHEME) === 'https' && in_array($sheinImageHost, ['img.ltwebstatic.com', 'img.shein.com'], true);
                                                 ?>
-                                                <?php if ($sheinImageSource !== ''): ?>
+                                                <?php if ($showSheinImage): ?>
                                                     <img src="<?php echo htmlspecialchars($sheinImageSource, ENT_QUOTES, 'UTF-8'); ?>" alt="صورة <?php echo htmlspecialchars($item['product_name'] ?? '', ENT_QUOTES, 'UTF-8'); ?>" class="h-20 w-20 flex-none rounded-lg border bg-white object-contain" loading="lazy">
                                                 <?php endif; ?>
                                                 <div class="min-w-0 flex-1 space-y-2">
@@ -789,6 +786,12 @@ include '../../includes/header.php';
                                         </td>
                                         <td class="p-2">
                                             <input type="number" name="items[<?php echo $index; ?>][quantity]" value="<?php echo $item['quantity'] ?? 1; ?>" min="1" class="form-input text-center item-quantity text-sm">
+                                        </td>
+                                        <td class="p-2">
+                                            <label class="text-xs text-gray-500">سعر الوحدة (YER)
+                                                <input type="number" name="items[<?php echo $index; ?>][unit_price]" value="<?php echo (float)($item['unit_price'] ?? 0) > 0 ? number_format((float)$item['unit_price'], 2, '.', '') : ''; ?>" min="0" step="0.01" class="form-input text-center dir-ltr item-unit-price item-unit-price-yer text-sm" data-price-currency="YER" placeholder="غير مسجل">
+                                            </label>
+                                            <div class="mt-1 text-xs font-mono text-gray-500" dir="ltr">SKU: <?php echo htmlspecialchars((string)($item['shein_sku'] ?? 'غير مسجل')); ?></div>
                                         </td>
                                         <td class="p-2">
                                             <input type="number" name="items[<?php echo $index; ?>][total]" value="<?php echo number_format(floatval($item['total_price'] ?? 0) ?: (floatval($item['unit_price'] ?? 0) * max(1, intval($item['quantity'] ?? 1))), 2, '.', ''); ?>" step="0.01" class="form-input text-center dir-ltr item-total text-sm">
@@ -823,29 +826,34 @@ include '../../includes/header.php';
                                         <th class="py-2 text-right px-2">المنتج</th>
                                         <th class="p-2 w-32">السبب</th>
                                         <th class="p-2 w-32 text-center">القيمة المخصومة</th>
+                                        <th class="p-2">ملاحظة</th>
                                         <th class="w-16 text-center">حذف</th>
                                     </tr>
                                 </thead>
                                 <tbody id="modification-table-body">
                                     <?php if (empty($original_damaged_items)): ?>
-                                        <tr id="no-damaged-row"><td colspan="4" class="py-8 text-center text-gray-500 text-sm">لا توجد منتجات تالفة مضافة.</td></tr>
+                                        <tr id="no-damaged-row"><td colspan="5" class="py-8 text-center text-gray-500 text-sm">لا توجد منتجات تالفة مضافة.</td></tr>
                                     <?php else: ?>
                                         <?php foreach ($original_damaged_items as $index => $item): ?>
                                         <tr class="modification-row border-b last:border-0">
                                             <td class="p-2">
                                                 <input type="hidden" name="damaged_items[<?php echo $index; ?>][id]" value="<?php echo $item['id']; ?>">
+                                                <input type="hidden" name="damaged_items[<?php echo $index; ?>][source_item_id]" value="<?php echo (int)($item['source_item_id'] ?? 0); ?>">
+                                                <input type="hidden" name="damaged_items[<?php echo $index; ?>][source_line_total]" value="<?php echo number_format((float)($item['source_line_total'] ?? 0), 2, '.', ''); ?>">
+                                                <input type="hidden" name="damaged_items[<?php echo $index; ?>][source_original_total]" value="<?php echo number_format((float)($item['source_line_total'] ?? 0), 2, '.', ''); ?>">
                                                 <input type="text" name="damaged_items[<?php echo $index; ?>][name]" value="<?php echo htmlspecialchars($item['product_name']); ?>" class="form-input text-sm" required>
                                             </td>
                                             <td class="p-2">
                                                 <select name="damaged_items[<?php echo $index; ?>][reason]" class="form-input text-sm" required>
                                                     <option value="damaged"   <?php echo $item['reason'] == 'damaged'   ? 'selected' : ''; ?>>تالف</option>
                                                     <option value="expired"   <?php echo $item['reason'] == 'expired'   ? 'selected' : ''; ?>>منتهي</option>
-                                                    <option value="defective" <?php echo $item['reason'] == 'defective' ? 'selected' : ''; ?>>مفقود</option>
+                                                    <?php if (empty($item['source_item_id'])): ?><option value="defective" <?php echo $item['reason'] == 'defective' ? 'selected' : ''; ?>>مفقود</option><?php endif; ?>
                                                 </select>
                                             </td>
                                             <td class="p-2">
                                                 <input type="number" name="damaged_items[<?php echo $index; ?>][price]" value="<?php echo number_format(floatval($item['price']), 2, '.', ''); ?>" step="0.01" min="0" class="form-input text-center dir-ltr damaged-price text-sm" required>
                                             </td>
+                                            <td class="p-2"><input type="text" name="damaged_items[<?php echo $index; ?>][notes]" value="<?php echo htmlspecialchars((string)($item['notes'] ?? '')); ?>" class="form-input text-sm" placeholder="ملاحظة اختيارية"></td>
                                             <td class="p-2 text-center">
                                                 <button type="button" class="btn-delete-row" onclick="removeModificationRow(this)" title="حذف">&#10005;</button>
                                             </td>
@@ -958,6 +966,7 @@ include '../../includes/header.php';
                                         <input type="number" id="final_total_display" readonly class="form-input bg-white text-2xl text-indigo-700 border-indigo-200 text-center font-black summary-field" value="<?php echo number_format($val_final, 2, '.', ''); ?>">
                                     </div>
                                     <div class="text-center text-gray-400 text-xs mt-1">ريال يمني</div>
+                                    <div class="money-input-group mt-3"><label><span>المتبقي بعد التعديل:</span></label><div class="input-wrapper"><span class="currency">ريال</span><input type="number" id="remaining_preview" readonly class="form-input bg-white text-center font-bold" value="<?php echo number_format($val_final - (float)($order['paid_amount'] ?? 0), 2, '.', ''); ?>"></div></div>
                                 </div>
                             </div>
                         </div>
@@ -977,30 +986,14 @@ include '../../includes/header.php';
                             </div>
                         </div>
 
-                        <div class="case-card p-5 space-y-4">
-                            <h4 class="font-bold text-gray-800 flex items-center gap-2"><i class="fas fa-images text-purple-600"></i> صور الطلب</h4>
-                            <?php if (!empty($existing_images)): ?>
-                            <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                                <?php foreach ($existing_images as $img):
-                                    $image_url = '../../' . $img['image_path'];
-                                ?>
-                                <div class="relative group bg-gray-100 rounded-lg overflow-hidden border">
-                                    <img src="<?php echo htmlspecialchars($image_url); ?>" class="w-full h-24 object-cover" onerror="this.src='../../assets/img/placeholder.png'">
-                                    <div class="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                                        <label class="cursor-pointer text-white bg-red-600 px-2 py-1 rounded text-xs">
-                                            <input type="checkbox" name="delete_images[]" value="<?php echo $img['id']; ?>" class="mr-1"> حذف
-                                        </label>
-                                    </div>
-                                </div>
-                                <?php endforeach; ?>
-                            </div>
-                            <?php endif; ?>
-                            <div class="border-t pt-3">
-                                <label class="block text-sm font-medium text-gray-700 mb-2">إضافة صور جديدة</label>
-                                <input type="file" id="order_images" name="order_images[]" multiple accept="image/*" class="form-input text-sm" onchange="previewNewImages(this)">
-                                <div id="newImagePreview" class="grid grid-cols-2 gap-3 mt-3 hidden"></div>
-                            </div>
+                        <?php if (!empty($existing_attachments)): ?>
+                        <div class="case-card p-5 space-y-3">
+                            <h4 class="font-bold text-gray-800">مرفقات الطلب</h4>
+                            <?php foreach ($existing_attachments as $attachment): ?>
+                                <a class="block text-sm text-blue-700 hover:underline" href="../../<?= htmlspecialchars(ltrim((string)$attachment['file_path'], '/')) ?>" target="_blank" rel="noopener"><?= htmlspecialchars((string)$attachment['file_name']) ?></a>
+                            <?php endforeach; ?>
                         </div>
+                        <?php endif; ?>
 
                         <div class="case-card p-5 space-y-4">
                             <div>
@@ -1052,6 +1045,10 @@ function updateItemsBadge() {
     const count = document.querySelectorAll('#items-container .item-row').length;
     const badge = document.getElementById('items-count-badge');
     if (badge) badge.textContent = count + ' منتج';
+}
+
+function escapeHtml(value) {
+    return String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[char]));
 }
 
 function toggleManualOverride() {
@@ -1134,20 +1131,51 @@ document.addEventListener('DOMContentLoaded', () => {
     updateItemsBadge();
 
     const itemsContainer = document.getElementById('items-container');
-    const updateSheinLineTotal = (card, oldQuantity = null) => {
-        if (!card) return;
-        const quantityInput = card.querySelector('.item-quantity');
-        const totalInput = card.querySelector('.shein-line-total-input');
-        const display = card.querySelector('.shein-cart-yer-line');
-        if (!quantityInput || !totalInput || !display) return;
+    const updateLineTotal = (row) => {
+        if (!row) return;
+        const quantityInput = row.querySelector('.item-quantity');
+        const priceInput = row.querySelector('.item-unit-price');
+        const totalInput = row.querySelector('.item-total');
+        if (!quantityInput || !priceInput || !totalInput || priceInput.value.trim() === '') return;
+        const price = Number(priceInput.value);
         const quantity = Math.max(1, Math.min(10000, parseInt(quantityInput.value, 10) || 1));
         quantityInput.value = String(quantity);
+        if (!Number.isFinite(price) || price < 0) return;
+        let unitYer = price;
+        if (priceInput.dataset.priceCurrency === 'SAR') unitYer = Math.round(price * <?php echo json_encode((float)($order['shein_exchange_rate_sar_yer'] ?? 1)); ?> * 100) / 100;
+        const lineTotal = Math.round(unitYer * quantity * 100) / 100;
+        totalInput.value = lineTotal.toFixed(2);
+        const display = row.querySelector('[data-line-yer]');
+        if (display) display.textContent = `${lineTotal.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})} YER`;
+        if (priceInput.dataset.priceCurrency === 'SAR') {
+            const discount = row.querySelector('.shein-cart-discount');
+            const original = Number(row.dataset.originalSar || 0);
+            if (discount && original > price) discount.textContent = `−${Math.round((original - price) / original * 100)}%`;
+            else if (discount) discount.remove();
+        }
+        updateAllTotals();
+    };
+    const updateSheinLineTotal = (card, oldQuantity = null) => {
+        if (!card) return;
+        const row = card.closest('.item-row');
+        const price = card.querySelector('.item-unit-price');
+        const flag = card.querySelector('.price-edited-flag');
+        if (price && price.value.trim() !== '' && flag?.value === '1') {
+            updateLineTotal(row);
+            return;
+        }
+        const quantityInput = card.querySelector('.item-quantity');
+        const totalInput = card.querySelector('.shein-line-total-input');
+        if (!quantityInput || !totalInput) return;
+        const quantity = Math.max(1, Math.min(10000, parseInt(quantityInput.value, 10) || 1));
         const previous = oldQuantity || Math.max(1, parseInt(quantityInput.dataset.previousQuantity, 10) || quantity);
         const unitYer = (parseFloat(totalInput.value) || 0) / Math.max(1, previous);
         const lineYer = Math.round(unitYer * quantity * 100) / 100;
         totalInput.value = lineYer.toFixed(2);
         quantityInput.dataset.previousQuantity = String(quantity);
-        display.textContent = `${lineYer.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})} YER`;
+        const display = card.querySelector('[data-line-yer]');
+        if (display) display.textContent = `${lineYer.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})} YER`;
+        updateAllTotals();
     };
     itemsContainer?.addEventListener('click', event => {
         const button = event.target.closest('.shein-edit-quantity-step');
@@ -1160,11 +1188,25 @@ document.addEventListener('DOMContentLoaded', () => {
         updateSheinLineTotal(card, oldQuantity);
     });
     itemsContainer?.addEventListener('change', event => {
-        if (!event.target.matches('.shein-cart-card .item-quantity')) return;
-        updateSheinLineTotal(event.target.closest('.shein-cart-card'));
+        if (!event.target.matches('.item-quantity')) return;
+        const row = event.target.closest('.item-row');
+        if (row.querySelector('.shein-cart-card')) updateSheinLineTotal(row.querySelector('.shein-cart-card'));
+        else if (row.querySelector('.price-edited-flag')?.value === '1' && row.querySelector('.item-unit-price')?.value.trim() !== '') updateLineTotal(row);
+        else updateAllTotals();
     });
-
-    // No listeners on items — products never affect calculations
+    itemsContainer?.addEventListener('input', event => {
+        if (event.target.matches('.item-unit-price')) {
+            const row = event.target.closest('.item-row');
+            event.target.setCustomValidity('');
+            row?.querySelector('.price-edited-flag')?.setAttribute('value', '1');
+            if (row?.querySelector('.price-edited-flag')) row.querySelector('.price-edited-flag').value = '1';
+            updateLineTotal(row);
+        } else if (event.target.matches('.item-total')) updateAllTotals();
+    });
+    itemsContainer?.addEventListener('change', event => {
+        if (event.target.matches('.item-unit-price')) updateLineTotal(event.target.closest('.item-row'));
+        else if (event.target.matches('.item-total')) updateAllTotals();
+    });
 
     // Delegated listener for ALL damaged price changes (existing + dynamically added)
     document.getElementById('modification-table-body').addEventListener('input', (e) => {
@@ -1184,13 +1226,26 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('additional_discount_input').addEventListener('change',() => { if (!manualOverrideActive) updateAllTotals(); });
 
     // Sync hidden manual fields on submit so values are never zero
-    document.getElementById('editOrderForm').addEventListener('submit', function() {
+    document.getElementById('editOrderForm').addEventListener('submit', function(event) {
+        const invalidPrice = [...document.querySelectorAll('.price-edited-flag')].find(flag => {
+            if (flag.value !== '1') return false;
+            const input = flag.closest('.item-row')?.querySelector('.item-unit-price');
+            return !input || input.value.trim() === '' || !Number.isFinite(Number(input.value)) || Number(input.value) < 0;
+        });
+        if (invalidPrice) {
+            const priceInput = invalidPrice.closest('.item-row')?.querySelector('.item-unit-price');
+            if (priceInput) { priceInput.setCustomValidity('أدخل سعراً رقمياً غير سالب.'); priceInput.reportValidity(); }
+            event.preventDefault();
+            return;
+        }
         if (manualOverrideActive) syncHiddenManualFields();
     });
 });
 
 // DB values loaded from PHP — never recalculate from products
 const DB_SUBTOTAL           = <?php echo number_format($val_subtotal, 2, '.', ''); ?>;
+const PAID_AMOUNT           = <?php echo number_format((float)($order['paid_amount'] ?? 0), 2, '.', ''); ?>;
+const ORIGINAL_ITEM_TOTALS  = <?php echo json_encode(array_map(static fn($item) => ['id' => (int)$item['id'], 'total' => (float)($item['total_price'] ?? 0)], $original_items), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT); ?>;
 const DB_PRIMARY_DISCOUNT   = <?php echo number_format($val_primary_discount, 2, '.', ''); ?>;
 const DISCOUNT_IS_COUPON    = <?php echo $is_coupon_discount ? 'true' : 'false'; ?>;
 const DISCOUNT_TYPE         = '<?php echo htmlspecialchars($order['coupon_discount_type'] ?? 'automatic'); ?>';
@@ -1198,8 +1253,28 @@ const DISCOUNT_VALUE        = <?php echo floatval($is_coupon_discount ? $order['
 const DISCOUNT_MAX          = <?php echo floatval($order['coupon_max_discount_amount'] ?? 0); ?>;
 
 function updateAllTotals() {
-    // subtotal is always the DB value — products are never used in any calculation
-    const subtotal = DB_SUBTOTAL;
+    const originalById = new Map(ORIGINAL_ITEM_TOTALS.map(item => [Number(item.id), Number(item.total)]));
+    const postedById = new Map();
+    let subtotalDelta = 0;
+    document.querySelectorAll('#items-container .item-row').forEach(row => {
+        const total = Number(row.querySelector('.item-total')?.value || 0);
+        const id = Number(row.querySelector('input[name$="[id]"]')?.value || 0);
+        if (id > 0) postedById.set(id, total);
+        else subtotalDelta += total;
+    });
+    const transferred = new Set();
+    document.querySelectorAll('#modification-table-body .modification-row').forEach(row => {
+        const sourceId = Number(row.querySelector('input[name$="[source_item_id]"]')?.value || 0);
+        if (sourceId > 0 && originalById.has(sourceId)) {
+            transferred.add(sourceId);
+            subtotalDelta += Number(row.querySelector('input[name$="[source_line_total]"]')?.value || 0) - originalById.get(sourceId);
+        }
+    });
+    originalById.forEach((originalTotal, id) => {
+        if (postedById.has(id)) subtotalDelta += postedById.get(id) - originalTotal;
+        else if (!transferred.has(id)) subtotalDelta -= originalTotal;
+    });
+    const subtotal = Math.round((DB_SUBTOTAL + subtotalDelta) * 100) / 100;
     document.getElementById('subtotal_input').value = subtotal.toFixed(2);
 
     // Damaged total = sum of damaged inputs
@@ -1239,6 +1314,8 @@ function updateAllTotals() {
     document.getElementById('total_after_discount').value = totalAfterDeductions.toFixed(2);
     document.getElementById('tax_amount_display').value = taxAmount.toFixed(2);
     document.getElementById('final_total_display').value  = finalTotal.toFixed(2);
+    const remaining = document.getElementById('remaining_preview');
+    if (remaining) remaining.value = (finalTotal - PAID_AMOUNT).toFixed(2);
 }
 
 function addItem() {
@@ -1248,30 +1325,39 @@ function addItem() {
     newRow.innerHTML = `
         <td class="p-2">
             <input type="hidden" name="items[${itemIndex}][id]" value="0">
+            <input type="hidden" name="items[${itemIndex}][status]" value="available">
+            <input type="hidden" name="items[${itemIndex}][notes_hidden]" value="">
+            <input type="hidden" name="items[${itemIndex}][link_hidden]" value="">
+            <input type="hidden" name="items[${itemIndex}][price_edited]" value="0" class="price-edited-flag">
             <input type="text" name="items[${itemIndex}][name]" class="form-input text-sm" placeholder="اسم المنتج" required>
         </td>
         <td class="p-2"><input type="number" name="items[${itemIndex}][quantity]" value="1" min="1" class="form-input text-center item-quantity text-sm"></td>
-        <td class="p-2"><input type="number" name="items[${itemIndex}][total]" value="0.00" step="0.01" class="form-input text-center dir-ltr item-total text-sm"></td>
+        <td class="p-2"><input type="number" name="items[${itemIndex}][unit_price]" value="" min="0" step="0.01" placeholder="غير مسجل" class="form-input text-center dir-ltr item-unit-price item-unit-price-yer text-sm" data-price-currency="YER"></td>
+        <td class="p-2"><input type="number" name="items[${itemIndex}][total]" value="0.00" min="0" step="0.01" class="form-input text-center dir-ltr item-total text-sm"></td>
         <td class="p-2"><input type="text" name="items[${itemIndex}][sku]" class="form-input text-sm dir-ltr" placeholder="SKU" autocomplete="off" spellcheck="false"></td>
         <td class="p-2 text-center"><button type="button" class="btn-delete-row" onclick="removeItem(this)" title="حذف">&#10005;</button></td>
     `;
+    newRow.dataset.originalTotal = '0.00';
     container.appendChild(newRow);
     itemIndex++;
-    // No recalculation — products don't affect totals
+    updateAllTotals();
     updateItemsBadge();
 }
 
 function removeItem(button) {
-    if (document.querySelectorAll('.item-row').length > 1) {
-        button.closest('.item-row').remove();
-        // No recalculation — products don't affect totals
-        updateItemsBadge();
-    } else {
-        alert('يجب أن يحتوي الطلب على منتج واحد على الأقل.');
-    }
+    const row = button.closest('.item-row');
+    if (!row) return;
+    const name = row.querySelector('input[name$="[name]"], textarea[name$="[name]"]')?.value.trim() || 'منتج';
+    const total = Number(row.querySelector('.item-total')?.value || 0);
+    const sourceId = Number(row.querySelector('input[name$="[id]"]')?.value || 0);
+    const original = Number(row.dataset.originalTotal || 0);
+    addModificationRow({name, amount: total, sourceId, sourceTotal: total, sourceOriginal: original});
+    row.remove();
+    updateItemsBadge();
+    updateAllTotals();
 }
 
-function addModificationRow() {
+function addModificationRow(source = null) {
     const tbody = document.getElementById('modification-table-body');
     document.getElementById('no-damaged-row')?.remove();
     const newRow = document.createElement('tr');
@@ -1279,16 +1365,18 @@ function addModificationRow() {
     newRow.innerHTML = `
         <td class="p-2">
             <input type="hidden" name="damaged_items[${modificationIndex}][id]" value="0">
-            <input type="text" name="damaged_items[${modificationIndex}][name]" class="form-input text-sm" placeholder="اسم المنتج" required>
+            <input type="hidden" name="damaged_items[${modificationIndex}][source_item_id]" value="${source?.sourceId || 0}">
+            <input type="hidden" name="damaged_items[${modificationIndex}][source_line_total]" value="${Number(source?.sourceTotal || 0).toFixed(2)}">
+            <input type="hidden" name="damaged_items[${modificationIndex}][source_original_total]" value="${Number(source?.sourceOriginal || 0).toFixed(2)}">
+            <input type="text" name="damaged_items[${modificationIndex}][name]" value="${escapeHtml(source?.name || '')}" class="form-input text-sm" placeholder="اسم المنتج" required>
         </td>
         <td class="p-2">
             <select name="damaged_items[${modificationIndex}][reason]" class="form-input text-sm" required>
-                <option value="damaged">تالف</option>
-                <option value="expired">منتهي</option>
-                <option value="defective">مفقود</option>
+                ${source ? '<option value="damaged">تالف</option><option value="expired">منتهي</option>' : '<option value="damaged">تالف</option><option value="expired">منتهي</option><option value="defective">مفقود</option>'}
             </select>
         </td>
-        <td class="p-2"><input type="number" name="damaged_items[${modificationIndex}][price]" value="0.00" step="0.01" min="0" class="form-input text-center dir-ltr damaged-price text-sm" required></td>
+        <td class="p-2"><input type="number" name="damaged_items[${modificationIndex}][price]" value="${Number(source?.amount || 0).toFixed(2)}" step="0.01" min="0" class="form-input text-center dir-ltr damaged-price text-sm" required></td>
+        <td class="p-2"><input type="text" name="damaged_items[${modificationIndex}][notes]" class="form-input text-sm" placeholder="ملاحظة اختيارية"></td>
         <td class="p-2 text-center"><button type="button" class="btn-delete-row" onclick="removeModificationRow(this)" title="حذف">&#10005;</button></td>
     `;
     tbody.appendChild(newRow);
@@ -1301,31 +1389,11 @@ function removeModificationRow(button) {
     button.closest('.modification-row').remove();
     if (document.querySelectorAll('.modification-row').length === 0) {
         document.getElementById('modification-table-body').innerHTML =
-            `<tr id="no-damaged-row"><td colspan="4" class="py-8 text-center text-gray-500 text-sm">لا توجد منتجات تالفة مضافة.</td></tr>`;
+            `<tr id="no-damaged-row"><td colspan="5" class="py-8 text-center text-gray-500 text-sm">لا توجد منتجات تالفة مضافة.</td></tr>`;
     }
     if (!manualOverrideActive) updateAllTotals();
 }
 
-function previewNewImages(input) {
-    const container = document.getElementById('newImagePreview');
-    container.innerHTML = '';
-    if (input.files && input.files.length > 0) {
-        container.classList.remove('hidden');
-        Array.from(input.files).forEach(file => {
-            if (!file.type.startsWith('image/')) return;
-            const reader = new FileReader();
-            reader.onload = e => {
-                const div = document.createElement('div');
-                div.className = 'relative group bg-gray-100 rounded-lg overflow-hidden h-24 border border-green-300';
-                div.innerHTML = `<img src="${e.target.result}" class="w-full h-full object-cover">`;
-                container.appendChild(div);
-            };
-            reader.readAsDataURL(file);
-        });
-    } else {
-        container.classList.add('hidden');
-    }
-}
 </script>
 
 <?php include '../../includes/footer.php'; ?>

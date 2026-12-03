@@ -125,7 +125,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     $cart_import_entry = $cart_import_token !== '' ? yaman_shein_get_import($cart_import_token, 'admin', (int)$_SESSION['user_id']) : null;
     $cart_import = is_array($cart_import_entry['cart'] ?? null) ? $cart_import_entry['cart'] : null;
     $submittedCartItems = is_array($items) && isset($items[0]) && is_array($items[0]) ? $items[0] : [];
-    $requestedSheinLineCount = max(0, (int)($submittedCartItems['item_count'] ?? 0));
+    $requestedSheinLineCount = max(0, (int)($_POST['shein_requested_line_count'] ?? $submittedCartItems['item_count'] ?? 0));
     $submittedSheinItems = is_array($shein_items) ? $shein_items : [];
     $sheinAppTotalSar = null;
     $sheinAppTotalYer = null;
@@ -145,7 +145,11 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     if ($cart_import) {
         try {
             $savedTotals = yaman_shein_recalculate_items(
-                is_array($cart_import['items'] ?? null) ? $cart_import['items'] : [],
+                yaman_shein_append_manual_rows(
+                    is_array($cart_import['items'] ?? null) ? $cart_import['items'] : [],
+                    $submittedSheinItems,
+                    (float)($cart_import['exchange_rate_sar_yer'] ?? 0)
+                ),
                 (float)($cart_import['exchange_rate_sar_yer'] ?? 0),
                 $submittedSheinItems
             );
@@ -959,7 +963,7 @@ include '../../includes/header.php';
                         </h3>
 
                         <div class="grid grid-cols-1 gap-4">
-                            <?php $sheinImportEndpoint = 'ajax/fetch_shein_cart.php'; $sheinImportUrlName = 'items[0][product_link]'; $sheinManualFieldsSelector = '#adminManualFields'; include '../../includes/shein_cart_import_form.php'; ?>
+                            <?php $sheinImportEndpoint = 'ajax/fetch_shein_cart.php'; $sheinImportUrlName = 'items[0][product_link]'; $sheinManualFieldsSelector = '#adminManualFields'; $sheinAllowManualRows = true; include '../../includes/shein_cart_import_form.php'; ?>
 
                             <div>
                                 <label class="block text-sm font-medium text-gray-700 mb-2">رابط إضافي</label>
