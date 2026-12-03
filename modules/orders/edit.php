@@ -172,7 +172,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                 $seenImportKeys[$key] = true;
                 $quantity = max(1, (int)($product['quantity'] ?? 1));
                 $posted_items[] = [
-                    'id' => 0, 'name' => (string)($product['title'] ?? $product['name'] ?? ''), 'quantity' => $quantity,
+                    'id' => 0, 'name' => mb_substr((string)($product['title'] ?? $product['name'] ?? ''), 0, 255, 'UTF-8'), 'quantity' => $quantity,
                     'unit_price_sar' => number_format((float)($product['unit_price_sar'] ?? 0), 2, '.', ''),
                     'price_edited' => '1', 'total' => number_format((float)($product['line_total_yer'] ?? 0), 2, '.', ''),
                     'sku' => $sku, 'status' => 'available', 'notes' => '', 'link' => $link,
