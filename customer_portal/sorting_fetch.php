@@ -23,7 +23,7 @@ if (!$link) {
 
 if (!empty($body['fetch_error'])) {
     $message = mb_substr(trim((string)$body['fetch_error']), 0, 1000);
-    $fetchedAt = (new DateTimeImmutable('now', new DateTimeZone('Africa/Cairo')))->format('Y-m-d H:i:s');
+    $fetchedAt = (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format('Y-m-d H:i:s');
     $stmt = $db->prepare(
         "UPDATE delegate_customer_links
          SET last_fetched_at = ?, fetch_status = 'error', fetch_message = ? WHERE id = ?"
@@ -57,7 +57,7 @@ try {
     }
     $normalized = yaman_shein_recalculate_items($products, $exchangeRate)['items'];
     $customerId = (int)$link['delegate_customer_id'];
-    $fetchedAt = (new DateTimeImmutable('now', new DateTimeZone('Africa/Cairo')))->format('Y-m-d H:i:s');
+    $fetchedAt = (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format('Y-m-d H:i:s');
 
     $db->beginTransaction();
     $existingStmt = $db->prepare(
@@ -159,11 +159,11 @@ try {
         'message' => 'تم جلب البيانات بنجاح',
         'item_count' => $totalQuantity,
         'counts' => yaman_delegate_counts($db, $customerId),
-        'last_fetched_at' => $fetchedAt,
+        'last_fetched_at' => yaman_delegate_cairo_datetime($fetchedAt),
     ]);
 } catch (Throwable $e) {
     if ($db->inTransaction()) $db->rollBack();
-    $fetchedAt = (new DateTimeImmutable('now', new DateTimeZone('Africa/Cairo')))->format('Y-m-d H:i:s');
+    $fetchedAt = (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format('Y-m-d H:i:s');
     $stmt = $db->prepare(
         "UPDATE delegate_customer_links
          SET last_fetched_at = ?, fetch_status = 'error', fetch_message = ? WHERE id = ?"

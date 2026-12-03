@@ -39,6 +39,28 @@ function yaman_delegate_counts(PDO $db, int $customerId): array
     return ['total' => $total, 'sorted' => $sorted, 'remaining' => max(0, $total - $sorted)];
 }
 
+function yaman_delegate_cairo_datetime(?string $stored, ?string $updatedAt = null): string
+{
+    if ($stored === null || trim($stored) === '') return '';
+    try {
+        $utc = new DateTimeZone('UTC');
+        $cairo = new DateTimeZone('Africa/Cairo');
+        $timestamp = new DateTimeImmutable($stored, $utc);
+        if ($updatedAt !== null && trim($updatedAt) !== '') {
+            // Older deployed code wrote Cairo wall time while MySQL updated_at
+            // remained UTC. Detect those mixed-era rows without shifting them twice.
+            $updated = new DateTimeImmutable($updatedAt, $utc);
+            $storedAheadOfUpdate = $timestamp->getTimestamp() - $updated->getTimestamp();
+            if ($storedAheadOfUpdate > 1800 && $storedAheadOfUpdate < 50400) {
+                return $timestamp->format('Y-m-d H:i');
+            }
+        }
+        return $timestamp->setTimezone($cairo)->format('Y-m-d H:i');
+    } catch (Throwable $e) {
+        return '';
+    }
+}
+
 function yaman_delegate_json(array $data, int $status = 200): never
 {
     http_response_code($status); header('Content-Type: application/json; charset=utf-8');

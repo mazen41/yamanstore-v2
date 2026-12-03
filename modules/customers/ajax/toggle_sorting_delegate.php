@@ -31,7 +31,7 @@ if (!in_array($state, [0, 1], true)) {
 
 try {
     if (($body['action'] ?? '') === 'bulk') {
-        $stmt = $db->prepare('UPDATE customers SET is_sorting_delegate = ? WHERE is_sorting_delegate <> ?');
+        $stmt = $db->prepare('UPDATE customers SET is_sorting_delegate = ?, updated_at = updated_at WHERE is_sorting_delegate <> ?');
         $stmt->execute([$state, $state]);
         $changed = $stmt->rowCount();
         $message = $state === 1
@@ -45,7 +45,7 @@ try {
         respond(['success' => false, 'message' => 'العميل المحدد غير صالح'], 422);
     }
     $stmt = $db->prepare(
-        'UPDATE customers SET is_sorting_delegate = ? WHERE id = ? AND is_sorting_delegate <> ?'
+        'UPDATE customers SET is_sorting_delegate = ?, updated_at = updated_at WHERE id = ? AND is_sorting_delegate <> ?'
     );
     $stmt->execute([$state, $customerId, $state]);
     $changed = $stmt->rowCount();
