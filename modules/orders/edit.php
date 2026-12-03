@@ -142,6 +142,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
     } else {
         try {
             $db->beginTransaction();
+            $posted_damaged_items = yaman_normalize_order_edit_damaged_items($posted_damaged_items);
 
             // Refresh the settlement fields under a row lock so a payment posted
             // at the same time cannot leave the new customer credit understated.
@@ -271,7 +272,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                     throw new Exception('الإجمالي النهائي اليدوي لا يطابق الإجمالي بعد الضريبة.');
                 }
 
-                $total_discount_for_journal = $calculated_discount + $additional_discount;
+                $total_discount_for_journal = yaman_order_edit_journal_discount_total($calculated_discount, $additional_discount, $damaged_total);
             }
 
             if (!is_finite($shipping_cost) || $shipping_cost < 0 || !is_finite($additional_discount) || $additional_discount < 0 || $total_amount < -0.009 || $final_amount < -0.009) {
@@ -397,13 +398,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
             }
 
             // --- 5. Update Damaged Items ---
-            $db->prepare("DELETE FROM order_damaged_items WHERE order_id = ?")->execute([$order_id]);
-            if (!empty($posted_damaged_items)) {
-                $damaged_stmt = $db->prepare("INSERT INTO order_damaged_items (order_id, product_name, product_link, price, reason, notes) VALUES (?, ?, ?, ?, ?, ?)");
-                foreach ($posted_damaged_items as $damaged) {
-                    $damaged_stmt->execute([$order_id, $damaged['name'], $damaged['link'] ?? '', floatval($damaged['price']), $damaged['reason'], $damaged['notes'] ?? '']);
-                }
-            }
+            yaman_replace_order_edit_damaged_items($db, $order_id, $posted_damaged_items);
 
             // --- 6. Handle Image Uploads ---
             if (isset($_FILES['order_images']) && !empty($_FILES['order_images']['name'][0])) {
@@ -601,9 +596,10 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
             header('Location: view.php?id=' . $order_id);
             exit();
 
-        } catch (PDOException $e) {
-            $db->rollBack();
-            $error_message = 'حدث خطأ أثناء تحديث الطلب: ' . $e->getMessage();
+        } catch (Throwable $e) {
+            if ($db->inTransaction()) $db->rollBack();
+            error_log('Unable to update order ' . $order_id . ': ' . $e->getMessage());
+            $error_message = 'حدث خطأ أثناء تحديث الطلب. لم يتم حفظ أي تغييرات.';
         }
     }
 }
