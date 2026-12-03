@@ -126,7 +126,8 @@
             item.unit_price_yer = Math.round((unitSar * rate + Number.EPSILON) * 100) / 100;
             const lineSar = Math.round((unitSar * qty + Number.EPSILON) * 100) / 100;
             const lineYer = Math.round((item.unit_price_yer * qty + Number.EPSILON) * 100) / 100;
-            quantity += qty;
+            const hasManualProduct = String(item.name || '').trim() !== '' || String(item.sku || '').trim() !== '' || unitSar > 0;
+            if (hasManualProduct) quantity += qty;
             totalSar += lineSar;
             totalYer += lineYer;
             originalSar += lineSar;

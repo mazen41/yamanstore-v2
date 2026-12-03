@@ -16,6 +16,14 @@ function yaman_order_edit_journal_discount_total(float $discount, float $additio
     return round($discount + $additionalDiscount + $damagedTotal, 2);
 }
 
+function yaman_order_edit_financial_figures_changed(array $before, array $after): bool
+{
+    foreach (['subtotal_amount', 'automatic_discount_percentage', 'automatic_discount_amount', 'discount_amount', 'total_amount', 'tax_amount', 'final_amount', 'shipping_cost', 'additional_discount'] as $field) {
+        if (abs((float)($before[$field] ?? 0) - (float)($after[$field] ?? 0)) > 0.009) return true;
+    }
+    return false;
+}
+
 function yaman_order_edit_calculate_line_total(mixed $unitPrice, int $quantity, string $currency = 'YER', float $sarYerRate = 1.0): float
 {
     if (!is_numeric($unitPrice) || !is_finite((float)$unitPrice) || (float)$unitPrice < 0 || $quantity < 1) {
@@ -95,14 +103,48 @@ function yaman_normalize_order_edit_damaged_items(mixed $postedItems): array
     return $normalized;
 }
 
+function yaman_preserve_unposted_order_edit_damaged_items(array $postedItems, array $existingRows): array
+{
+    $postedIds = [];
+    foreach ($postedItems as $item) {
+        $id = (int)($item['id'] ?? 0);
+        if ($id > 0) $postedIds[$id] = true;
+    }
+    foreach ($existingRows as $row) {
+        $id = (int)($row['id'] ?? 0);
+        if ($id < 1 || isset($postedIds[$id])) continue;
+        $postedItems[] = [
+            'id' => $id, 'name' => (string)($row['product_name'] ?? ''), 'link' => (string)($row['product_link'] ?? ''),
+            'price' => (float)($row['price'] ?? 0), 'reason' => (string)($row['reason'] ?? 'damaged'),
+            'notes' => (string)($row['notes'] ?? ''), 'source_item_id' => (int)($row['source_item_id'] ?? 0),
+            'source_line_total' => (float)($row['source_line_total'] ?? 0),
+            'source_original_total' => (float)($row['source_line_total'] ?? 0),
+        ];
+    }
+    return $postedItems;
+}
+
 function yaman_replace_order_edit_damaged_items(PDO $db, int $orderId, array $items): void
 {
     if ($orderId < 1) throw new InvalidArgumentException('رقم الطلب غير صالح.');
     $items = yaman_normalize_order_edit_damaged_items($items);
-    $db->prepare('DELETE FROM order_damaged_items WHERE order_id = ?')->execute([$orderId]);
+    $existingStmt = $db->prepare('SELECT id, product_name, product_link, price, reason, notes, source_item_id, source_line_total FROM order_damaged_items WHERE order_id = ? FOR UPDATE');
+    $existingStmt->execute([$orderId]);
+    $existingRows = $existingStmt->fetchAll(PDO::FETCH_ASSOC);
+    $existingById = [];
+    foreach ($existingRows as $existing) $existingById[(int)$existing['id']] = $existing;
+    foreach ($items as $item) {
+        $id = (int)$item['id'];
+        if ($id > 0 && !isset($existingById[$id])) throw new InvalidArgumentException('سطر التالف لا يتبع هذا الطلب. أعد تحميل الصفحة.');
+    }
     if (!$items) return;
+    $update = $db->prepare('UPDATE order_damaged_items SET product_name = ?, product_link = ?, price = ?, reason = ?, notes = ?, source_item_id = ?, source_line_total = ? WHERE id = ? AND order_id = ?');
     $insert = $db->prepare('INSERT INTO order_damaged_items (order_id, product_name, product_link, price, reason, notes, source_item_id, source_line_total) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
     foreach ($items as $item) {
-        $insert->execute([$orderId, $item['name'], $item['link'], $item['price'], $item['reason'], $item['notes'], $item['source_item_id'], $item['source_line_total']]);
+        if ((int)$item['id'] > 0) {
+            $update->execute([$item['name'], $item['link'], $item['price'], $item['reason'], $item['notes'], $item['source_item_id'], $item['source_line_total'], $item['id'], $orderId]);
+        } else {
+            $insert->execute([$orderId, $item['name'], $item['link'], $item['price'], $item['reason'], $item['notes'], $item['source_item_id'], $item['source_line_total']]);
+        }
     }
 }

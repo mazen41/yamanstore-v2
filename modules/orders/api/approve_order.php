@@ -304,7 +304,7 @@ try {
         INSERT INTO order_items (
             order_id, product_name, shein_sku, shein_image_url, shein_color, shein_size,
             shein_details, shein_store_name, shein_short_note, unit_price_sar, shein_imported_unit_price_sar, shein_original_unit_price_sar, quantity, unit_price, total_price, notes, product_link, product_status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'available')
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'available')
     ");
 
     foreach ($final_data['items'] as $key => $item_data) {

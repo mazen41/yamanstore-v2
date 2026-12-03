@@ -226,14 +226,19 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
         try {
             $db->beginTransaction();
             $posted_damaged_items = yaman_normalize_order_edit_damaged_items($posted_damaged_items);
+            $posted_damaged_items = yaman_preserve_unposted_order_edit_damaged_items($posted_damaged_items, $original_damaged_items);
 
             // Refresh the settlement fields under a row lock so a payment posted
             // at the same time cannot leave the new customer credit understated.
-            $settlement_stmt = $db->prepare('SELECT customer_id, paid_amount FROM customer_orders WHERE id = ? FOR UPDATE');
+            $settlement_stmt = $db->prepare('SELECT customer_id, paid_amount, updated_at FROM customer_orders WHERE id = ? FOR UPDATE');
             $settlement_stmt->execute([$order_id]);
             $settlement = $settlement_stmt->fetch(PDO::FETCH_ASSOC);
             if (!$settlement) {
                 throw new Exception('الطلب غير موجود.');
+            }
+            $submittedUpdatedAt = trim((string)($_POST['order_updated_at'] ?? ''));
+            if ($submittedUpdatedAt === '' || $submittedUpdatedAt !== (string)$settlement['updated_at']) {
+                throw new RuntimeException('STALE_ORDER_EDIT');
             }
             $order['customer_id'] = $settlement['customer_id'];
             $order['paid_amount'] = $settlement['paid_amount'];
@@ -394,6 +399,18 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                 }
             }
 
+            $financial_figures_changed = yaman_order_edit_financial_figures_changed($order, [
+                'subtotal_amount' => $subtotal_amount,
+                'automatic_discount_percentage' => $discount_percentage_for_calculation,
+                'automatic_discount_amount' => $final_automatic_discount_amount,
+                'discount_amount' => $calculated_discount,
+                'total_amount' => $total_amount,
+                'tax_amount' => $tax_amount,
+                'final_amount' => $final_amount,
+                'shipping_cost' => $shipping_cost,
+                'additional_discount' => $additional_discount,
+            ]);
+
             $paid_amount = (float)($order['paid_amount'] ?? 0);
             $customer_credit = round(max(0, $paid_amount - $final_amount), 2);
             if ($customer_credit > 0.009) {
@@ -523,7 +540,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
             yaman_replace_order_edit_damaged_items($db, $order_id, $posted_damaged_items);
 
             // --- 6. Accounting (reverse the prior entry, then post the replacement) ---
-            {
+            if ($financial_figures_changed) {
                 try {
                     reverse_latest_journal_entry_by_source(
                         $db,
@@ -690,7 +707,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
         } catch (Throwable $e) {
             if ($db->inTransaction()) $db->rollBack();
             error_log('Unable to update order ' . $order_id . ': ' . $e->getMessage());
-            $error_message = 'حدث خطأ أثناء تحديث الطلب. لم يتم حفظ أي تغييرات.';
+            $error_message = $e instanceof RuntimeException && $e->getMessage() === 'STALE_ORDER_EDIT'
+                ? 'تم تعديل هذا الطلب في تبويب آخر. أعد تحميل الصفحة قبل حفظ تغييراتك.'
+                : 'حدث خطأ أثناء تحديث الطلب. لم يتم حفظ أي تغييرات.';
         }
     }
 }
@@ -749,6 +768,15 @@ include '../../includes/header.php';
     .money-input-group .currency { position: absolute; left: 0.75rem; top: 50%; transform: translateY(-50%); color: #9ca3af; font-size: 0.85rem; pointer-events: none; }
     .btn-delete-row { background-color: #fee2e2; color: #dc2626; border: 1px solid #fca5a5; border-radius: 0.375rem; padding: 0.3rem 0.65rem; font-size: 0.85rem; font-weight: 700; cursor: pointer; line-height: 1; transition: background .15s; }
     .btn-delete-row:hover { background-color: #dc2626; color: #fff; border-color: #dc2626; }
+    @media (max-width: 640px) {
+        .damaged-items-table thead { display: none; }
+        .damaged-items-table, .damaged-items-table tbody { display: block; width: 100%; min-width: 0; }
+        .damaged-items-table .modification-row { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; border: 1px solid #e5e7eb; border-radius: .75rem; margin-bottom: .75rem; overflow: hidden; }
+        .damaged-items-table .modification-row td { display: grid; grid-template-columns: 7rem minmax(0, 1fr); align-items: center; gap: .5rem; width: 100%; min-width: 0; padding: .65rem; text-align: right; }
+        .damaged-items-table .modification-row td::before { content: attr(data-label); font-size: .8rem; font-weight: 700; color: #4b5563; }
+        .damaged-items-table .modification-row td input, .damaged-items-table .modification-row td select { min-width: 0; width: 100%; }
+        .damaged-items-table .modification-row td:last-child { display: flex; justify-content: space-between; }
+    }
 </style>
 
 <div class="min-h-screen bg-gray-50 py-8" dir="rtl">
@@ -758,11 +786,15 @@ include '../../includes/header.php';
             <div class="bg-red-100 border-r-4 border-red-500 text-red-700 p-4 mb-4 rounded shadow-sm">
                 <p class="font-bold">خطأ!</p>
                 <p><?php echo htmlspecialchars($error_message); ?></p>
+                <?php if (str_contains($error_message, 'أعد تحميل الصفحة')): ?>
+                    <a class="inline-flex mt-2 underline font-semibold" href="edit.php?id=<?php echo $order_id; ?>">إعادة تحميل الصفحة</a>
+                <?php endif; ?>
             </div>
         <?php endif; ?>
 
         <form method="POST" id="editOrderForm">
             <?php echo yaman_csrf_field(); ?>
+            <input type="hidden" name="order_updated_at" value="<?php echo htmlspecialchars((string)($order['updated_at'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>">
             <?php $sheinImportEndpoint = 'ajax/fetch_shein_cart.php'; $sheinOrderLinkSelector = '#order_link'; $sheinAllowManualRows = true; include '../../includes/shein_cart_import_form.php'; ?>
             <?php if ($isSheinImportedOrder && (float)($order['shein_exchange_rate_sar_yer'] ?? 0) > 0): ?>
                 <div class="mb-5 rounded-lg border border-purple-200 bg-purple-50 p-3 text-sm text-purple-900">
@@ -920,7 +952,7 @@ include '../../includes/header.php';
                             <button type="button" class="btn btn-danger text-sm" onclick="addModificationRow()">+ إضافة منتج تالف</button>
                         </div>
                         <div class="p-4 overflow-x-auto">
-                            <table class="w-full min-w-[600px]">
+                            <table class="damaged-items-table w-full min-w-[600px]">
                                 <thead class="border-b bg-gray-50">
                                     <tr class="text-sm text-gray-600">
                                         <th class="py-2 text-right px-2">المنتج</th>
@@ -936,26 +968,26 @@ include '../../includes/header.php';
                                     <?php else: ?>
                                         <?php foreach ($original_damaged_items as $index => $item): ?>
                                         <tr class="modification-row border-b last:border-0">
-                                            <td class="p-2">
+                                            <td class="p-2" data-label="المنتج">
                                                 <input type="hidden" name="damaged_items[<?php echo $index; ?>][id]" value="<?php echo $item['id']; ?>">
                                                 <input type="hidden" name="damaged_items[<?php echo $index; ?>][source_item_id]" value="<?php echo (int)($item['source_item_id'] ?? 0); ?>">
                                                 <input type="hidden" name="damaged_items[<?php echo $index; ?>][source_line_total]" value="<?php echo number_format((float)($item['source_line_total'] ?? 0), 2, '.', ''); ?>">
                                                 <input type="hidden" name="damaged_items[<?php echo $index; ?>][source_original_total]" value="<?php echo number_format((float)($item['source_line_total'] ?? 0), 2, '.', ''); ?>">
                                                 <input type="text" name="damaged_items[<?php echo $index; ?>][name]" value="<?php echo htmlspecialchars($item['product_name']); ?>" class="form-input text-sm" required>
                                             </td>
-                                            <td class="p-2">
+                                            <td class="p-2" data-label="السبب">
                                                 <select name="damaged_items[<?php echo $index; ?>][reason]" class="form-input text-sm" required>
                                                     <option value="damaged"   <?php echo $item['reason'] == 'damaged'   ? 'selected' : ''; ?>>تالف</option>
                                                     <option value="expired"   <?php echo $item['reason'] == 'expired'   ? 'selected' : ''; ?>>منتهي</option>
                                                     <?php if (empty($item['source_item_id'])): ?><option value="defective" <?php echo $item['reason'] == 'defective' ? 'selected' : ''; ?>>مفقود</option><?php endif; ?>
                                                 </select>
                                             </td>
-                                            <td class="p-2">
+                                            <td class="p-2" data-label="القيمة المخصومة">
                                                 <input type="number" name="damaged_items[<?php echo $index; ?>][price]" value="<?php echo number_format(floatval($item['price']), 2, '.', ''); ?>" step="0.01" min="0" class="form-input text-center dir-ltr damaged-price text-sm" required>
                                             </td>
-                                            <td class="p-2"><input type="text" name="damaged_items[<?php echo $index; ?>][notes]" value="<?php echo htmlspecialchars((string)($item['notes'] ?? '')); ?>" class="form-input text-sm" placeholder="ملاحظة اختيارية"></td>
-                                            <td class="p-2 text-center">
-                                                <button type="button" class="btn-delete-row" onclick="removeModificationRow(this)" title="حذف">&#10005;</button>
+                                            <td class="p-2" data-label="ملاحظة"><input type="text" name="damaged_items[<?php echo $index; ?>][notes]" value="<?php echo htmlspecialchars((string)($item['notes'] ?? '')); ?>" class="form-input text-sm" placeholder="ملاحظة اختيارية"></td>
+                                            <td class="p-2 text-center" data-label="حذف">
+                                                <button type="button" class="btn-delete-row" onclick="removeModificationRow(this)" title="حذف" disabled aria-label="لا يمكن حذف سجل محفوظ">&#10005;</button>
                                             </td>
                                         </tr>
                                         <?php endforeach; ?>
@@ -1471,21 +1503,21 @@ function addModificationRow(source = null) {
     const newRow = document.createElement('tr');
     newRow.className = 'modification-row border-b last:border-0';
     newRow.innerHTML = `
-        <td class="p-2">
+        <td class="p-2" data-label="المنتج">
             <input type="hidden" name="damaged_items[${modificationIndex}][id]" value="0">
             <input type="hidden" name="damaged_items[${modificationIndex}][source_item_id]" value="${source?.sourceId || 0}">
             <input type="hidden" name="damaged_items[${modificationIndex}][source_line_total]" value="${Number(source?.sourceTotal || 0).toFixed(2)}">
             <input type="hidden" name="damaged_items[${modificationIndex}][source_original_total]" value="${Number(source?.sourceOriginal || 0).toFixed(2)}">
             <input type="text" name="damaged_items[${modificationIndex}][name]" value="${escapeHtml(source?.name || '')}" class="form-input text-sm" placeholder="اسم المنتج" required>
         </td>
-        <td class="p-2">
+        <td class="p-2" data-label="السبب">
             <select name="damaged_items[${modificationIndex}][reason]" class="form-input text-sm" required>
                 ${source ? '<option value="damaged">تالف</option><option value="expired">منتهي</option>' : '<option value="damaged">تالف</option><option value="expired">منتهي</option><option value="defective">مفقود</option>'}
             </select>
         </td>
-        <td class="p-2"><input type="number" name="damaged_items[${modificationIndex}][price]" value="${Number(source?.amount || 0).toFixed(2)}" step="0.01" min="0" class="form-input text-center dir-ltr damaged-price text-sm" required></td>
-        <td class="p-2"><input type="text" name="damaged_items[${modificationIndex}][notes]" class="form-input text-sm" placeholder="ملاحظة اختيارية"></td>
-        <td class="p-2 text-center"><button type="button" class="btn-delete-row" onclick="removeModificationRow(this)" title="حذف">&#10005;</button></td>
+        <td class="p-2" data-label="القيمة المخصومة"><input type="number" name="damaged_items[${modificationIndex}][price]" value="${Number(source?.amount || 0).toFixed(2)}" step="0.01" min="0" class="form-input text-center dir-ltr damaged-price text-sm" required></td>
+        <td class="p-2" data-label="ملاحظة"><input type="text" name="damaged_items[${modificationIndex}][notes]" class="form-input text-sm" placeholder="ملاحظة اختيارية"></td>
+        <td class="p-2 text-center" data-label="حذف"><button type="button" class="btn-delete-row" onclick="removeModificationRow(this)" title="حذف">&#10005;</button></td>
     `;
     tbody.appendChild(newRow);
     modificationIndex++;
