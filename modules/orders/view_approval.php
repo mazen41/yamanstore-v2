@@ -427,7 +427,7 @@ include '../../includes/header.php';
                                 <div class="rounded bg-amber-50 p-2 text-amber-950">
                                     <div class="font-semibold">SHEIN account discount / adjustment</div>
                                     <div><?php echo number_format((float)$approval['shein_account_discount_sar'], 2, '.', ','); ?> SAR · <?php echo number_format((float)$approval['shein_account_discount_yer'], 2, '.', ','); ?> YER</div>
-                                    <div>SHEIN app checkout total: <?php echo number_format((float)$approval['shein_app_checkout_total_sar'], 2, '.', ','); ?> SAR</div>
+                                    <div>SHEIN app checkout total: <?php echo number_format((float)$approval['shein_app_checkout_total_sar'], 2, '.', ','); ?> SAR<?php if (($approval['shein_app_checkout_total_yer'] ?? null) !== null): ?> · <?php echo number_format((float)$approval['shein_app_checkout_total_yer'], 2, '.', ','); ?> YER<?php endif; ?></div>
                                 </div>
                                 <?php endif; ?>
                                 <div class="flex justify-between text-red-500"><span>إجمالي الخصم:</span><span>-<span id="totalDiscountDisplay">0.00</span></span></div>

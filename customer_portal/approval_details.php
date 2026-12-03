@@ -331,7 +331,7 @@ function fmtDate($d) {
                 <div class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-950">
                     <div class="font-semibold">SHEIN account discount / adjustment</div>
                     <div><?= number_format((float)$approval['shein_account_discount_sar'], 2, '.', ',') ?> SAR · <?= number_format((float)$approval['shein_account_discount_yer'], 2, '.', ',') ?> YER</div>
-                    <div>SHEIN app checkout total: <?= number_format((float)$approval['shein_app_checkout_total_sar'], 2, '.', ',') ?> SAR</div>
+                    <div>SHEIN app checkout total: <?= number_format((float)$approval['shein_app_checkout_total_sar'], 2, '.', ',') ?> SAR<?php if (($approval['shein_app_checkout_total_yer'] ?? null) !== null): ?> · <?= number_format((float)$approval['shein_app_checkout_total_yer'], 2, '.', ',') ?> YER<?php endif; ?></div>
                 </div>
             <?php endif; ?>
 

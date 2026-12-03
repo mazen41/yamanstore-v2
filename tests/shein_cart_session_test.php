@@ -41,8 +41,16 @@ assert_shein_same(12600.00, $adjustment['effective_total_yer'], 'app total drive
 $automaticAdjustment = yaman_shein_app_total_adjustment(92.22, 12910.80, null, 140, true);
 assert_shein_same(92.22, $automaticAdjustment['app_total_sar'], 'automatic app total is prefilled with computed cart SAR');
 assert_shein_same(12910.80, $automaticAdjustment['effective_total_yer'], 'automatic app total preserves exact computed YER amount');
-assert_shein_same(92.22, yaman_shein_checkout_total_to_sar(92.22, 'SAR', 140), 'SAR checkout input normalizes unchanged');
-assert_shein_same(92.22, yaman_shein_checkout_total_to_sar(12910.80, 'YER', 140), 'YER checkout input converts at the imported rate');
+$sarPair = yaman_shein_checkout_total_pair(92.22, 12910.80, 92.22, 'SAR', 140);
+assert_shein_same(92.22, $sarPair['app_total_sar'], 'SAR input preserves SAR checkout value');
+assert_shein_same(12910.80, $sarPair['app_total_yer'], 'SAR input converts to YER at imported rate');
+$yerPair = yaman_shein_checkout_total_pair(92.22, 12910.80, 12910.81, 'YER', 140);
+assert_shein_same(12910.81, $yerPair['app_total_yer'], 'YER input remains exact after rounding to order currency');
+assert_shein_same(0.01, $yerPair['account_discount_yer'], 'YER override drives the saved order adjustment');
+assert_shein_same(0.01, round(yaman_calculate_order_totals($yerPair['effective_total_yer'], 0, 0, 0)['total'] - 12910.80, 2), 'YER override becomes the order/journal total');
+$blankPair = yaman_shein_checkout_total_pair(92.22, 12910.80, null, 'SAR', 140, true);
+assert_shein_same(92.22, $blankPair['app_total_sar'], 'blank checkout field falls back to computed SAR total');
+assert_shein_same(12910.80, $blankPair['app_total_yer'], 'blank checkout field falls back to computed YER total');
 $autoOrder = yaman_calculate_order_totals($automaticAdjustment['effective_total_yer'], 0, 0, 0);
 assert_shein_same(12910.80, $autoOrder['total'], 'automatic order total and journal receivable basis agree');
 $manualOrderAdjustment = yaman_shein_app_total_adjustment(100.00, 14000.00, 90.00, 140, false);

@@ -680,7 +680,7 @@ include '../../includes/header.php';
                     <strong>SHEIN account discount / adjustment:</strong>
                     <?php echo number_format((float)$order['shein_account_discount_sar'], 2, '.', ','); ?> SAR ·
                     <?php echo number_format((float)$order['shein_account_discount_yer'], 2, '.', ','); ?> YER
-                    <span class="block mt-1">SHEIN app checkout total: <?php echo number_format((float)$order['shein_app_checkout_total_sar'], 2, '.', ','); ?> SAR</span>
+                    <span class="block mt-1">SHEIN app checkout total: <?php echo number_format((float)$order['shein_app_checkout_total_sar'], 2, '.', ','); ?> SAR<?php if (($order['shein_app_checkout_total_yer'] ?? null) !== null): ?> · <?php echo number_format((float)$order['shein_app_checkout_total_yer'], 2, '.', ','); ?> YER<?php endif; ?></span>
                 </div>
             <?php endif; ?>
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">

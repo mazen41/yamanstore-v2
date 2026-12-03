@@ -80,24 +80,29 @@
             appTotalInput.value = totalSar.toFixed(2);
             appTotalYerInput.value = totalYer.toFixed(2);
         }
-        const appTotalSar = appTotalInput.value.trim() === '' ? null : Number(appTotalInput.value);
-        const appTotalYer = appTotalYerInput.value.trim() === '' ? null : Number(appTotalYerInput.value);
-        const appTotal = appTotalEditedCurrency.value === 'yer' && appTotalYer !== null
-            ? Math.round((appTotalYer / importedCart.exchange_rate_sar_yer + Number.EPSILON) * 100) / 100
-            : appTotalSar;
-        if (appTotal !== null && Number.isFinite(appTotal)) {
-            if (appTotalEditedCurrency.value === 'yer') appTotalInput.value = appTotal.toFixed(2);
-            else appTotalYerInput.value = (Math.round((appTotal * importedCart.exchange_rate_sar_yer + Number.EPSILON) * 100) / 100).toFixed(2);
+        const rawAppTotal = appTotalEditedCurrency.value === 'yer' ? appTotalYerInput.value.trim() : appTotalInput.value.trim();
+        const enteredAppTotal = rawAppTotal === '' ? null : Number(rawAppTotal);
+        let appTotalSar = totalSar;
+        let appTotalYer = totalYer;
+        if (appTotalManuallyEdited && enteredAppTotal !== null && Number.isFinite(enteredAppTotal) && enteredAppTotal >= 0) {
+            if (appTotalEditedCurrency.value === 'yer') {
+                appTotalYer = Math.round((enteredAppTotal + Number.EPSILON) * 100) / 100;
+                appTotalSar = Math.round((appTotalYer / importedCart.exchange_rate_sar_yer + Number.EPSILON) * 100) / 100;
+                appTotalInput.value = appTotalSar.toFixed(2);
+            } else {
+                appTotalSar = Math.round((enteredAppTotal + Number.EPSILON) * 100) / 100;
+                appTotalYer = Math.round((appTotalSar * importedCart.exchange_rate_sar_yer + Number.EPSILON) * 100) / 100;
+                appTotalYerInput.value = appTotalYer.toFixed(2);
+            }
         }
-        const hasAppTotal = appTotalManuallyEdited && appTotal !== null && Number.isFinite(appTotal) && appTotal >= 0;
-        const accountDiscountSar = hasAppTotal ? Math.round((appTotal - totalSar + Number.EPSILON) * 100) / 100 : 0;
-        const accountDiscountYer = hasAppTotal ? Math.round((accountDiscountSar * importedCart.exchange_rate_sar_yer + Number.EPSILON) * 100) / 100 : 0;
-        const effectiveTotalYer = hasAppTotal
-            ? Math.round((appTotal * importedCart.exchange_rate_sar_yer + Number.EPSILON) * 100) / 100
-            : totalYer;
-        importedCart.cart_total_sar = hasAppTotal ? appTotal : totalSar;
+        const hasAppTotal = appTotalManuallyEdited && enteredAppTotal !== null && Number.isFinite(enteredAppTotal) && enteredAppTotal >= 0;
+        const accountDiscountSar = hasAppTotal ? Math.round((appTotalSar - totalSar + Number.EPSILON) * 100) / 100 : 0;
+        const accountDiscountYer = hasAppTotal ? Math.round((appTotalYer - totalYer + Number.EPSILON) * 100) / 100 : 0;
+        const effectiveTotalYer = appTotalYer;
+        importedCart.cart_total_sar = appTotalSar;
         importedCart.cart_total_yer = effectiveTotalYer;
-        importedCart.shein_app_checkout_total_sar = hasAppTotal ? appTotal : totalSar;
+        importedCart.shein_app_checkout_total_sar = appTotalSar;
+        importedCart.shein_app_checkout_total_yer = appTotalYer;
         importedCart.shein_account_discount_sar = accountDiscountSar;
         importedCart.shein_account_discount_yer = accountDiscountYer;
         document.getElementById('sheinTotalSar').textContent = formatMoney(totalSar);
@@ -108,7 +113,7 @@
         document.getElementById('sheinAccountDiscountSar').textContent = hasAppTotal ? formatMoney(accountDiscountSar) : '—';
         document.getElementById('sheinAccountDiscountYer').textContent = hasAppTotal ? formatMoney(accountDiscountYer) : '—';
         document.getElementById('sheinEffectiveTotalYer').textContent = formatMoney(effectiveTotalYer);
-        priceDifferenceWarning.classList.toggle('hidden', !hasAppTotal || Math.abs(appTotal - totalSar) < 0.005);
+        priceDifferenceWarning.classList.toggle('hidden', !hasAppTotal || Math.abs(appTotalYer - totalYer) < 0.005);
         useComputedTotalButton.classList.toggle('hidden', !appTotalManuallyEdited);
         appTotalMode.value = appTotalManuallyEdited ? 'manual' : 'auto';
         const orderLinkSelector = panel.dataset.orderLinkSelector;

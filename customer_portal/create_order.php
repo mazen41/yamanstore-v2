@@ -200,6 +200,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     $sheinItems = [];
     $sheinExchangeRate = null;
     $sheinAppTotalSar = null;
+    $sheinAppTotalYer = null;
     $sheinAccountDiscountSar = null;
     $sheinAccountDiscountYer = null;
 
@@ -249,20 +250,18 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             if ($rawAppTotal !== '') {
                 if (!is_numeric($rawAppTotal) || !is_finite((float)$rawAppTotal) || (float)$rawAppTotal < 0) {
                     $errors[] = 'إجمالي تطبيق SHEIN يجب أن يكون مبلغًا صحيحًا غير سالب.';
-                } else {
-                    if ($manualAppTotal) {
-                        $sheinAppTotalSar = yaman_shein_checkout_total_to_sar((float)$rawAppTotal, strtoupper($editedAppCurrency), $sheinExchangeRate);
-                    }
                 }
             }
-            $appAdjustment = yaman_shein_app_total_adjustment(
+            $appAdjustment = yaman_shein_checkout_total_pair(
                 (float)$savedTotals['cart_total_sar'],
                 (float)$savedTotals['cart_total_yer'],
-                $sheinAppTotalSar,
+                $manualAppTotal ? (float)$rawAppTotal : null,
+                $editedAppCurrency === 'yer' ? 'YER' : 'SAR',
                 $sheinExchangeRate,
                 !$manualAppTotal
             );
             $sheinAppTotalSar = $appAdjustment['app_total_sar'];
+            $sheinAppTotalYer = $appAdjustment['app_total_yer'];
             $sheinAccountDiscountSar = $appAdjustment['account_discount_sar'];
             $sheinAccountDiscountYer = $appAdjustment['account_discount_yer'];
             $effectiveSheinTotalYer = $appAdjustment['effective_total_yer'];
@@ -370,8 +369,8 @@ $final_amount = $portalTotals['final_total'];
                     customer_id, customer_name, subtotal_amount, notes, 
                     coupon_code, coupon_discount_amount, paid_amount, payment_proof_path, currency, status,
                     automatic_discount_percentage, automatic_discount_amount, total_after_discounts, shein_exchange_rate_sar_yer,
-                    shein_app_checkout_total_sar, shein_account_discount_sar, shein_account_discount_yer
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)
+                    shein_app_checkout_total_sar, shein_app_checkout_total_yer, shein_account_discount_sar, shein_account_discount_yer
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)
             ");
             $stmt->execute([
                 $customer_id,
@@ -388,6 +387,7 @@ $final_amount = $portalTotals['final_total'];
                 $total_after_discounts,
                 $isSheinImport ? $sheinExchangeRate : null,
                 $isSheinImport ? $sheinAppTotalSar : null,
+                $isSheinImport ? $sheinAppTotalYer : null,
                 $isSheinImport ? $sheinAccountDiscountSar : null,
                 $isSheinImport ? $sheinAccountDiscountYer : null
             ]);

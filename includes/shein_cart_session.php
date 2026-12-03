@@ -155,13 +155,36 @@ function yaman_shein_app_total_adjustment(float $itemsSar, float $itemsYer, ?flo
     ];
 }
 
-/** Normalize either editable checkout currency to the SAR value stored by the legacy schema. */
-function yaman_shein_checkout_total_to_sar(float $amount, string $currency, float $exchangeRate): float
+function yaman_shein_checkout_total_pair(float $itemsSar, float $itemsYer, ?float $amount, string $currency, float $exchangeRate, bool $automatic = false): array
 {
-    if (!is_finite($amount) || $amount < 0 || !is_finite($exchangeRate) || $exchangeRate <= 0) {
-        throw new InvalidArgumentException('Invalid SHEIN checkout total');
+    if (!is_finite($itemsSar) || !is_finite($itemsYer) || !is_finite($exchangeRate) || $exchangeRate <= 0) {
+        throw new InvalidArgumentException('Invalid SHEIN checkout totals');
     }
-    if ($currency === 'SAR') return round($amount, 2);
-    if ($currency === 'YER') return round($amount / $exchangeRate, 2);
-    throw new InvalidArgumentException('Unsupported SHEIN checkout currency');
+    if ($amount === null) {
+        return [
+            'app_total_sar' => $automatic ? round($itemsSar, 2) : null,
+            'app_total_yer' => $automatic ? round($itemsYer, 2) : null,
+            'account_discount_sar' => $automatic ? 0.0 : null,
+            'account_discount_yer' => $automatic ? 0.0 : null,
+            'effective_total_yer' => round($itemsYer, 2),
+        ];
+    }
+    if (!is_finite($amount) || $amount < 0) throw new InvalidArgumentException('Invalid SHEIN checkout total');
+    $currency = strtoupper($currency);
+    if ($currency === 'SAR') {
+        $sar = round($amount, 2);
+        $yer = round($sar * $exchangeRate, 2);
+    } elseif ($currency === 'YER') {
+        $yer = round($amount, 2);
+        $sar = round($yer / $exchangeRate, 2);
+    } else {
+        throw new InvalidArgumentException('Unsupported SHEIN checkout currency');
+    }
+    return [
+        'app_total_sar' => $sar,
+        'app_total_yer' => $yer,
+        'account_discount_sar' => round($sar - $itemsSar, 2),
+        'account_discount_yer' => round($yer - $itemsYer, 2),
+        'effective_total_yer' => $yer,
+    ];
 }

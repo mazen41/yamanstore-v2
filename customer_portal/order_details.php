@@ -534,7 +534,7 @@ $remaining_amount = $final_amount - $paid_amount;
                         <div class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-950">
                             <div class="font-bold">خصم حساب SHEIN</div>
                             <div class="dir-ltr text-left"><?= number_format((float)$order['shein_account_discount_sar'], 2, '.', ',') ?> SAR · <?= number_format((float)$order['shein_account_discount_yer'], 2, '.', ',') ?> YER</div>
-                            <div class="mt-1 text-xs">إجمالي التطبيق: <?= number_format((float)$order['shein_app_checkout_total_sar'], 2, '.', ',') ?> SAR</div>
+                            <div class="mt-1 text-xs">إجمالي التطبيق: <?= number_format((float)$order['shein_app_checkout_total_sar'], 2, '.', ',') ?> SAR<?php if (($order['shein_app_checkout_total_yer'] ?? null) !== null): ?> · <?= number_format((float)$order['shein_app_checkout_total_yer'], 2, '.', ',') ?> YER<?php endif; ?></div>
                         </div>
                         <?php endif; ?>
 

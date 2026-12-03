@@ -107,7 +107,9 @@ try {
         }
         $subtotal_amount += (float)$item['total'];
     }
-    if (($approval['shein_app_checkout_total_sar'] ?? null) !== null) {
+    if (($approval['shein_app_checkout_total_yer'] ?? null) !== null) {
+        $subtotal_amount = round((float)$approval['shein_app_checkout_total_yer'], 2);
+    } elseif (($approval['shein_app_checkout_total_sar'] ?? null) !== null) {
         $subtotal_amount = round($subtotal_amount + (float)($approval['shein_account_discount_yer'] ?? 0), 2);
         if ($subtotal_amount < 0) throw new Exception('إجمالي سلة SHEIN بعد تسوية خصم الحساب غير صالح.');
     }
@@ -222,12 +224,12 @@ try {
             discount_type, discount_value, discount_amount, paid_amount, status, shipping_cost, expected_delivery_date, 
             notes, created_by, customer_type_id, customer_type_name, 
             automatic_discount_percentage, automatic_discount_amount, coupon_code, coupon_discount_amount, currency,
-            invoice_number, shein_exchange_rate_sar_yer, shein_app_checkout_total_sar,
+            invoice_number, shein_exchange_rate_sar_yer, shein_app_checkout_total_sar, shein_app_checkout_total_yer,
             shein_account_discount_sar, shein_account_discount_yer
         ) VALUES (
             :on, :cid, :sub_amt, :total_amt, :tax_amt, :final, :disc_type, :disc_val, :disc_amt, :paid, 'new', :ship, :exp_date,
             :notes, :uid, :ctid, :ctn, :adp, :ada, :cc, :cda, :curr,
-            :inv_num, :shein_exchange_rate, :shein_app_checkout_total_sar,
+            :inv_num, :shein_exchange_rate, :shein_app_checkout_total_sar, :shein_app_checkout_total_yer,
             :shein_account_discount_sar, :shein_account_discount_yer
         )
     ");
@@ -256,6 +258,7 @@ try {
         ':inv_num' => $invoice_number_for_order,
         ':shein_exchange_rate' => $approval['shein_exchange_rate_sar_yer'] ?? null,
         ':shein_app_checkout_total_sar' => $approval['shein_app_checkout_total_sar'] ?? null,
+        ':shein_app_checkout_total_yer' => $approval['shein_app_checkout_total_yer'] ?? null,
         ':shein_account_discount_sar' => $approval['shein_account_discount_sar'] ?? null,
         ':shein_account_discount_yer' => $approval['shein_account_discount_yer'] ?? null
     ]);

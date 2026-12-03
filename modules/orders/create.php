@@ -128,6 +128,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     $requestedSheinLineCount = max(0, (int)($submittedCartItems['item_count'] ?? 0));
     $submittedSheinItems = is_array($shein_items) ? $shein_items : [];
     $sheinAppTotalSar = null;
+    $sheinAppTotalYer = null;
     $sheinAccountDiscountSar = null;
     $sheinAccountDiscountYer = null;
     
@@ -162,20 +163,18 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         if ($rawAppTotal !== '') {
             if (!is_numeric($rawAppTotal) || !is_finite((float)$rawAppTotal) || (float)$rawAppTotal < 0) {
                 $errors[] = 'إجمالي تطبيق SHEIN يجب أن يكون مبلغًا صحيحًا غير سالب.';
-            } else {
-                if ($manualAppTotal) {
-                    $sheinAppTotalSar = yaman_shein_checkout_total_to_sar((float)$rawAppTotal, strtoupper($editedAppCurrency), (float)$cart_import['exchange_rate_sar_yer']);
-                }
             }
         }
-        $appAdjustment = yaman_shein_app_total_adjustment(
+        $appAdjustment = yaman_shein_checkout_total_pair(
             (float)$savedTotals['cart_total_sar'],
             (float)$savedTotals['cart_total_yer'],
-            $sheinAppTotalSar,
+            $manualAppTotal ? (float)$rawAppTotal : null,
+            $editedAppCurrency === 'yer' ? 'YER' : 'SAR',
             (float)$cart_import['exchange_rate_sar_yer'],
             !$manualAppTotal
         );
         $sheinAppTotalSar = $appAdjustment['app_total_sar'];
+        $sheinAppTotalYer = $appAdjustment['app_total_yer'];
         $sheinAccountDiscountSar = $appAdjustment['account_discount_sar'];
         $sheinAccountDiscountYer = $appAdjustment['account_discount_yer'];
         $effectiveSheinTotalYer = $appAdjustment['effective_total_yer'];
@@ -478,10 +477,10 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                     requires_approval, created_by, customer_type_id, customer_type_name,
                     customer_type_discount, automatic_discount_percentage, automatic_discount_amount,
                     coupon_id, coupon_code, currency, invoice_number, shein_exchange_rate_sar_yer
-                    , shein_app_checkout_total_sar, shein_account_discount_sar, shein_account_discount_yer
+                    , shein_app_checkout_total_sar, shein_app_checkout_total_yer, shein_account_discount_sar, shein_account_discount_yer
                 ) VALUES (
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new',
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                    " . implode(', ', array_fill(0, 10, '?')) . ", 'new',
+                    " . implode(', ', array_fill(0, 21, '?')) . "
                 )
             ");
 
@@ -514,6 +513,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 $final_invoice_number,
                 $cart_import ? (float)$cart_import['exchange_rate_sar_yer'] : null,
                 $cart_import ? $sheinAppTotalSar : null,
+                $cart_import ? $sheinAppTotalYer : null,
                 $cart_import ? $sheinAccountDiscountSar : null,
                 $cart_import ? $sheinAccountDiscountYer : null
             ]);
