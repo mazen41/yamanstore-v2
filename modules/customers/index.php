@@ -7,6 +7,7 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once '../../config/database.php';
+require_once '../../includes/csrf.php';
 
 // Initialize permissions
 $can_view = false;
@@ -524,13 +525,17 @@ include '../../includes/header.php';
                                 value="<?php echo htmlspecialchars($search); ?>"
                                 class="w-full px-3 py-2 border border-gray-300 rounded-lg">
                         </div>
-                        <div class="flex items-end gap-2" style="padding-bottom: 2px;">
+                        <div class="flex items-end gap-2 flex-wrap" style="padding-bottom: 2px;">
                             <button type="submit"
                                 class="w-full px-4 py-2 bg-gray-600 text-white rounded-lg hover:bg-gray-700"><i
                                     class="fas fa-search ml-1"></i>بحث</button>
                             <a href="index.php"
                                 class="w-full text-center px-4 py-2 bg-gray-300 text-gray-800 rounded-lg hover:bg-gray-400"><i
                                     class="fas fa-times ml-1"></i>إلغاء</a>
+                            <?php if ($can_edit): ?>
+                                <button type="button" id="enableDelegateSortingAll" class="whitespace-nowrap px-3 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700">تفعيل الفرز للكل</button>
+                                <button type="button" id="disableDelegateSortingAll" class="whitespace-nowrap px-3 py-2 bg-gray-500 text-white rounded-lg hover:bg-gray-600">تعطيل الفرز للكل</button>
+                            <?php endif; ?>
                         </div>
                     </div>
                 </div>
@@ -636,6 +641,9 @@ include '../../includes/header.php';
                     </div>
                 </div>
             </form>
+            <?php if ($can_edit): ?>
+                <input type="hidden" id="delegateSortingCsrf" value="<?php echo htmlspecialchars(yaman_csrf_token(), ENT_QUOTES, 'UTF-8'); ?>">
+            <?php endif; ?>
         </div>
 
         <?php if (isset($success_message)): ?>
@@ -646,6 +654,7 @@ include '../../includes/header.php';
             <div class="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded-lg mb-6"><i
                     class="fas fa-exclamation-circle ml-2"></i><?php echo $error_message; ?></div>
         <?php endif; ?>
+        <div id="delegateSortingNotice" class="hidden fixed top-5 left-5 z-[100] rounded-lg px-4 py-3 shadow-lg" role="status" aria-live="polite"></div>
 
         <!-- Customers Table -->
         <div class="bg-white shadow rounded-lg overflow-hidden">
@@ -705,19 +714,20 @@ include '../../includes/header.php';
                             <th
                                 class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">
                                 العمليات</th>
+                            <th class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">فرز المندوب</th>
                         </tr>
                     </thead>
                     <tbody class="bg-white divide-y divide-gray-200">
                         <?php if (!$can_view): // If user cannot view, show message and stop ?>
                             <tr>
-                                <td colspan="15" class="px-6 py-12 text-center text-red-500">
+                                <td colspan="17" class="px-6 py-12 text-center text-red-500">
                                     <i class="fas fa-times-circle text-4xl mb-4"></i>
                                     <p><?php echo $error_message; // Display the permission error ?></p>
                                 </td>
                             </tr>
                         <?php elseif (empty($customers)): ?>
                             <tr>
-                                <td colspan="15" class="px-6 py-12 text-center text-gray-500"><i
+                                <td colspan="17" class="px-6 py-12 text-center text-gray-500"><i
                                         class="fas fa-users text-4xl mb-4 text-gray-300"></i>
                                     <p>لا توجد نتائج مطابقة للبحث أو الفلترة.</p>
                                 </td>
@@ -875,6 +885,16 @@ include '../../includes/header.php';
                                             <?php endif; ?>
                                         </div>
                                     </td>
+                                    <td class="px-4 py-4 whitespace-nowrap text-sm text-center">
+                                        <?php $delegate_sorting_enabled = (int)($customer['is_sorting_delegate'] ?? 0) === 1; ?>
+                                        <?php if ($can_edit): ?>
+                                            <button type="button" class="delegate-sorting-toggle inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold transition <?php echo $delegate_sorting_enabled ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-600'; ?>" role="switch" aria-checked="<?php echo $delegate_sorting_enabled ? 'true' : 'false'; ?>" data-customer-id="<?php echo (int)$customer['id']; ?>" data-state="<?php echo $delegate_sorting_enabled ? '1' : '0'; ?>">
+                                                <?php echo $delegate_sorting_enabled ? 'مفعل' : 'معطل'; ?>
+                                            </button>
+                                        <?php else: ?>
+                                            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold <?php echo $delegate_sorting_enabled ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-600'; ?>"><?php echo $delegate_sorting_enabled ? 'مفعل' : 'معطل'; ?></span>
+                                        <?php endif; ?>
+                                    </td>
                                 </tr>
                             <?php endforeach; ?>
                         <?php endif; ?>
@@ -962,6 +982,73 @@ include '../../includes/header.php';
 <!-- SCRIPTS -->
 <script>
     document.addEventListener('DOMContentLoaded', function() {
+        const sortingCsrf = document.getElementById('delegateSortingCsrf')?.value || '';
+        const notice = document.getElementById('delegateSortingNotice');
+        let noticeTimer;
+        function showSortingNotice(message, failed = false) {
+            notice.textContent = message;
+            notice.className = 'fixed top-5 left-5 z-[100] rounded-lg px-4 py-3 shadow-lg ' + (failed ? 'bg-red-100 text-red-800' : 'bg-green-100 text-green-800');
+            clearTimeout(noticeTimer);
+            noticeTimer = setTimeout(() => notice.classList.add('hidden'), 3500);
+        }
+        async function saveSortingState(payload) {
+            const response = await fetch('ajax/toggle_sorting_delegate.php', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json', 'X-CSRF-Token': sortingCsrf},
+                body: JSON.stringify({...payload, csrf_token: sortingCsrf})
+            });
+            const data = await response.json();
+            if (!response.ok || !data.success) throw new Error(data.message || 'تعذر تحديث فرز المندوب');
+            return data;
+        }
+        document.querySelectorAll('.delegate-sorting-toggle').forEach(button => {
+            button.addEventListener('click', async () => {
+                const oldState = Number(button.dataset.state || 0);
+                const nextState = oldState ? 0 : 1;
+                button.disabled = true;
+                try {
+                    const result = await saveSortingState({customer_id: Number(button.dataset.customerId), state: nextState});
+                    button.dataset.state = String(result.state);
+                    button.setAttribute('aria-checked', result.state ? 'true' : 'false');
+                    button.textContent = result.state ? 'مفعل' : 'معطل';
+                    button.classList.toggle('bg-green-100', !!result.state);
+                    button.classList.toggle('text-green-800', !!result.state);
+                    button.classList.toggle('bg-gray-100', !result.state);
+                    button.classList.toggle('text-gray-600', !result.state);
+                    showSortingNotice(result.message);
+                } catch (error) {
+                    showSortingNotice(error.message, true);
+                } finally {
+                    button.disabled = false;
+                }
+            });
+        });
+        [['enableDelegateSortingAll', 1], ['disableDelegateSortingAll', 0]].forEach(([id, state]) => {
+            document.getElementById(id)?.addEventListener('click', async event => {
+                const action = state ? 'تفعيل' : 'تعطيل';
+                if (!window.confirm(`هل تريد ${action} فرز المندوب لجميع العملاء؟`)) return;
+                const button = event.currentTarget;
+                button.disabled = true;
+                try {
+                    const result = await saveSortingState({action: 'bulk', state});
+                    document.querySelectorAll('.delegate-sorting-toggle').forEach(toggle => {
+                        toggle.dataset.state = String(result.state);
+                        toggle.setAttribute('aria-checked', result.state ? 'true' : 'false');
+                        toggle.textContent = result.state ? 'مفعل' : 'معطل';
+                        toggle.classList.toggle('bg-green-100', !!result.state);
+                        toggle.classList.toggle('text-green-800', !!result.state);
+                        toggle.classList.toggle('bg-gray-100', !result.state);
+                        toggle.classList.toggle('text-gray-600', !result.state);
+                    });
+                    showSortingNotice(result.message);
+                } catch (error) {
+                    showSortingNotice(error.message, true);
+                } finally {
+                    button.disabled = false;
+                }
+            });
+        });
+
         const toggleBtn = document.getElementById('toggleAdvancedFiltersBtn');
         const filtersDiv = document.getElementById('advancedFilters');
         const toggleText = document.getElementById('toggleText');
