@@ -78,6 +78,7 @@ $customerNameJson = json_encode((string)$customer['name'], JSON_HEX_TAG | JSON_H
         <div id="cameraPanel" class="relative mt-3 hidden w-full min-w-0 overflow-hidden rounded-xl bg-black">
             <video id="scannerVideo" class="block aspect-[4/3] w-full object-cover" autoplay playsinline muted></video>
             <div class="scan-guide"></div>
+            <div id="scanState" class="pointer-events-none absolute inset-x-0 top-2 hidden text-center text-sm font-bold text-amber-300"></div>
         </div>
         <div id="recognizedPanel" class="mt-3 hidden min-w-0 rounded-lg border border-indigo-200 bg-indigo-50 p-3">
             <label for="recognizedSku" class="block text-sm font-semibold">النص المقروء — راجعه أو عدّله قبل الفرز</label>
@@ -86,6 +87,7 @@ $customerNameJson = json_encode((string)$customer['name'], JSON_HEX_TAG | JSON_H
                 <button id="confirmRecognized" type="button" class="shrink-0 rounded-lg bg-emerald-600 px-3 py-2 text-sm font-semibold text-white">تأكيد والفرز</button>
             </div>
             <p id="ocrText" class="mt-2 break-all text-xs text-slate-600" dir="ltr"></p>
+            <div class="mt-2"><canvas id="ocrPreview" class="max-w-full rounded border border-indigo-200 bg-white" aria-label="الصورة بعد المعالجة"></canvas></div>
         </div>
         <canvas id="ocrCanvas" class="hidden"></canvas>
     </section>
@@ -246,53 +248,184 @@ async function getOcrWorker() {
     return ocrWorker;
 }
 
-function prepareOcrCanvas(source, width, height) {
-    const cropX = Math.round(width * 0.07);
-    const cropY = Math.round(height * 0.35);
-    const cropWidth = Math.max(1, Math.round(width * 0.86));
-    const cropHeight = Math.max(1, Math.round(height * 0.30));
-    const scale = 3;
+function guideCropFromVideo(videoEl, guideEl) {
+    const vr = videoEl.getBoundingClientRect();
+    const gr = guideEl.getBoundingClientRect();
+    const vw = videoEl.videoWidth;
+    const vh = videoEl.videoHeight;
+    // object-cover: the video is scaled to fill its box and the overflow is cropped equally on both sides.
+    const scale = Math.max(vr.width / vw, vr.height / vh);
+    const offX = (vw * scale - vr.width) / 2;
+    const offY = (vh * scale - vr.height) / 2;
+    let x = (gr.left - vr.left + offX) / scale;
+    let y = (gr.top - vr.top + offY) / scale;
+    let w = gr.width / scale;
+    let h = gr.height / scale;
+    const padX = w * 0.05;
+    const padY = h * 0.05;
+    x -= padX; y -= padY; w += padX * 2; h += padY * 2;
+    x = Math.max(0, x); y = Math.max(0, y);
+    w = Math.min(vw - x, w); h = Math.min(vh - y, h);
+    return {x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h)};
+}
+
+function otsuThreshold(hist, total) {
+    let sum = 0;
+    for (let i = 0; i < 256; i++) sum += i * hist[i];
+    let sumB = 0, wB = 0, best = -1, threshold = 127;
+    for (let t = 0; t < 256; t++) {
+        wB += hist[t];
+        if (wB === 0) continue;
+        const wF = total - wB;
+        if (wF === 0) break;
+        sumB += t * hist[t];
+        const mB = sumB / wB;
+        const mF = (sum - sumB) / wF;
+        const between = wB * wF * (mB - mF) * (mB - mF);
+        if (between > best) { best = between; threshold = t; }
+    }
+    return threshold;
+}
+
+// mode 'gray': plain grayscale. mode 'otsu': Otsu binarization, inverted when needed so the text is dark on white.
+function prepareOcrCanvas(source, crop, mode) {
+    const scale = Math.min(4, 160 / crop.h); // about 160px line height
     const canvas = document.getElementById('ocrCanvas');
-    canvas.width = cropWidth * scale; canvas.height = cropHeight * scale;
+    canvas.width = Math.max(1, Math.round(crop.w * scale));
+    canvas.height = Math.max(1, Math.round(crop.h * scale));
     const context = canvas.getContext('2d', {willReadFrequently: true});
-    context.drawImage(source, cropX, cropY, cropWidth, cropHeight, 0, 0, canvas.width, canvas.height);
+    context.drawImage(source, crop.x, crop.y, crop.w, crop.h, 0, 0, canvas.width, canvas.height);
     const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
-    for (let i = 0; i < pixels.data.length; i += 4) {
-        const gray = Math.round(pixels.data[i] * 0.299 + pixels.data[i + 1] * 0.587 + pixels.data[i + 2] * 0.114);
-        const contrast = gray < 155 ? 0 : 255;
-        pixels.data[i] = contrast; pixels.data[i + 1] = contrast; pixels.data[i + 2] = contrast;
+    const data = pixels.data;
+    const count = canvas.width * canvas.height;
+    const gray = new Uint8Array(count);
+    const hist = new Array(256).fill(0);
+    for (let i = 0, p = 0; i < data.length; i += 4, p++) {
+        const g = Math.round(data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114);
+        gray[p] = g;
+        hist[g]++;
+    }
+    if (mode === 'otsu') {
+        const t = otsuThreshold(hist, count);
+        let white = 0;
+        for (let p = 0; p < count; p++) { gray[p] = gray[p] > t ? 255 : 0; if (gray[p]) white++; }
+        if (white < count / 2) for (let p = 0; p < count; p++) gray[p] = 255 - gray[p];
+    }
+    for (let i = 0, p = 0; i < data.length; i += 4, p++) {
+        data[i] = data[i + 1] = data[i + 2] = gray[p];
+        data[i + 3] = 255;
     }
     context.putImageData(pixels, 0, 0);
     return canvas;
 }
 
+// Works line by line (so a ghost line is not joined to the SKU), drops spaces, cursor and symbols,
+// and fixes OCR mistakes in the digit part only (O->0, l/I->1, S->5, B->8).
 function normalizeRecognizedSku(text) {
-    const pieces = String(text || '').match(/\b[a-z]{2}[a-z0-9]{14,19}\b/ig) || [];
-    for (const piece of pieces) {
-        const prefix = piece.slice(0, 2);
-        const digits = piece.slice(2).replace(/[oO]/g, '0').replace(/[lI|]/g, '1').replace(/[sS]/g, '5');
-        const candidate = prefix + digits;
-        if (/^[a-z]{2}\d{14,19}$/i.test(candidate)) return candidate;
+    const lines = String(text || '').split(/\r?\n/);
+    for (const line of lines) {
+        const compact = line.replace(/[^a-z0-9]/gi, '');
+        const matches = compact.match(/[a-z]{2}[a-z0-9]{14,19}/gi) || [];
+        for (const piece of matches) {
+            const prefix = piece.slice(0, 2);
+            const digits = piece.slice(2)
+                .replace(/[oO]/g, '0')
+                .replace(/[lI]/g, '1')
+                .replace(/[sS]/g, '5')
+                .replace(/[bB]/g, '8');
+            if (/^\d{14,19}$/.test(digits)) return prefix.toLowerCase() + digits;
+        }
     }
     return '';
 }
 
-async function readSkuImage(source, width, height) {
+// Attempts in order: single line (PSM 7), then block (6), then raw line (13); each with Otsu first, then plain grayscale.
+const ocrAttempts = [['7', 'otsu'], ['7', 'gray'], ['6', 'otsu'], ['6', 'gray'], ['13', 'otsu'], ['13', 'gray']];
+let ocrQueue = Promise.resolve();
+
+function showOcrPreview(canvas) {
+    const preview = document.getElementById('ocrPreview');
+    preview.width = 240;
+    preview.height = Math.max(1, Math.round(canvas.height * 240 / canvas.width));
+    preview.getContext('2d').drawImage(canvas, 0, 0, preview.width, preview.height);
+}
+
+// Runs one recognition at a time (manual and auto-scan share the worker). Stops at the first valid SKU.
+function recognizeCrop(source, crop) {
+    const job = ocrQueue.then(async () => {
+        const worker = await getOcrWorker();
+        let lastText = '';
+        for (const [psm, mode] of ocrAttempts) {
+            await worker.setParameters({tessedit_pageseg_mode: psm});
+            const canvas = prepareOcrCanvas(source, crop, mode);
+            showOcrPreview(canvas);
+            const result = await worker.recognize(canvas);
+            const text = String(result.data.text || '').trim();
+            lastText = 'PSM ' + psm + ' / ' + mode + ': ' + (text || '(no text)');
+            const sku = normalizeRecognizedSku(text);
+            if (sku) return {sku, text: lastText};
+        }
+        return {sku: '', text: lastText};
+    });
+    ocrQueue = job.catch(() => {});
+    return job;
+}
+
+async function readSkuImage(source, crop) {
     const panel = document.getElementById('recognizedPanel');
     const rawText = document.getElementById('ocrText');
     const target = document.getElementById('recognizedSku');
     panel.classList.remove('hidden');
     rawText.textContent = 'جارٍ قراءة النص…';
     try {
-        const worker = await getOcrWorker();
-        const result = await worker.recognize(prepareOcrCanvas(source, width, height));
-        const recognized = String(result.data.text || '').trim();
-        rawText.textContent = recognized || 'لم يُعثر على نص واضح';
-        target.value = normalizeRecognizedSku(recognized);
-        if (!target.value) target.focus();
-        else target.select();
+        const result = await recognizeCrop(source, crop);
+        rawText.textContent = result.text;
+        if (result.sku) { target.value = result.sku; target.select(); }
+        else { target.focus(); }
     } catch (error) {
         rawText.textContent = error.message || 'تعذرت قراءة الصورة';
+    }
+}
+
+// Auto-scan: every 800ms while the camera is on, fill #recognizedSku when a SKU matches.
+const scanStateElement = document.getElementById('scanState');
+let autoScanTimer = null;
+let autoScanBusy = false;
+
+function setScanState(text) {
+    if (!text) { scanStateElement.classList.add('hidden'); return; }
+    scanStateElement.textContent = text;
+    scanStateElement.classList.remove('hidden');
+}
+
+function startAutoScan() {
+    stopAutoScan();
+    setScanState('جارٍ المسح');
+    autoScanTimer = setInterval(runAutoScan, 800);
+}
+
+function stopAutoScan() {
+    if (autoScanTimer) clearInterval(autoScanTimer);
+    autoScanTimer = null;
+    autoScanBusy = false;
+    setScanState('');
+}
+
+async function runAutoScan() {
+    if (autoScanBusy || !mediaStream || !video.videoWidth) return;
+    autoScanBusy = true;
+    try {
+        const crop = guideCropFromVideo(video, cameraPanel.querySelector('.scan-guide'));
+        const result = await recognizeCrop(video, crop);
+        if (result.sku) {
+            document.getElementById('recognizedSku').value = result.sku;
+            document.getElementById('recognizedPanel').classList.remove('hidden');
+            document.getElementById('ocrText').textContent = result.text;
+            setScanState('تم التعرف على الرمز');
+        }
+    } catch (_) {
+    } finally {
+        autoScanBusy = false;
     }
 }
 
@@ -311,6 +444,7 @@ if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
             document.getElementById('captureOcr').classList.remove('hidden');
             document.getElementById('cameraStop').classList.remove('hidden');
             cameraStart.classList.add('hidden');
+            startAutoScan();
             if ('BarcodeDetector' in window) document.getElementById('barcodeStart').classList.remove('hidden');
         } catch (_) {
             document.getElementById('cameraSupportMessage').classList.remove('hidden');
@@ -319,6 +453,7 @@ if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
 }
 
 function stopCamera() {
+    stopAutoScan();
     if (mediaStream) mediaStream.getTracks().forEach((track) => track.stop());
     mediaStream = null; video.srcObject = null; cameraPanel.classList.add('hidden');
     document.getElementById('captureOcr').classList.add('hidden');
@@ -328,7 +463,7 @@ function stopCamera() {
 }
 document.getElementById('cameraStop').addEventListener('click', stopCamera);
 document.getElementById('captureOcr').addEventListener('click', () => {
-    if (video.videoWidth && video.videoHeight) readSkuImage(video, video.videoWidth, video.videoHeight);
+    if (video.videoWidth && video.videoHeight) readSkuImage(video, guideCropFromVideo(video, cameraPanel.querySelector('.scan-guide')));
 });
 document.getElementById('barcodeStart').addEventListener('click', async () => {
     try {
@@ -343,7 +478,7 @@ document.getElementById('skuImageInput').addEventListener('change', (event) => {
     const file = event.target.files && event.target.files[0];
     if (!file) return;
     const image = new Image();
-    image.onload = () => { readSkuImage(image, image.naturalWidth, image.naturalHeight); URL.revokeObjectURL(image.src); };
+    image.onload = () => { readSkuImage(image, {x: 0, y: 0, w: image.naturalWidth, h: image.naturalHeight}); URL.revokeObjectURL(image.src); };
     image.onerror = () => { message.textContent = 'تعذر فتح الصورة'; message.className = 'mt-2 min-h-6 text-sm text-red-700'; };
     image.src = URL.createObjectURL(file);
 });
