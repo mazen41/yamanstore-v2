@@ -223,14 +223,14 @@ try {
     // --- 7. INSERT INTO customer_orders ---
     $order_stmt = $db->prepare("
         INSERT INTO customer_orders (
-            order_number, customer_id, subtotal_amount, total_amount, tax_amount, final_amount,
+            order_number, customer_id, delegate_customer_id, subtotal_amount, total_amount, tax_amount, final_amount,
             discount_type, discount_value, discount_amount, paid_amount, status, shipping_cost, expected_delivery_date, 
             notes, created_by, customer_type_id, customer_type_name, 
             automatic_discount_percentage, automatic_discount_amount, coupon_code, coupon_discount_amount, currency,
             invoice_number, shein_exchange_rate_sar_yer, shein_app_checkout_total_sar, shein_app_checkout_total_yer,
             shein_account_discount_sar, shein_account_discount_yer
         ) VALUES (
-            :on, :cid, :sub_amt, :total_amt, :tax_amt, :final, :disc_type, :disc_val, :disc_amt, :paid, 'new', :ship, :exp_date,
+            :on, :cid, :dcid, :sub_amt, :total_amt, :tax_amt, :final, :disc_type, :disc_val, :disc_amt, :paid, 'new', :ship, :exp_date,
             :notes, :uid, :ctid, :ctn, :adp, :ada, :cc, :cda, :curr,
             :inv_num, :shein_exchange_rate, :shein_app_checkout_total_sar, :shein_app_checkout_total_yer,
             :shein_account_discount_sar, :shein_account_discount_yer
@@ -239,6 +239,7 @@ try {
     $order_stmt->execute([
         ':on' => $order_number, 
         ':cid' => $approval['customer_id'], 
+        ':dcid' => !empty($approval['delegate_customer_id']) ? (int)$approval['delegate_customer_id'] : null,
         ':sub_amt' => $subtotal_amount, 
         ':total_amt' => $total_amount_before_shipping, 
         ':tax_amt' => $tax_amount,

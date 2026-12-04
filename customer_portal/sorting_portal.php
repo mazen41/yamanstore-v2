@@ -8,6 +8,7 @@ if (session_status() !== PHP_SESSION_ACTIVE) {
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../includes/csrf.php';
 require_once __DIR__ . '/../includes/sorting_activity.php';
+require_once __DIR__ . '/../includes/delegate_clients_helpers.php';
 require_once __DIR__ . '/portal_helpers.php';
 
 if (!defined('YAMAN_SKIP_ROUTE_PERMISSION')) {
@@ -52,10 +53,9 @@ if (!$delegate || (int)$delegate['is_active'] !== 1 || (int)$delegate['is_sortin
 }
 
 $token = (string)$delegate['portal_token'];
+$delegateId = (int)$delegate['id'];
 $delegateName = (string)$delegate['name'];
-$adminUserId = (int)($_SESSION['user_id'] ?? 0);
-$canEditOrders = $adminUserId > 0 && hasPermission($adminUserId, 'orders', 'edit');
-$canDeleteOrders = $adminUserId > 0 && (hasPermission($adminUserId, 'orders', 'delete') || $canEditOrders);
+$adminUserId = !empty($_SESSION['user_id']) ? (int)$_SESSION['user_id'] : null;
 
 function yaman_sorting_portal_order_counts(PDO $db, int $orderId): array
 {
@@ -104,11 +104,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                     oi.status AS item_status,
                     co.order_number,
                     co.status AS order_status,
-                    c.name AS customer_name
+                    COALESCE(dc.name, 'طلب ذاتي') AS customer_name
                 FROM order_items oi
                 JOIN customer_orders co ON co.id = oi.order_id
-                LEFT JOIN customers c ON c.id = co.customer_id
-                WHERE co.status != 'cancelled'
+                LEFT JOIN delegate_customers dc ON dc.id = co.delegate_customer_id
+                WHERE co.customer_id = ?
+                  AND (co.delegate_customer_id IS NULL OR dc.delegate_customer_id = ?)
+                  AND co.status != 'cancelled'
                   AND co.status != 'deleted'
                   AND LOWER(COALESCE(co.status, '')) NOT LIKE '%cancel%'
                   AND TRIM(COALESCE(oi.shein_sku, '')) != ''
@@ -123,7 +125,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                     oi.id DESC
                 LIMIT 50
             ");
-            $stmt->execute([$likeAny, $query, $likePrefix]);
+            $stmt->execute([$delegateId, $delegateId, $likeAny, $query, $likePrefix]);
             $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
             if (!$rows) {
@@ -176,9 +178,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
 
             $db->beginTransaction();
             $stmt = $db->prepare("
-                SELECT oi.id, oi.order_id, oi.product_name, oi.shein_sku, oi.status AS item_status, co.status AS order_status
+                SELECT oi.id, oi.order_id, oi.product_name, oi.shein_sku, oi.status AS item_status,
+                       co.status AS order_status, co.customer_id AS order_customer_id,
+                       co.delegate_customer_id, dc.delegate_customer_id AS dc_owner_id
                 FROM order_items oi
                 JOIN customer_orders co ON co.id = oi.order_id
+                LEFT JOIN delegate_customers dc ON dc.id = co.delegate_customer_id
                 WHERE oi.id = ?
                 FOR UPDATE
             ");
@@ -187,6 +192,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             if (!$item) {
                 $db->rollBack();
                 yaman_sorting_portal_json(['success' => false, 'message' => 'المنتج غير موجود'], 404);
+            }
+            if ((int)$item['order_customer_id'] !== $delegateId || ($item['delegate_customer_id'] !== null && (int)$item['dc_owner_id'] !== $delegateId)) {
+                $db->rollBack();
+                yaman_sorting_portal_json(['success' => false, 'message' => 'غير مصرح'], 403);
             }
             if (in_array((string)$item['order_status'], ['cancelled', 'deleted'], true) || stripos((string)$item['order_status'], 'cancel') !== false) {
                 $db->rollBack();
@@ -237,8 +246,11 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
 
             $db->beginTransaction();
             $stmt = $db->prepare("
-                SELECT oi.id, oi.order_id, oi.product_name, oi.shein_sku, oi.status AS item_status
+                SELECT oi.id, oi.order_id, oi.product_name, oi.shein_sku, oi.status AS item_status,
+                       co.customer_id AS order_customer_id, co.delegate_customer_id, dc.delegate_customer_id AS dc_owner_id
                 FROM order_items oi
+                JOIN customer_orders co ON co.id = oi.order_id
+                LEFT JOIN delegate_customers dc ON dc.id = co.delegate_customer_id
                 WHERE oi.id = ?
                 FOR UPDATE
             ");
@@ -247,6 +259,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             if (!$item) {
                 $db->rollBack();
                 yaman_sorting_portal_json(['success' => false, 'message' => 'المنتج غير موجود'], 404);
+            }
+            if ((int)$item['order_customer_id'] !== $delegateId || ($item['delegate_customer_id'] !== null && (int)$item['dc_owner_id'] !== $delegateId)) {
+                $db->rollBack();
+                yaman_sorting_portal_json(['success' => false, 'message' => 'غير مصرح'], 403);
             }
 
             $db->prepare("UPDATE order_items SET status = 'pending', sorted_by = NULL, sorted_at = NULL, updated_at = NOW() WHERE id = ?")
@@ -281,16 +297,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 yaman_sorting_portal_json(['success' => false, 'message' => 'رقم الطلب غير صالح'], 422);
             }
 
-            $ordStmt = $db->prepare("
-                SELECT co.id, co.order_number, co.status, c.name AS customer_name
-                FROM customer_orders co
-                LEFT JOIN customers c ON c.id = co.customer_id
-                WHERE co.id = ? AND co.status != 'cancelled' AND co.status != 'deleted'
-                LIMIT 1
-            ");
-            $ordStmt->execute([$orderId]);
-            $ord = $ordStmt->fetch(PDO::FETCH_ASSOC);
-            if (!$ord) {
+            $scope = yaman_delegate_order_in_scope($db, $delegateId, $orderId);
+            if (!$scope['ok']) {
+                yaman_sorting_portal_json(['success' => false, 'message' => $scope['message']], (int)$scope['status']);
+            }
+            $ord = $scope['order'];
+            if (in_array((string)$ord['status'], ['cancelled', 'deleted'], true)) {
                 yaman_sorting_portal_json(['success' => false, 'message' => 'الطلب غير موجود'], 404);
             }
 
@@ -319,7 +331,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 'order' => [
                     'id' => (int)$ord['id'],
                     'order_number' => (string)($ord['order_number'] ?: ('#' . (int)$ord['id'])),
-                    'customer_name' => (string)($ord['customer_name'] ?? ''),
+                    'customer_name' => (string)($ord['delegate_client_name'] ?: 'طلب ذاتي'),
                 ],
                 'items' => $items,
                 'counts' => yaman_sorting_portal_order_counts($db, $orderId),
@@ -327,16 +339,20 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         }
 
         if ($action === 'delete_order') {
-            if (!$canDeleteOrders) {
-                yaman_sorting_portal_json(['success' => false, 'message' => 'ليس لديك صلاحية حذف أو إلغاء الطلبات'], 403);
-            }
             $orderId = (int)($jsonBody['order_id'] ?? $_POST['order_id'] ?? 0);
             if ($orderId < 1) {
                 yaman_sorting_portal_json(['success' => false, 'message' => 'رقم الطلب غير صالح'], 422);
             }
 
             $db->beginTransaction();
-            $ordStmt = $db->prepare("SELECT id, status, order_number, paid_amount FROM customer_orders WHERE id = ? FOR UPDATE");
+            $ordStmt = $db->prepare("
+                SELECT co.id, co.customer_id, co.delegate_customer_id, dc.delegate_customer_id AS dc_owner_id,
+                       co.status, co.order_number, co.paid_amount
+                FROM customer_orders co
+                LEFT JOIN delegate_customers dc ON dc.id = co.delegate_customer_id
+                WHERE co.id = ?
+                FOR UPDATE
+            ");
             $ordStmt->execute([$orderId]);
             $orderRow = $ordStmt->fetch(PDO::FETCH_ASSOC);
             if (!$orderRow) {
@@ -349,9 +365,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             }
 
             $counts = yaman_sorting_portal_order_counts($db, $orderId);
-            if ($counts['sorted_lines'] > 0) {
+            $canDeleteCheck = yaman_delegate_can_delete_order($orderRow, $delegateId, (int)$counts['sorted_lines']);
+            if (!$canDeleteCheck['allowed']) {
                 $db->rollBack();
-                yaman_sorting_portal_json(['success' => false, 'message' => 'لا يمكن حذف أو إلغاء طلب تم فرز جزء من منتجاته'], 400);
+                yaman_sorting_portal_json(['success' => false, 'message' => $canDeleteCheck['message']], (int)$canDeleteCheck['status']);
             }
 
             // Follow exact admin cancel rules from modules/orders/api/update_order_status.php
@@ -439,13 +456,16 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
 }
 
 // =========================================================================
-// PAGE LOAD: ALL NON-CANCELLED ORDERS
+// PAGE LOAD: SCOPED NON-CANCELLED ORDERS FOR THIS DELEGATE ONLY
 // =========================================================================
-$ordersStmt = $db->query("
+$ordersStmt = $db->prepare("
     SELECT
         co.id,
         co.order_number,
         co.status,
+        co.paid_amount,
+        co.delegate_customer_id,
+        dc.name AS delegate_client_name,
         c.name AS customer_name,
         COALESCE(cos.status_name_ar, co.status) AS status_label,
         COALESCE(co.flat_item_count, (SELECT COALESCE(SUM(oi.quantity), 0) FROM order_items oi WHERE oi.order_id = co.id), 0) AS pieces_count,
@@ -453,14 +473,19 @@ $ordersStmt = $db->query("
         (SELECT COALESCE(SUM(CASE WHEN oi.status = 'scanned' THEN oi.quantity ELSE 0 END), 0) FROM order_items oi WHERE oi.order_id = co.id) AS sorted_lines
     FROM customer_orders co
     LEFT JOIN customers c ON c.id = co.customer_id
+    LEFT JOIN delegate_customers dc ON dc.id = co.delegate_customer_id
     LEFT JOIN customer_order_statuses cos ON cos.status_key = co.status
-    WHERE co.status != 'cancelled'
+    WHERE co.customer_id = ?
+      AND (co.delegate_customer_id IS NULL OR dc.delegate_customer_id = ?)
+      AND co.status != 'cancelled'
       AND co.status != 'deleted'
       AND LOWER(COALESCE(co.status, '')) NOT LIKE '%cancel%'
     ORDER BY co.id DESC
     LIMIT 300
 ");
+$ordersStmt->execute([$delegateId, $delegateId]);
 $orders = $ordersStmt->fetchAll(PDO::FETCH_ASSOC);
+$delegateClientsForFilter = yaman_delegate_list_clients($db, $delegateId, '', false);
 $csrfToken = yaman_csrf_token();
 ?>
 <!doctype html>
@@ -480,16 +505,19 @@ $csrfToken = yaman_csrf_token();
 <main class="mx-auto w-full max-w-6xl min-w-0 px-3 py-4 sm:px-6 sm:py-7 space-y-6">
 
     <header class="flex flex-wrap items-center justify-between gap-3">
-        <a href="portal.php?token=<?= rawurlencode($token) ?>" class="rounded-full bg-white px-4 py-2 text-sm font-semibold shadow hover:bg-slate-100">← العودة للبوابة</a>
-        <h1 class="text-xl font-bold sm:text-2xl">بوابة الفرز العام</h1>
+        <div class="flex flex-wrap items-center gap-2">
+            <a href="portal.php?token=<?= rawurlencode($token) ?>" class="rounded-full bg-white px-4 py-2 text-sm font-semibold shadow hover:bg-slate-100">← العودة للبوابة</a>
+            <a href="delegate_clients.php?token=<?= rawurlencode($token) ?>" class="rounded-full bg-emerald-600 px-4 py-2 text-sm font-semibold text-white shadow hover:bg-emerald-700">عملائي</a>
+        </div>
+        <h1 class="text-xl font-bold sm:text-2xl">فرز عملائي</h1>
         <span class="rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700"><?= htmlspecialchars($delegateName, ENT_QUOTES, 'UTF-8') ?></span>
     </header>
 
     <!-- General Sorting Search + Phone Camera OCR -->
     <section class="rounded-2xl bg-white p-4 shadow sm:p-5 space-y-3" aria-label="الفرز العام">
         <div class="flex flex-wrap items-center justify-between gap-2">
-            <h2 class="text-lg font-bold text-slate-900">الفرز العام بالباركود أو SKU</h2>
-            <span class="text-xs text-slate-500">يبحث في جميع الطلبات غير الملغاة</span>
+            <h2 class="text-lg font-bold text-slate-900">الفرز بالباركود أو SKU</h2>
+            <span class="text-xs text-slate-500">يبحث في طلباتك وطلبات عملائك غير الملغاة</span>
         </div>
 
         <form id="scanForm" class="flex min-w-0 gap-2">
@@ -533,7 +561,16 @@ $csrfToken = yaman_csrf_token();
     <section class="rounded-2xl bg-white p-4 shadow sm:p-5 space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-3">
             <h2 class="text-lg font-bold text-slate-900">الطلبات غير الملغاة (<span id="ordersTotalBadge"><?= count($orders) ?></span>)</h2>
-            <input id="orderTableFilter" type="search" class="w-full sm:w-64 rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="تصفية برقم الطلب أو العميل...">
+            <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                <select id="orderClientFilter" class="w-full sm:w-48 rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white">
+                    <option value="">جميع العملاء</option>
+                    <option value="self">طلب ذاتي</option>
+                    <?php foreach ($delegateClientsForFilter as $dcFilter): ?>
+                        <option value="<?= (int)$dcFilter['id'] ?>"><?= htmlspecialchars((string)$dcFilter['name'], ENT_QUOTES, 'UTF-8') ?></option>
+                    <?php endforeach; ?>
+                </select>
+                <input id="orderTableFilter" type="search" class="w-full sm:w-64 rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="تصفية برقم الطلب أو العميل...">
+            </div>
         </div>
 
         <div class="overflow-x-auto">
@@ -555,18 +592,31 @@ $csrfToken = yaman_csrf_token();
                         <?php foreach ($orders as $ord):
                             $ordId = (int)$ord['id'];
                             $ordNumber = (string)($ord['order_number'] ?: ('#' . $ordId));
-                            $customerName = (string)($ord['customer_name'] ?? '-');
+                            $delegateClientId = !empty($ord['delegate_customer_id']) ? (int)$ord['delegate_customer_id'] : 0;
+                            $clientDisplayName = $delegateClientId > 0
+                                ? (string)($ord['delegate_client_name'] ?: ('عميل #' . $delegateClientId))
+                                : 'طلب ذاتي';
+                            $clientFilterKey = $delegateClientId > 0 ? (string)$delegateClientId : 'self';
                             $piecesCount = (int)$ord['pieces_count'];
                             $totalLines = (int)$ord['total_lines'];
                             $sortedLines = (int)$ord['sorted_lines'];
-                            $isNotSortedYet = ($sortedLines === 0);
+                            $canDeleteThisOrder = ((string)$ord['status'] === 'new')
+                                && ($sortedLines === 0)
+                                && ((float)($ord['paid_amount'] ?? 0) <= 0.009);
                             $statusLabel = (string)($ord['status_label'] ?: translateOrderStatus((string)$ord['status']));
                         ?>
                         <tr class="order-row hover:bg-slate-50"
                             data-order-id="<?= $ordId ?>"
-                            data-search="<?= htmlspecialchars(mb_strtolower($ordNumber . ' ' . $customerName, 'UTF-8'), ENT_QUOTES, 'UTF-8') ?>">
+                            data-client-key="<?= htmlspecialchars($clientFilterKey, ENT_QUOTES, 'UTF-8') ?>"
+                            data-search="<?= htmlspecialchars(mb_strtolower($ordNumber . ' ' . $clientDisplayName, 'UTF-8'), ENT_QUOTES, 'UTF-8') ?>">
                             <td class="px-3 py-3 font-mono font-bold text-slate-900" dir="ltr"><?= htmlspecialchars($ordNumber, ENT_QUOTES, 'UTF-8') ?></td>
-                            <td class="px-3 py-3 font-semibold text-slate-800"><?= htmlspecialchars($customerName, ENT_QUOTES, 'UTF-8') ?></td>
+                            <td class="px-3 py-3 font-semibold text-slate-800">
+                                <?php if ($delegateClientId > 0): ?>
+                                    <span class="inline-block rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-800 border border-indigo-200"><?= htmlspecialchars($clientDisplayName, ENT_QUOTES, 'UTF-8') ?></span>
+                                <?php else: ?>
+                                    <span class="inline-block rounded-full bg-purple-50 px-2.5 py-0.5 text-xs font-semibold text-purple-800 border border-purple-200">طلب ذاتي</span>
+                                <?php endif; ?>
+                            </td>
                             <td class="px-3 py-3 text-center font-semibold"><?= $piecesCount ?></td>
                             <td class="px-3 py-3 text-center">
                                 <span class="order-sort-ratio inline-block rounded-full px-2.5 py-0.5 text-xs font-bold <?= ($totalLines > 0 && $sortedLines >= $totalLines) ? 'bg-emerald-100 text-emerald-800' : ($sortedLines > 0 ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-700') ?>" dir="ltr">
@@ -579,10 +629,7 @@ $csrfToken = yaman_csrf_token();
                             <td class="px-3 py-3 text-center">
                                 <div class="inline-flex flex-wrap items-center justify-center gap-1.5">
                                     <button type="button" class="btn-preview rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100" data-order-id="<?= $ordId ?>">معاينة</button>
-                                    <?php if ($isNotSortedYet && $canEditOrders): ?>
-                                        <a href="../modules/orders/edit.php?id=<?= $ordId ?>" class="btn-edit-order rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-100">تعديل</a>
-                                    <?php endif; ?>
-                                    <?php if ($isNotSortedYet && $canDeleteOrders): ?>
+                                    <?php if ($canDeleteThisOrder): ?>
                                         <button type="button" class="btn-delete-order rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-100" data-order-id="<?= $ordId ?>" data-order-number="<?= htmlspecialchars($ordNumber, ENT_QUOTES, 'UTF-8') ?>">حذف</button>
                                     <?php endif; ?>
                                 </div>
@@ -771,13 +818,19 @@ document.getElementById('searchResults').addEventListener('click', async e => {
 });
 
 // Orders Table Filter
-document.getElementById('orderTableFilter').addEventListener('input', e => {
-    const q = e.target.value.trim().toLowerCase();
+function applyOrderTableFilters() {
+    const q = (document.getElementById('orderTableFilter')?.value || '').trim().toLowerCase();
+    const clientKey = document.getElementById('orderClientFilter')?.value || '';
     document.querySelectorAll('#ordersTableBody tr.order-row').forEach(row => {
         const haystack = (row.dataset.search || '').toLowerCase();
-        row.classList.toggle('hidden', q !== '' && !haystack.includes(q));
+        const rowClient = row.dataset.clientKey || '';
+        const matchesText = (q === '' || haystack.includes(q));
+        const matchesClient = (clientKey === '' || rowClient === clientKey);
+        row.classList.toggle('hidden', !(matchesText && matchesClient));
     });
-});
+}
+document.getElementById('orderTableFilter')?.addEventListener('input', applyOrderTableFilters);
+document.getElementById('orderClientFilter')?.addEventListener('change', applyOrderTableFilters);
 
 // Delete (Cancel) Order
 document.getElementById('ordersTableBody').addEventListener('click', async e => {
