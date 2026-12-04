@@ -28,6 +28,7 @@ require_once '../../../includes/csrf.php';
 require_once '../../../includes/accounting_functions.php';
 require_once '../../../includes/auto_generate_helpers.php'; // Ensure this is included for generateOrderNumber and createInvoiceForOrder
 require_once '../../../includes/order_approval_journal.php';
+require_once '../../../includes/approval_shein_basket.php';
 yaman_csrf_require_post();
 
 if (!canApproveOrderApprovals($_SESSION['user_id'])) {
@@ -57,6 +58,10 @@ try {
     $storedApprovalItemsStmt = $db->prepare('SELECT * FROM order_approval_items WHERE approval_id = ? ORDER BY id');
     $storedApprovalItemsStmt->execute([$approval_id]);
     $storedApprovalItems = $storedApprovalItemsStmt->fetchAll(PDO::FETCH_ASSOC);
+    // A SHEIN basket link must be fetched (products stored on the approval) before approval.
+    if (yaman_approval_basket_link($storedApprovalItems) !== '' && !yaman_approval_has_shein_rows($storedApprovalItems)) {
+        throw new Exception('اجلب منتجات سلة SHEIN من صفحة الطلب قبل الاعتماد.');
+    }
     
     // --- 2. FETCH CUSTOMER DETAILS ---
     $customer_stmt = $db->prepare("

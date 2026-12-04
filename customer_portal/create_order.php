@@ -195,7 +195,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     $coupon_code = strtoupper(trim($_POST['coupon_code'] ?? ''));
     $paid_amount = floatval($_POST['paid_amount'] ?? 0);
     $errors = [];
-    $cartImportToken = trim((string)($_POST['shein_cart_import_token'] ?? ''));
+    // SHEIN basket fetch is admin-only now (approval page); the customer portal never imports products.
+    $cartImportToken = '';
     $cartImportEntry = $cartImportToken !== '' ? yaman_shein_get_import($cartImportToken, 'portal', (int)$customer_id) : null;
     $cartImport = is_array($cartImportEntry['cart'] ?? null) ? $cartImportEntry['cart'] : null;
     $isSheinImport = $cartImportToken !== '';
@@ -614,12 +615,11 @@ $final_amount = $portalTotals['final_total'];
                 <!-- Order Items Section -->
                 <div class="p-6 border border-gray-200 rounded-lg">
                     <h3 class="text-lg font-bold text-gray-800 mb-4"><i class="fas fa-shopping-basket mr-2 text-blue-500"></i>تفاصيل الطلب</h3>
-                    <?php $sheinImportEndpoint = '../modules/orders/ajax/fetch_shein_cart.php'; $sheinManualFieldsSelector = '#portalManualFields'; $sheinOrderLinkSelector = '#portalProductLink'; $sheinAllowManualRows = true; include __DIR__ . '/../includes/shein_cart_import_form.php'; ?>
                     <div id="itemsContainer">
                         <div id="portalManualFields" class="space-y-4 item-row">
                             <div>
-                                <label class="block text-sm font-medium text-gray-700 mb-1">وصف المنتج / الرابط *</label>
-                                <input type="text" id="portalProductLink" name="items[0][product_link]" class="w-full p-2 border border-gray-300 rounded-md" placeholder="مثال: رابط السلة أو اسم المنتج" required>
+                                <label class="block text-sm font-medium text-gray-700 mb-1">رابط سلة SHEIN *</label>
+                                <input type="text" id="portalProductLink" name="items[0][product_link]" class="w-full p-2 border border-gray-300 rounded-md" placeholder="الصق رابط السلة هنا" required>
                             </div>
                             
                             <div>
@@ -778,7 +778,6 @@ $final_amount = $portalTotals['final_total'];
     </div>
 
 <script src="../assets/js/order_totals.js"></script>
-<script src="../assets/js/shein_cart_import.js"></script>
 <script>
     const customerTypeIdForDiscount = <?php echo json_encode($customer_type_id_for_discount); ?>;
     const customerTypeName = <?php echo json_encode($customer_type_name); ?>;
@@ -795,20 +794,6 @@ $final_amount = $portalTotals['final_total'];
 
     const whatsappNumber = <?php echo json_encode($whatsapp_number); ?>;
     const orderSuccessData = <?php echo json_encode($order_success_data); ?>;
-
-    document.addEventListener('yaman:shein-cart-change', event => {
-        const quantity = document.querySelector('input[name="items[0][item_count]"]');
-        const total = document.querySelector('input[name="items[0][total]"]');
-        if (!quantity || !total) return;
-        if (event.detail) {
-            quantity.value = String(event.detail.item_count);
-            total.value = Number(event.detail.cart_total_yer).toFixed(2);
-        } else {
-            quantity.value = '';
-            total.value = '';
-        }
-        updateTotals();
-    });
 
     // The addItemRow and removeItemRow functions are no longer needed
     // function addItemRow() { ... }

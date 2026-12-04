@@ -16,6 +16,7 @@ require_once '../../includes/accounting_functions.php';
 require_once '../../includes/auto_generate_helpers.php';
 require_once '../../includes/status_helpers.php'; // Added for getOrderStatusBadge
 require_once '../../includes/shein_cart_item_view.php';
+require_once '../../includes/approval_shein_basket.php';
 
 if (!canOpenOrderApprovalDetail($_SESSION['user_id'])) {
     $_SESSION['error_message'] = 'ليس لديك صلاحية لتعديل/الموافقة على الطلبات.';
@@ -55,6 +56,9 @@ $items_stmt->execute([$approval_id]);
 $items = $items_stmt->fetchAll(PDO::FETCH_ASSOC);
 $isSheinApproval = ($approval['shein_exchange_rate_sar_yer'] ?? null) !== null
     || (bool)array_filter($items, static fn($item) => !empty($item['shein_sku']));
+$approvalBasketLink = yaman_approval_basket_link($items);
+$approvalSheinFetchedCount = count(array_filter($items, static fn($item) => !empty($item['shein_sku'])));
+$approvalNeedsSheinFetch = $approvalBasketLink !== '' && $approvalSheinFetchedCount === 0;
 
 if (empty($items)) {
     $items[] = ['product_link' => '', 'additional_link' => '', 'item_count' => 1, 'total' => 0, 'notes' => ''];
@@ -168,6 +172,19 @@ include '../../includes/header.php';
             <div class="bg-red-100 border-r-4 border-red-500 text-red-700 px-4 py-3 rounded-lg mb-6 shadow-sm">
                 <p class="font-bold">خطأ!</p>
                 <p><?php echo $_SESSION['error_message']; unset($_SESSION['error_message']); ?></p>
+            </div>
+        <?php endif; ?>
+
+        <?php if ($approvalBasketLink !== ''): ?>
+            <div id="approvalSheinFetchPanel" class="mb-6 rounded-xl border p-4 shadow-sm <?php echo $approvalNeedsSheinFetch ? 'border-amber-300 bg-amber-50' : 'border-emerald-200 bg-emerald-50'; ?>">
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                    <div class="min-w-0">
+                        <div class="font-bold text-gray-800">سلة SHEIN</div>
+                        <div id="approvalSheinFetchStatus" class="text-sm text-gray-700"><?php echo $approvalNeedsSheinFetch ? 'لم تُجلب منتجات السلة بعد. اجلبها قبل الاعتماد.' : 'تم حفظ ' . $approvalSheinFetchedCount . ' منتج من السلة في هذا الطلب.'; ?></div>
+                        <div class="mt-1 max-w-xl truncate text-xs text-gray-500" dir="ltr"><?php echo htmlspecialchars($approvalBasketLink, ENT_QUOTES, 'UTF-8'); ?></div>
+                    </div>
+                    <button type="button" id="approvalSheinFetchBtn" class="rounded-lg bg-amber-500 px-4 py-2 font-semibold text-white hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-60"><i class="fas fa-cloud-download-alt ml-1"></i> جلب SHEIN</button>
+                </div>
             </div>
         <?php endif; ?>
 
@@ -434,7 +451,10 @@ include '../../includes/header.php';
 
                             <div class="grid grid-cols-1 gap-3 pt-4">
                                 <?php if ($can_approve_sa): ?>
-                                <button type="button" onclick="openApproveModal()" class="btn-grad-primary py-3.5 rounded-xl font-bold">اعتماد وموافقة</button>
+                                <button type="button" id="approveOrderBtn" onclick="openApproveModal()" class="btn-grad-primary py-3.5 rounded-xl font-bold disabled:cursor-not-allowed disabled:opacity-50" <?php echo $approvalNeedsSheinFetch ? 'disabled' : ''; ?>>اعتماد وموافقة</button>
+                                <?php if ($approvalNeedsSheinFetch): ?>
+                                <p class="text-sm font-semibold text-amber-700">لا يمكن الاعتماد قبل جلب منتجات سلة SHEIN من الأعلى.</p>
+                                <?php endif; ?>
                                 <?php endif; ?>
                                 <?php if ($can_reject_sa): ?>
                                 <button type="button" onclick="openModal()" class="btn-grad-danger py-3 rounded-xl font-bold">رفض الطلب</button>
@@ -841,6 +861,29 @@ include '../../includes/header.php';
         form.submit();
     }
 
+
+    const approvalSheinCsrf = <?php echo json_encode(yaman_csrf_token()); ?>;
+    const approvalSheinBasketUrl = <?php echo json_encode($approvalBasketLink); ?>;
+    const approvalSheinId = <?php echo (int)$approval_id; ?>;
+    document.getElementById('approvalSheinFetchBtn')?.addEventListener('click', async (event) => {
+        const btn = event.currentTarget;
+        const status = document.getElementById('approvalSheinFetchStatus');
+        btn.disabled = true;
+        status.textContent = 'جارٍ جلب السلة من SHEIN… قد يستغرق ذلك دقيقة';
+        try {
+            const headers = { 'Content-Type': 'application/json', 'X-CSRF-Token': approvalSheinCsrf };
+            const fetched = await fetch('ajax/fetch_shein_cart.php', { method: 'POST', headers, body: JSON.stringify({ url: approvalSheinBasketUrl }) });
+            const data = await fetched.json();
+            if (!fetched.ok || !data.success) throw new Error(data.message || 'تعذر جلب السلة');
+            const saved = await fetch('ajax/save_approval_shein.php', { method: 'POST', headers, body: JSON.stringify({ approval_id: approvalSheinId, import_token: data.import_token }) });
+            const savedData = await saved.json();
+            if (!saved.ok || !savedData.success) throw new Error(savedData.message || 'تعذر حفظ منتجات السلة');
+            window.location.reload();
+        } catch (error) {
+            status.textContent = error.message || 'حدث خطأ أثناء الجلب';
+            btn.disabled = false;
+        }
+    });
 
     document.addEventListener('DOMContentLoaded', () => {
         updateTotals();
