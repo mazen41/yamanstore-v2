@@ -21,7 +21,7 @@ require_once '../../../includes/csrf.php';
 $request = json_decode(file_get_contents('php://input'), true);
 $request = is_array($request) ? $request : [];
 $userId = (int)($_SESSION['user_id'] ?? 0);
-$isAuthorizedAdmin = $userId > 0 && hasPermission($userId, 'orders', 'add');
+$isAuthorizedAdmin = $userId > 0 && (hasPermission($userId, 'orders', 'add') || canApproveOrderApprovals($userId));
 $portalToken = trim((string)($request['portal_token'] ?? ''));
 $portalCustomerId = 0;
 if ($portalToken !== '') {

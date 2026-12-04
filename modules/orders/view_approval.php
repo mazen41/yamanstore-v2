@@ -865,9 +865,13 @@ include '../../includes/header.php';
     const approvalSheinCsrf = <?php echo json_encode(yaman_csrf_token()); ?>;
     const approvalSheinBasketUrl = <?php echo json_encode($approvalBasketLink); ?>;
     const approvalSheinId = <?php echo (int)$approval_id; ?>;
+    const approvalSheinAlreadyFetched = <?php echo (int)$approvalSheinFetchedCount; ?>;
     document.getElementById('approvalSheinFetchBtn')?.addEventListener('click', async (event) => {
         const btn = event.currentTarget;
         const status = document.getElementById('approvalSheinFetchStatus');
+        if (approvalSheinAlreadyFetched > 0 && !confirm('المنتجات المجلوبة محفوظة في هذا الطلب. إعادة الجلب ستستبدلها بالمنتجات الحالية من السلة. هل تريد المتابعة؟')) {
+            return;
+        }
         btn.disabled = true;
         status.textContent = 'جارٍ جلب السلة من SHEIN… قد يستغرق ذلك دقيقة';
         try {
