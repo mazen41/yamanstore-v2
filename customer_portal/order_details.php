@@ -74,7 +74,11 @@ try {
     $order = $stmt->fetch(PDO::FETCH_ASSOC);
 
     if (!$order) {
-        die('Order not found.');
+        http_response_code(404);
+        $errorTitle = 'الطلب غير موجود';
+        $errorHint = 'تأكد من رابط الطلب أو تواصل مع الدعم.';
+        require __DIR__ . '/sorting_error_card.php';
+        exit;
     }
 
     // 3. Fetch Order Items (Kept for logic, but not displayed)
@@ -469,8 +473,16 @@ $remaining_amount = $final_amount - $paid_amount;
                                             
                                             echo htmlspecialchars($cleaned_notes); 
                                         ?>
-                                   
                                     </div>
+                                    <?php
+                                        $portalActorDisplay = $log['username'] ?? '';
+                                        if ($portalActorDisplay === '' && preg_match('/\((بواسطة المندوب:\s*[^)]+)\)/u', (string)($log['notes'] ?? ''), $portalActorMatch)) {
+                                            $portalActorDisplay = trim(str_replace('بواسطة المندوب:', 'المندوب:', $portalActorMatch[1]));
+                                        }
+                                        if ($portalActorDisplay !== ''):
+                                    ?>
+                                    <div class="text-[11px] text-gray-400 mt-1">بواسطة: <?php echo htmlspecialchars($portalActorDisplay); ?></div>
+                                    <?php endif; ?>
                                 </div>
                             </div>
                             <?php endforeach; ?>

@@ -274,8 +274,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                     $errors[] = 'أدخل رابط سلة SHEIN صالحًا (مثل https://onelink.shein.com/...).';
                 }
             }
-            if (intval($item['item_count'] ?? 0) <= 0) {
-                $errors[] = 'المنتج ' . ($index + 1) . ': إجمالي القطع إلزامي ويجب أن يكون أكبر من صفر.';
+            if (intval($item['item_count'] ?? 0) <= 0 || intval($item['item_count'] ?? 0) > 500) {
+                $errors[] = 'المنتج ' . ($index + 1) . ': إجمالي القطع يجب أن يكون بين 1 و 500.';
             }
              if (floatval($item['total'] ?? 0) <= 0) {
                 $errors[] = 'المنتج ' . ($index + 1) . ': الإجمالي إلزامي ويجب أن يكون أكبر من صفر.';
@@ -654,7 +654,7 @@ $oldPortalNotes = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['notes
                                     <label class="block text-sm font-medium text-gray-700 mb-1">إجمالي القطع *</label>
                                     <div class="flex items-center gap-2">
                                         <button type="button" data-quantity-step="-1" class="rounded border px-3 py-2" aria-label="تقليل الكمية">−</button>
-                                        <input type="number" name="items[0][item_count]" value="<?php echo htmlspecialchars($oldPortalItemCount, ENT_QUOTES, 'UTF-8'); ?>" min="1" class="w-full p-2 border border-gray-300 rounded-md item-quantity text-center" oninput="updateTotals()" required>
+                                        <input type="number" name="items[0][item_count]" value="<?php echo htmlspecialchars($oldPortalItemCount, ENT_QUOTES, 'UTF-8'); ?>" min="1" max="500" class="w-full p-2 border border-gray-300 rounded-md item-quantity text-center" oninput="updateTotals()" required>
                                         <button type="button" data-quantity-step="1" class="rounded border px-3 py-2" aria-label="زيادة الكمية">+</button>
                                     </div>
                                     <p class="mt-1 text-xs text-gray-500">سعر القطعة المحسوب: <span data-unit-price-preview>0.00</span> <?php echo htmlspecialchars($customer_currency); ?></p>
@@ -759,6 +759,7 @@ $oldPortalNotes = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['notes
                                         <span>المتبقي</span>
                                         <span class="whitespace-nowrap" dir="ltr"><span id="remainingDisplay">0</span> <?php echo htmlspecialchars($customer_currency); ?></span>
                                     </div>
+                                    <div id="portalFormValidityError" class="hidden rounded-lg border border-red-300 bg-red-50 p-2.5 text-xs font-semibold text-red-700" role="alert"></div>
                                 </div>
                             </div>
                         </div>
@@ -886,13 +887,59 @@ $oldPortalNotes = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['notes
     }
 
     function fmt(value) {
-        return Math.round(Number(value) || 0).toLocaleString('en-US');
+        return (Number(value) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     }
 
     async function updateTotals() {
+        const qtyEl = document.querySelector('input[name="items[0][item_count]"]');
+        const totalEl = document.querySelector('.item-total-input');
+        const paidEl = document.getElementById('paid_amount');
+        const validityErrEl = document.getElementById('portalFormValidityError');
+        const submitBtn = document.getElementById('submitOrderBtn');
+
+        const rawQty = qtyEl && qtyEl.value.trim() !== '' ? Number(qtyEl.value) : 1;
+        const rawTotal = totalEl && totalEl.value.trim() !== '' ? Number(totalEl.value) : 0;
+        const rawPaid = paidEl && paidEl.value.trim() !== '' ? Number(paidEl.value) : 0;
+        let invalidMsg = '';
+        if (qtyEl && qtyEl.value.trim() !== '' && (!Number.isFinite(rawQty) || rawQty < 1 || rawQty > 500 || Math.floor(rawQty) !== rawQty)) {
+            invalidMsg = 'عدد القطع يجب أن يكون رقماً صحيحاً بين 1 و 500.';
+        } else if (totalEl && totalEl.value.trim() !== '' && (!Number.isFinite(rawTotal) || rawTotal < 0)) {
+            invalidMsg = 'الإجمالي لا يمكن أن يكون سالباً.';
+        } else if (paidEl && paidEl.value.trim() !== '' && (!Number.isFinite(rawPaid) || rawPaid < 0)) {
+            invalidMsg = 'المبلغ المدفوع لا يمكن أن يكون سالباً.';
+        }
+
+        if (invalidMsg) {
+            if (validityErrEl) {
+                validityErrEl.textContent = invalidMsg;
+                validityErrEl.classList.remove('hidden');
+            }
+            if (submitBtn) {
+                submitBtn.disabled = true;
+                submitBtn.classList.add('opacity-60', 'cursor-not-allowed');
+            }
+            document.getElementById('subtotalDisplay').textContent = '0.00';
+            document.getElementById('automaticDiscountDisplay').textContent = '0.00';
+            document.getElementById('finalTotal').textContent = '0.00';
+            document.getElementById('paidDisplay').textContent = '0.00';
+            document.getElementById('remainingDisplay').textContent = '0.00';
+            const reqEl = document.getElementById('requiredPayment');
+            if (reqEl) reqEl.textContent = '0.00';
+            return;
+        }
+
+        if (validityErrEl) {
+            validityErrEl.textContent = '';
+            validityErrEl.classList.add('hidden');
+        }
+        if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.classList.remove('opacity-60', 'cursor-not-allowed');
+        }
+
         let subtotal = 0;
         document.querySelectorAll('.item-total-input').forEach(input => {
-            subtotal += parseFloat(input.value) || 0;
+            subtotal += Math.max(0, parseFloat(input.value) || 0);
         });
 
         let automaticDiscountPercentage = 0;
@@ -1180,10 +1227,11 @@ $oldPortalNotes = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['notes
                 fetchedUrl = url;
                 sheinFetchState = 'fetched';
                 if (summaryPieces) summaryPieces.textContent = String(data.item_count);
-                if (summaryTotalYer) summaryTotalYer.textContent = Number(data.order_total_yer || 0).toLocaleString('en-US', { maximumFractionDigits: 2 });
+                if (summaryTotalYer) summaryTotalYer.textContent = fmt(data.order_total_yer);
                 summaryBox?.classList.remove('hidden');
                 if (qtyInput) qtyInput.value = String(data.item_count);
-                if (totalInput) totalInput.value = String(data.order_total_yer);
+                if (totalInput) totalInput.value = Number(data.order_total_yer || 0).toFixed(2);
+                qtyInput?.dispatchEvent(new Event('input', { bubbles: true }));
                 if (typeof updateTotals === 'function') updateTotals();
             } catch (err) {
                 sheinFetchState = 'failed';
@@ -1220,6 +1268,28 @@ $oldPortalNotes = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['notes
                 }
             });
         }
+
+        function bindArabicFieldValidity(el, label, msgs = {}) {
+            if (!el) return;
+            el.addEventListener('invalid', () => {
+                el.setCustomValidity('');
+                if (el.validity.valueMissing) {
+                    el.setCustomValidity(msgs.missing || `يرجى ملء حقل ${label}.`);
+                } else if (el.validity.rangeUnderflow) {
+                    el.setCustomValidity(msgs.under || `قيمة ${label} يجب أن تكون أكبر من أو تساوي ${el.min}.`);
+                } else if (el.validity.rangeOverflow) {
+                    el.setCustomValidity(msgs.over || `قيمة ${label} يجب أن تكون أقل من أو تساوي ${el.max}.`);
+                } else if (el.validity.badInput || el.validity.stepMismatch) {
+                    el.setCustomValidity(`يرجى إدخال قيمة صالحة في حقل ${label}.`);
+                }
+            });
+            el.addEventListener('input', () => el.setCustomValidity(''));
+            el.addEventListener('change', () => el.setCustomValidity(''));
+        }
+        bindArabicFieldValidity(qtyInput, 'إجمالي القطع', { over: 'الحد الأقصى لعدد القطع هو 500 قطعة.' });
+        bindArabicFieldValidity(totalInput, 'الإجمالي');
+        bindArabicFieldValidity(document.getElementById('paid_amount'), 'المبلغ المدفوع');
+        bindArabicFieldValidity(document.getElementById('payment_proof'), 'إثبات الدفع', { missing: 'يرجى إرفاق ملف إيصال الدفع.' });
 
         // Restore fetched state after a validation reload (server still holds the fetched summary).
         const restoredSummary = <?php echo json_encode($restoredPortalSummary, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;

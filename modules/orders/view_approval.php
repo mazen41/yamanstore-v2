@@ -514,29 +514,8 @@ include '../../includes/header.php';
                 <p class="mb-3 text-sm font-bold text-gray-600">ملاحظات الإدارة (داخلية فقط - اختياري):</p>
                 <textarea name="admin_notes" id="modal_admin_notes" class="modern-input w-full h-20 placeholder-gray-400" placeholder="احتفظ بملاحظاتك حول سبب الرفض هنا..."></textarea>
 
-                <p class="mb-2 mt-4 text-sm font-bold text-gray-800">إرسال إشعار واتساب بالرفض إلى:</p>
-                <div class="space-y-2 text-right border border-gray-100 rounded-lg p-3 bg-gray-50">
-                    <?php
-                    $mob = trim($approval['customer_mobile_number'] ?? '');
-                    $wa = trim($approval['customer_whatsapp_number'] ?? '');
-                    $has_any = ($mob !== '' || $wa !== '');
-                    if (!$has_any): ?>
-                        <p class="text-xs text-gray-500">لا توجد أرقار مسجلة للعميل.</p>
-                    <?php else: ?>
-                        <?php if ($mob !== ''): ?>
-                        <label class="flex items-center gap-2 cursor-pointer text-sm">
-                            <input type="checkbox" name="whatsapp_contacts[]" value="mobile" class="rounded">
-                            <span>الجوال: <?php echo htmlspecialchars($mob); ?></span>
-                        </label>
-                        <?php endif; ?>
-                        <?php if ($wa !== ''): ?>
-                        <label class="flex items-center gap-2 cursor-pointer text-sm">
-                            <input type="checkbox" name="whatsapp_contacts[]" value="whatsapp" class="rounded">
-                            <span>واتساب: <?php echo htmlspecialchars($wa); ?></span>
-                        </label>
-                        <?php endif; ?>
-                        <p class="text-xs text-gray-500 mt-2">اترك كل الخيارات غير محددة لعدم إرسال إشعار واتساب.</p>
-                    <?php endif; ?>
+                <div class="rounded-lg border border-amber-200 bg-amber-50 p-3 mt-4 text-xs font-semibold text-amber-900">
+                    تنبيه: إشعار العميل برفض الطلب يتم يدوياً بعد تأكيد الرفض.
                 </div>
             </div>
             <div class="bg-gray-50 p-4 flex justify-end gap-3 rounded-b-2xl">

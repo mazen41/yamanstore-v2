@@ -61,10 +61,10 @@ function yaman_sorting_portal_order_counts(PDO $db, int $orderId): array
 {
     $stmt = $db->prepare("
         SELECT
-            COUNT(*) AS total_lines,
-            COALESCE(SUM(CASE WHEN status = 'scanned' THEN 1 ELSE 0 END), 0) AS sorted_lines
-        FROM order_items
-        WHERE order_id = ?
+            COALESCE(SUM(oi.quantity), 0) AS total_lines,
+            COALESCE(SUM(CASE WHEN oi.status = 'scanned' THEN oi.quantity ELSE 0 END), 0) AS sorted_lines
+        FROM order_items oi
+        WHERE oi.order_id = ?
     ");
     $stmt->execute([$orderId]);
     $row = $stmt->fetch(PDO::FETCH_ASSOC) ?: [];
@@ -176,7 +176,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
 
             $db->beginTransaction();
             $stmt = $db->prepare("
-                SELECT oi.id, oi.order_id, oi.shein_sku, oi.status AS item_status, co.status AS order_status
+                SELECT oi.id, oi.order_id, oi.product_name, oi.shein_sku, oi.status AS item_status, co.status AS order_status
                 FROM order_items oi
                 JOIN customer_orders co ON co.id = oi.order_id
                 WHERE oi.id = ?
@@ -204,16 +204,18 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 ], 409);
             }
 
-            $db->prepare("UPDATE order_items SET status = 'scanned', sorted_by = ?, sorted_at = NOW(), updated_at = NOW() WHERE id = ?")
-               ->execute([$adminUserId > 0 ? $adminUserId : null, $itemId]);
+            $db->prepare("UPDATE order_items SET status = 'scanned', sorted_by = NULL, sorted_at = NOW(), updated_at = NOW() WHERE id = ?")
+               ->execute([$itemId]);
 
+            // Delegate actions are attributed to the delegate, never to the admin session user.
             yaman_log_sorting_activity(
                 $db,
                 (int)$item['order_id'],
-                $adminUserId > 0 ? $adminUserId : null,
+                null,
                 'sorted',
                 (string)($item['shein_sku'] ?? ''),
-                $adminUserId > 0 ? '' : ('بواسطة المندوب: ' . $delegateName)
+                'بواسطة المندوب: ' . $delegateName . ' #' . (int)$delegate['id'],
+                (string)($item['product_name'] ?? '')
             );
             $db->commit();
 
@@ -235,7 +237,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
 
             $db->beginTransaction();
             $stmt = $db->prepare("
-                SELECT oi.id, oi.order_id, oi.shein_sku, oi.status AS item_status
+                SELECT oi.id, oi.order_id, oi.product_name, oi.shein_sku, oi.status AS item_status
                 FROM order_items oi
                 WHERE oi.id = ?
                 FOR UPDATE
@@ -254,10 +256,11 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 yaman_log_sorting_activity(
                     $db,
                     (int)$item['order_id'],
-                    $adminUserId > 0 ? $adminUserId : null,
+                    null,
                     'unsorted',
                     (string)($item['shein_sku'] ?? ''),
-                    $adminUserId > 0 ? '' : ('بواسطة المندوب: ' . $delegateName)
+                    'بواسطة المندوب: ' . $delegateName . ' #' . (int)$delegate['id'],
+                    (string)($item['product_name'] ?? '')
                 );
             }
             $db->commit();
@@ -446,8 +449,8 @@ $ordersStmt = $db->query("
         c.name AS customer_name,
         COALESCE(cos.status_name_ar, co.status) AS status_label,
         COALESCE(co.flat_item_count, (SELECT COALESCE(SUM(oi.quantity), 0) FROM order_items oi WHERE oi.order_id = co.id), 0) AS pieces_count,
-        (SELECT COUNT(*) FROM order_items oi WHERE oi.order_id = co.id) AS total_lines,
-        (SELECT COUNT(*) FROM order_items oi WHERE oi.order_id = co.id AND oi.status = 'scanned') AS sorted_lines
+        COALESCE(co.flat_item_count, (SELECT COALESCE(SUM(oi.quantity), 0) FROM order_items oi WHERE oi.order_id = co.id), 0) AS total_lines,
+        (SELECT COALESCE(SUM(CASE WHEN oi.status = 'scanned' THEN oi.quantity ELSE 0 END), 0) FROM order_items oi WHERE oi.order_id = co.id) AS sorted_lines
     FROM customer_orders co
     LEFT JOIN customers c ON c.id = co.customer_id
     LEFT JOIN customer_order_statuses cos ON cos.status_key = co.status
