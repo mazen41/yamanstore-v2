@@ -69,7 +69,7 @@ try {
                         o.order_number AS 'رقم الطلب',
                         DATE(o.order_date) AS 'تاريخ الطلب',
                         c.name AS 'اسم العميل',
-                        (SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = o.id) AS 'عدد القطع',
+                        COALESCE(o.flat_item_count, (SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = o.id), 0) AS 'عدد القطع',
                         cos.status_name_ar AS 'الحالة',
                         o.currency AS 'العملة',
                         o.subtotal_amount AS 'المبلغ الأصلي',

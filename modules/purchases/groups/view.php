@@ -178,7 +178,7 @@ try {
             coup.discount_type               AS coupon_discount_type,
             coup.discount_value              AS coupon_discount_value,
             COALESCE(co.automatic_discount_percentage, 0) AS automatic_discount_percentage,
-            (SELECT SUM(oi.quantity)  FROM order_items oi WHERE oi.order_id = co.id) AS total_quantity,
+            COALESCE(co.flat_item_count, (SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = co.id), 0) AS total_quantity,
             (SELECT COUNT(*)          FROM order_items oi WHERE oi.order_id = co.id) AS sorting_total_items,
             (SELECT COUNT(*)          FROM order_items oi WHERE oi.order_id = co.id AND oi.status = 'scanned') AS sorting_sorted_items,
             (SELECT COALESCE(SUM(price), 0) FROM order_damaged_items odi WHERE odi.order_id = co.id) AS damaged_amount,

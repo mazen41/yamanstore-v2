@@ -58,7 +58,7 @@ try {
     // 2. Fetch Main Order Details
     $stmt = $db->prepare("
         SELECT o.*,
-               COALESCE((SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = o.id), 0) as total_quantity
+               COALESCE(o.flat_item_count, (SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = o.id), 0) as total_quantity
         FROM customer_orders o
         WHERE o.id = ? AND o.customer_id = ?
     ");
@@ -317,7 +317,7 @@ $remaining_amount = $final_amount - $paid_amount;
                     <?php if ($isSheinOrder): ?>
                     <div class="p-4 space-y-3" id="portalOrderLines"><?php foreach ($items as $item): ?><div data-portal-order-line data-sort-state="<?= isProductSorted($item) ? 'sorted' : 'unsorted' ?>"><?= yaman_shein_render_readonly_card($item, false) ?><div class="px-1 pt-1"><?= renderProductSortingBadge($item) ?></div></div><?php endforeach; ?></div>
                     <?php else: ?>
-                    <div class="overflow-x-auto p-4" id="portalOrderLines"><table class="min-w-full text-sm"><thead><tr class="border-b text-right"><th class="p-2">#</th><th class="p-2">المنتج</th><th class="p-2 text-center">الكمية</th><th class="p-2 text-center">حالة الفرز</th></tr></thead><tbody><?php foreach ($items as $index=>$item): ?><tr data-portal-order-line data-sort-state="<?= isProductSorted($item) ? 'sorted' : 'unsorted' ?>" class="border-b"><td class="p-2"><?= $index+1 ?></td><td class="p-2"><?= htmlspecialchars((string)($item['product_name'] ?? '')) ?><?php if (!empty($item['shein_sku'])): ?><div class="font-mono text-xs text-gray-500" dir="ltr">SKU: <?= htmlspecialchars($item['shein_sku']) ?></div><?php endif; ?></td><td class="p-2 text-center"><?= (int)($item['quantity'] ?? 1) ?></td><td class="p-2 text-center"><?= renderProductSortingBadge($item) ?></td></tr><?php endforeach; ?></tbody></table></div>
+                    <div class="overflow-x-auto p-4" id="portalOrderLines"><table class="min-w-full text-sm"><thead><tr class="border-b text-right"><th class="p-2">#</th><th class="p-2">المنتج</th><th class="p-2 text-center">الكمية</th><th class="p-2 text-center">حالة الفرز</th></tr></thead><tbody><?php foreach ($items as $index=>$item): ?><tr data-portal-order-line data-sort-state="<?= isProductSorted($item) ? 'sorted' : 'unsorted' ?>" class="border-b"><td class="p-2"><?= $index+1 ?></td><td class="p-2"><?php $lineImage = (string)($item['shein_image_url'] ?? ''); $lineImageLocal = str_starts_with(ltrim($lineImage, '/'), 'uploads/orders/images/') && !str_contains($lineImage, '..'); $lineImageUrl = $lineImageLocal ? (function_exists('yaman_app_path') ? yaman_app_path('/' . ltrim($lineImage, '/')) : '../' . ltrim($lineImage, '/')) : ''; ?><?php if ($lineImageLocal): ?><img src="<?= htmlspecialchars($lineImageUrl, ENT_QUOTES, 'UTF-8') ?>" alt="" class="ml-2 inline-block h-12 w-12 rounded border object-contain" loading="lazy"><?php endif; ?><?= htmlspecialchars((string)($item['product_name'] ?? '')) ?><?php if (!empty($item['shein_sku'])): ?><div class="font-mono text-xs text-gray-500" dir="ltr">SKU: <?= htmlspecialchars($item['shein_sku']) ?></div><?php endif; ?></td><td class="p-2 text-center"><?= (int)($item['quantity'] ?? 1) ?></td><td class="p-2 text-center"><?= renderProductSortingBadge($item) ?></td></tr><?php endforeach; ?></tbody></table></div>
                     <?php endif; ?>
                 </div>
 

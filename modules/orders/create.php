@@ -11,6 +11,7 @@ require_once '../../includes/check_permissions.php';
 require_once '../../includes/accounting_functions.php';
 require_once '../../includes/order_totals.php';
 require_once '../../includes/shein_cart_session.php';
+require_once '../../includes/order_upload_helpers.php';
 require_once '../../includes/csrf.php';
 yaman_csrf_require_post();
 
@@ -43,6 +44,7 @@ try {
 }
 $error_message = '';
 $success_message = '';
+$uploadedFilesToCleanup = [];
 $creator_name = $_SESSION['username'] ?? 'المستخدم الحالي';
 
 function sheinSaveCartImage(PDO $db, int $orderId, array $product, int $displayOrder, int $userId): bool
@@ -77,6 +79,7 @@ function sheinSaveCartImage(PDO $db, int $orderId, array $product, int $displayO
     if (!is_dir($directory) && !mkdir($directory, 0755, true) && !is_dir($directory)) return false;
     $fileName = 'order_' . $orderId . '_shein_' . bin2hex(random_bytes(8)) . '.' . $extension;
     if (file_put_contents($directory . $fileName, $body, LOCK_EX) === false) return false;
+    $GLOBALS['uploadedFilesToCleanup'][] = $directory . $fileName;
     $label = trim((string)($product['goods_sn'] ?? 'SHEIN product'));
     $db->prepare("INSERT INTO order_images (order_id, image_path, image_name, image_type, image_size, display_order, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?)")
         ->execute([$orderId, 'uploads/orders/images/' . $fileName, $label, 'image/' . ($extension === 'jpg' ? 'jpeg' : $extension), strlen($body), $displayOrder, $userId]);
@@ -124,6 +127,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     $cart_import_token = trim((string)($_POST['shein_cart_import_token'] ?? ''));
     $cart_import_entry = $cart_import_token !== '' ? yaman_shein_get_import($cart_import_token, 'admin', (int)$_SESSION['user_id']) : null;
     $cart_import = is_array($cart_import_entry['cart'] ?? null) ? $cart_import_entry['cart'] : null;
+    $errors = [];
     $submittedCartItems = is_array($items) && isset($items[0]) && is_array($items[0]) ? $items[0] : [];
     $requestedSheinLineCount = max(0, (int)($_POST['shein_requested_line_count'] ?? $submittedCartItems['item_count'] ?? 0));
     $submittedSheinItems = is_array($shein_items) ? $shein_items : [];
@@ -136,8 +140,24 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     $automatic_discount_percentage = floatval($_POST['automatic_discount_percentage'] ?? 0);
     // END: New field
 
+    // Flat orders store quantity and amount on the order header, without a synthetic product row.
+    $flatItemCount = max(1, (int)($submittedCartItems['item_count'] ?? 1));
+    $flatOrderTotal = $submittedCartItems['total'] ?? '0';
+    if (!$cart_import) {
+        if (!is_numeric($flatOrderTotal) || !is_finite((float)$flatOrderTotal) || (float)$flatOrderTotal < 0) {
+            $errors[] = 'الإجمالي يجب أن يكون مبلغًا صحيحًا غير سالب.';
+            $flatOrderTotal = 0;
+        }
+        if (!is_numeric($submittedCartItems['item_count'] ?? null) || (int)$submittedCartItems['item_count'] < 1 || (float)$submittedCartItems['item_count'] !== (float)(int)$submittedCartItems['item_count']) {
+            $errors[] = 'يجب أن يكون عدد القطع واحدًا على الأقل.';
+            $flatItemCount = 1;
+        }
+        $notes = trim((string)($submittedCartItems['notes'] ?? $notes));
+        $order_link = trim((string)($submittedCartItems['product_link'] ?? $order_link));
+        $additional_link = trim((string)($submittedCartItems['additional_link'] ?? $additional_link));
+    }
+
     // 1. CLEAN UP ITEMS: Remove empty items to prevent "Product #1" ghost values
-    $errors = [];
     if ($cart_import_token !== '' && !$cart_import) {
         $errors[] = 'بيانات استيراد سلة SHEIN انتهت؛ أعد جلب السلة قبل حفظ الطلب';
         $cart_import = null;
@@ -240,7 +260,27 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             $clean_items[] = $itm;
         }
     }
-    $items = $clean_items;
+    if ($cart_import) {
+        $items = $clean_items;
+    } else {
+        $items = [[
+        'product_link' => trim((string)($submittedCartItems['product_link'] ?? '')),
+        'additional_link' => trim((string)($submittedCartItems['additional_link'] ?? '')),
+        'item_count' => $flatItemCount,
+        'quantity' => $flatItemCount,
+        'total' => round((float)$flatOrderTotal, 2),
+        'price' => $flatItemCount > 0 ? round((float)$flatOrderTotal / $flatItemCount, 4) : 0,
+        'notes' => trim((string)($submittedCartItems['notes'] ?? '')),
+        ]];
+    }
+    $flat_item_count = $cart_import ? null : $flatItemCount;
+    $submittedBasketHost = strtolower((string)parse_url((string)($submittedCartItems['product_link'] ?? ''), PHP_URL_HOST));
+    if (!$cart_import && in_array($submittedBasketHost, ['onelink.shein.com', 'm.shein.com', 'ar.shein.com'], true)) {
+        $errors[] = 'اجلب بيانات سلة SHEIN قبل حفظ الطلب.';
+    }
+
+    // Flat mode uses the standalone additional-link input; imported mode uses the row fields.
+    if (!$cart_import) $additional_link = trim((string)($_POST['additional_link'] ?? ''));
 
     // Backward compatibility for order links
     if (empty($order_link) && !empty($items) && !empty($items[0]['product_link'])) {
@@ -256,10 +296,11 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         $errors[] = 'يرجى اختيار العميل';
     }
 
-    if (empty($items) || !is_array($items) || count($items) === 0) {
+    if ($cart_import && (empty($items) || !is_array($items) || count($items) === 0)) {
         $errors[] = 'يرجى إضافة منتج واحد على الأقل';
     }
 
+    if (!$cart_import) $shein_items = [];
     $clean_shein_items = [];
     if (is_array($shein_items)) {
         foreach ($shein_items as $index => $shein_item) {
@@ -276,6 +317,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 continue;
             }
             $clean_shein_items[] = [
+                'upload_index' => (int)$index,
                 'sku'   => $shein_sku,
                 'goods_sn' => $cart_import ? $shein_sku : null,
                 'sku_code' => $cart_import ? trim((string)($shein_item['sku_code'] ?? '')) : null,
@@ -303,12 +345,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             $db->beginTransaction();
 
             // Calculate subtotal (before discount)
-            $subtotal_amount = 0;
-            foreach ($items as $item) {
+            $subtotal_amount = $cart_import
+                ? 0.0
+                : round((float)$flatOrderTotal, 2);
+            if ($cart_import) foreach ($items as $item) {
                 $quantity = (int)($item['item_count'] ?? $item['quantity'] ?? 1);
                 $unit_price = (float)($item['price'] ?? 0);
-                $line_total = round($quantity * $unit_price, 2);
-                $subtotal_amount += $line_total;
+                $subtotal_amount += round($quantity * $unit_price, 2);
             }
 
             // Get customer type information
@@ -477,10 +520,11 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                     requires_approval, created_by, customer_type_id, customer_type_name,
                     customer_type_discount, automatic_discount_percentage, automatic_discount_amount,
                     coupon_id, coupon_code, currency, invoice_number, shein_exchange_rate_sar_yer
-                    , shein_app_checkout_total_sar, shein_app_checkout_total_yer, shein_account_discount_sar, shein_account_discount_yer
+                    , shein_app_checkout_total_sar, shein_app_checkout_total_yer, shein_account_discount_sar, shein_account_discount_yer,
+                    flat_item_count
                 ) VALUES (
                     " . implode(', ', array_fill(0, 10, '?')) . ", 'new',
-                    " . implode(', ', array_fill(0, 21, '?')) . "
+                    " . implode(', ', array_fill(0, 22, '?')) . "
                 )
             ");
 
@@ -515,7 +559,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 $cart_import ? $sheinAppTotalSar : null,
                 $cart_import ? $sheinAppTotalYer : null,
                 $cart_import ? $sheinAccountDiscountSar : null,
-                $cart_import ? $sheinAccountDiscountYer : null
+                $cart_import ? $sheinAccountDiscountYer : null,
+                $flat_item_count
             ]);
 
             $order_id = $db->lastInsertId();
@@ -537,6 +582,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 ");
 
                 foreach ($shein_items as $index => $shein_item) {
+                    $uploadIndex = (int)($shein_item['upload_index'] ?? $index);
                     $sku = $cart_import
                         ? trim((string)($shein_item['goods_sn'] ?? ''))
                         : sheinNormalizeSku($shein_item['sku'] ?? '');
@@ -545,10 +591,17 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                         $manualSheinQuantity = max(1, (int)($shein_item['quantity'] ?? 1));
                         $manualSheinYer = max(0, (float)($shein_item['price'] ?? 0));
                         if ($manualSheinName === '' || $manualSheinYer <= 0) continue;
-                        $db->prepare("INSERT INTO order_items (order_id, product_name, quantity, unit_price, total_price, notes, product_link, product_status, status, unit_price_sar) VALUES (?, ?, ?, ?, ?, ?, ?, 'available', 'pending', ?)")
-                            ->execute([$order_id, mb_substr($manualSheinName, 0, 255, 'UTF-8'), $manualSheinQuantity, $manualSheinYer, round($manualSheinYer * $manualSheinQuantity, 2), $notes, $shein_item['link'] ?: null, $cart_import ? (float)$shein_item['price_sar'] : null]);
+                        $manualImage = yaman_upload_entry_at($_FILES['item_images'] ?? [], $uploadIndex);
+                        $manualImagePath = $manualImage ? yaman_store_order_upload($manualImage, (int)$order_id, (int)$_SESSION['user_id'], $db, 0, true) : null;
+                        if ($manualImagePath !== null) $uploadedFilesToCleanup[] = yaman_order_upload_absolute_path($manualImagePath);
+                        $db->prepare("INSERT INTO order_items (order_id, product_name, quantity, unit_price, total_price, notes, product_link, product_status, status, unit_price_sar, shein_image_url) VALUES (?, ?, ?, ?, ?, ?, ?, 'available', 'pending', ?, ?)")
+                            ->execute([$order_id, mb_substr($manualSheinName, 0, 255, 'UTF-8'), $manualSheinQuantity, $manualSheinYer, round($manualSheinYer * $manualSheinQuantity, 2), $notes, $shein_item['link'] ?: null, $cart_import ? (float)$shein_item['price_sar'] : null, $manualImagePath]);
                         continue;
                     }
+
+                    $manualImage = yaman_upload_entry_at($_FILES['item_images'] ?? [], $uploadIndex);
+                    $manualImagePath = $manualImage ? yaman_store_order_upload($manualImage, (int)$order_id, (int)$_SESSION['user_id'], $db, 0, true) : null;
+                    if ($manualImagePath !== null) $uploadedFilesToCleanup[] = yaman_order_upload_absolute_path($manualImagePath);
 
                     $product_data = sheinExtractProductDataBySku($sku);
                     if ($cart_import) {
@@ -575,7 +628,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                         $product_name,
                         $shein_product_id,
                         $product_data['shein_sku'],
-                        $cart_import ? ($shein_item['image'] !== '' ? $shein_item['image'] : null) : null,
+                        $cart_import ? ($shein_item['image'] !== '' ? $shein_item['image'] : null) : $manualImagePath,
                         $cart_import ? ($shein_item['color'] !== '' ? $shein_item['color'] : null) : null,
                         $cart_import ? ($shein_item['size'] !== '' ? $shein_item['size'] : null) : null,
                         $cart_import ? ($shein_item['details'] !== '' ? $shein_item['details'] : null) : null,
@@ -590,32 +643,6 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                         $notes,
                         $product_data['link'] ?: null,
                         'available',
-                    ]);
-                }
-            } else {
-                $item_stmt = $db->prepare("
-                    INSERT INTO order_items (
-                        order_id, product_name, quantity, unit_price, total_price, notes, product_link, product_status
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                ");
-
-                $item_counter = 1;
-                foreach ($items as $item) {
-                    $product_name = trim($item['name'] ?? '');
-                    // Default name logic only applies if user didn't provide one
-                    if (empty($product_name)) {
-                        $product_name = 'منتج ' . (count($items) > 1 ? '#' . $item_counter : '');
-                    }
-                    $item_counter++;
-
-                    $quantity = intval($item['item_count'] ?? $item['quantity'] ?? 1);
-                    $unit_price = floatval($item['price'] ?? 0);
-                    $total_price = round($quantity * $unit_price, 2);
-                    $product_link = trim($item['product_link'] ?? $item['link'] ?? '');
-                    $item_notes = trim($item['notes'] ?? '');
-
-                    $item_stmt->execute([
-                        $order_id, $product_name, $quantity, $unit_price, $total_price, $item_notes, $product_link, 'available'
                     ]);
                 }
             }
@@ -664,6 +691,17 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                     } catch (Throwable $imageError) {
                         error_log('Could not save SHEIN cart image for order ' . $order_id . ': ' . $imageError->getMessage());
                     }
+                }
+            }
+            $orderFiles = $_FILES['order_images'] ?? [];
+            $orderFileCount = is_array($orderFiles['name'] ?? null) ? count($orderFiles['name']) : 0;
+            for ($fileIndex = 0; $fileIndex < $orderFileCount; $fileIndex++) {
+                $orderFile = yaman_upload_entry_at($orderFiles, $fileIndex);
+                if (!$orderFile || (int)$orderFile['error'] === UPLOAD_ERR_NO_FILE) continue;
+                $savedOrderFile = yaman_store_order_upload($orderFile, (int)$order_id, (int)$_SESSION['user_id'], $db, $orderImageDisplayOrder, false);
+                if ($savedOrderFile !== null) {
+                    $uploadedFilesToCleanup[] = yaman_order_upload_absolute_path($savedOrderFile);
+                    $orderImageDisplayOrder++;
                 }
             }
             // ===================================================================
@@ -751,6 +789,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             // ===================================================================
 
             $db->commit();
+            $uploadedFilesToCleanup = [];
             if ($cart_import_token !== '') unset($_SESSION['shein_cart_imports'][$cart_import_token]);
             $success_message = 'تم إنشاء الطلب بنجاح';
             header("Location: " . yaman_app_path('/modules/orders/index.php'));
@@ -758,6 +797,11 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
         } catch (Exception $e) {
             if ($db->inTransaction()) $db->rollBack();
+            foreach ($uploadedFilesToCleanup as $uploadedPath) {
+                $absolutePath = is_string($uploadedPath) ? $uploadedPath : null;
+                if ($absolutePath !== null && is_file($absolutePath)) @unlink($absolutePath);
+            }
+            $uploadedFilesToCleanup = [];
             $error_message = 'خطأ: ' . $e->getMessage();
             error_log($e->getMessage());
         }
@@ -920,14 +964,14 @@ include '../../includes/header.php';
                         </h3>
 
                         <div class="grid grid-cols-1 gap-4">
-                            <?php $sheinImportEndpoint = 'ajax/fetch_shein_cart.php'; $sheinImportUrlName = 'items[0][product_link]'; $sheinManualFieldsSelector = '#adminManualFields'; $sheinAllowManualRows = true; include '../../includes/shein_cart_import_form.php'; ?>
+                            <?php $sheinImportEndpoint = 'ajax/fetch_shein_cart.php'; $sheinImportUrlName = 'items[0][product_link]'; $sheinManualFieldsSelector = '#adminManualFields'; $sheinAllowManualRows = true; $sheinFlatBasketLabel = 'رابط السلة'; include '../../includes/shein_cart_import_form.php'; ?>
 
-                            <div>
+                            <div data-flat-mode-fields>
                                 <label class="block text-sm font-medium text-gray-700 mb-2">رابط إضافي</label>
-                                <input type="url" name="items[0][additional_link]" class="form-input" placeholder="https://example.com/additional">
+                <input type="url" name="additional_link" class="form-input" placeholder="https://example.com/additional">
                             </div>
 
-                            <div id="adminManualFields" class="space-y-4">
+                                    <div id="adminManualFields" class="space-y-4" data-flat-mode-fields>
                                 <div class="manual-order-item grid grid-cols-2 gap-4 rounded-lg border border-gray-200 p-3">
                                     <div>
                                         <label class="block text-sm font-medium text-gray-700 mb-2">عدد القطع</label>
@@ -946,7 +990,7 @@ include '../../includes/header.php';
 
                                 <div>
                                     <label class="block text-sm font-medium text-gray-700 mb-2">ملاحظات</label>
-                                    <textarea name="items[0][notes]" class="form-input" rows="2" placeholder="أضف ملاحظات..."></textarea>
+                                <textarea name="items[0][notes]" class="form-input" rows="2" placeholder="أضف ملاحظات..."></textarea>
                                 </div>
                                 <div id="sheinSkuGroups" class="space-y-3"></div>
                             </div>
@@ -1059,6 +1103,15 @@ include '../../includes/header.php';
                     </div>
                 </div> <!-- End of grid-cols-1 md:grid-cols-2 -->
             </div> <!-- End of p-4 sm:p-6 space-y-6 -->
+
+            <div class="case-highlight mx-4 mb-4" id="orderFilesSection">
+                <h3 class="text-lg font-medium text-gray-900 mb-4"><i class="fas fa-paperclip ml-2 text-purple-600"></i>ملفات الطلب</h3>
+                <label id="orderFileDropZone" class="flex min-h-28 w-full items-center justify-center rounded-lg border-2 border-dashed border-gray-300 bg-white p-6 text-center cursor-pointer hover:border-purple-500 hover:bg-purple-50 transition">
+                    <span><i class="fas fa-cloud-upload-alt mb-2 block text-3xl text-gray-400"></i><span class="font-semibold text-purple-700">اسحب الملفات هنا أو اضغط للاختيار</span></span>
+                    <input type="file" id="order_images" name="order_images[]" multiple class="hidden" onchange="previewImages(this)">
+                </label>
+                <div id="imagePreviewContainer" class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 hidden"></div>
+            </div>
             
             <div class="px-4 py-3 sm:px-6 bg-gray-50 border-t border-gray-200 flex justify-between">
                 <button type="button" onclick="window.location.href='index.php'" class="px-4 py-2 bg-gray-200 text-gray-800 rounded-lg hover:bg-gray-300 transition duration-200 font-semibold">
@@ -1350,17 +1403,23 @@ include '../../includes/header.php';
     }
 
     let sheinImportedQuantity = null;
+    let flatQuantityBeforeImport = null;
+    let flatTotalBeforeImport = null;
     document.addEventListener('yaman:shein-cart-change', event => {
         const quantityInput = document.querySelector('input[name="items[0][item_count]"]');
         const totalInput = document.querySelector('input[name="items[0][total]"]');
         if (event.detail) {
+            flatQuantityBeforeImport = quantityInput.value;
+            flatTotalBeforeImport = totalInput.value;
             sheinImportedQuantity = Number(event.detail.item_count) || 0;
             quantityInput.value = String(event.detail.item_count);
             totalInput.value = Number(event.detail.cart_total_yer).toFixed(2);
         } else {
             sheinImportedQuantity = null;
-            quantityInput.value = '1';
-            totalInput.value = '0';
+            quantityInput.value = flatQuantityBeforeImport ?? quantityInput.value ?? '1';
+            totalInput.value = flatTotalBeforeImport ?? totalInput.value ?? '0';
+            flatQuantityBeforeImport = null;
+            flatTotalBeforeImport = null;
         }
         if (event.detail) {
             document.getElementById('sheinSkuGroups')?.replaceChildren();
@@ -1373,11 +1432,12 @@ include '../../includes/header.php';
     async function updateTotals() {
         let subtotal = 0;
         let totalQuantity = 0;
+        const basketMode = !!document.getElementById('sheinBasketUrl')?.value.trim();
 
         const totalInput = document.querySelector('input[name="items[0][total]"]');
         const quantityInput = document.querySelector('input[name="items[0][item_count]"]');
 
-        if (totalInput && quantityInput) {
+        if (totalInput && quantityInput && basketMode) {
             subtotal = parseFloat(totalInput.value) || 0;
             if (sheinImportedQuantity !== null) {
                 totalQuantity = sheinImportedQuantity;
@@ -1385,6 +1445,9 @@ include '../../includes/header.php';
                 totalQuantity = Array.from(document.querySelectorAll('input[name$="[item_count]"]'))
                     .reduce((sum, input) => sum + (parseInt(input.value, 10) || 0), 0);
             }
+        } else if (totalInput && quantityInput) {
+            subtotal = parseFloat(totalInput.value) || 0;
+            totalQuantity = parseInt(quantityInput.value, 10) || 0;
         }
 
         const discountInput = document.getElementById('automaticDiscountPercentage');
@@ -1568,30 +1631,41 @@ include '../../includes/header.php';
 
     function previewImages(input) {
         const container = document.getElementById('imagePreviewContainer');
-        container.innerHTML = '';
-        if (input.files && input.files.length > 0) {
-            container.classList.remove('hidden');
-            for (const file of input.files) {
-                const reader = new FileReader();
-                reader.onload = e => {
-                    let previewHtml;
-                    if (file.type.startsWith('image/')) {
-                        previewHtml = `<div class="relative group"><img src="${e.target.result}" class="w-full h-24 sm:h-32 object-cover rounded-lg border"></div>`;
-                    } else {
-                        // Generic preview for non-image files
-                        previewHtml = `<div class="relative group w-full h-24 sm:h-32 flex flex-col items-center justify-center bg-gray-100 border rounded-lg p-2">
-                            <i class="fas fa-file-alt text-4xl text-gray-400"></i>
-                            <span class="text-xs text-center text-gray-600 mt-2 break-all">${file.name}</span>
-                        </div>`;
-                    }
-                    container.innerHTML += previewHtml;
-                };
-                reader.readAsDataURL(file);
+        container.replaceChildren();
+        if (!input.files || input.files.length === 0) return container.classList.add('hidden');
+        container.classList.remove('hidden');
+        for (const file of input.files) {
+            const card = document.createElement('div');
+            card.className = 'flex min-h-24 flex-col items-center justify-center overflow-hidden rounded-lg border bg-gray-50 p-2';
+            if (file.type.startsWith('image/')) {
+                const image = document.createElement('img');
+                image.src = URL.createObjectURL(file);
+                image.alt = file.name;
+                image.className = 'h-24 w-full rounded object-contain';
+                card.appendChild(image);
+            } else {
+                const icon = document.createElement('i');
+                icon.className = 'fas fa-file-alt text-3xl text-gray-400';
+                card.appendChild(icon);
             }
-        } else {
-            container.classList.add('hidden');
+            const name = document.createElement('span');
+            name.className = 'mt-1 break-all text-center text-xs text-gray-600';
+            name.textContent = file.name;
+            card.appendChild(name);
+            container.appendChild(card);
         }
     }
+
+    document.getElementById('orderFileDropZone')?.addEventListener('dragover', event => { event.preventDefault(); event.currentTarget.classList.add('border-purple-500', 'bg-purple-50'); });
+    document.getElementById('orderFileDropZone')?.addEventListener('dragleave', event => { event.currentTarget.classList.remove('border-purple-500', 'bg-purple-50'); });
+    document.getElementById('orderFileDropZone')?.addEventListener('drop', event => {
+        event.preventDefault();
+        event.currentTarget.classList.remove('border-purple-500', 'bg-purple-50');
+        const input = document.getElementById('order_images');
+        if (!input || !event.dataTransfer?.files?.length) return;
+        input.files = event.dataTransfer.files;
+        previewImages(input);
+    });
 </script>
 
 <script>

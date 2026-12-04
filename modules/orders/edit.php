@@ -28,6 +28,7 @@ require_once '../../includes/accounting_functions.php';
 require_once '../../includes/order_edit_totals.php';
 require_once '../../includes/shein_cart_item_view.php';
 require_once '../../includes/shein_cart_session.php';
+require_once '../../includes/order_upload_helpers.php';
 require_once '../../includes/csrf.php';
 yaman_csrf_require_post();
 
@@ -44,6 +45,7 @@ header("Pragma: no-cache");
 
 $page_title = 'تعديل الطلب';
 $error_message = '';
+$uploadedFilesToCleanup = [];
 
 if (!isset($_GET['id']) || !is_numeric($_GET['id'])) {
     header('Location: index.php');
@@ -191,6 +193,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
     }
 
     $line_errors = [];
+    if (!$original_items && ($order['flat_item_count'] ?? null) !== null) {
+        $posted_items = [];
+    } else {
     $posted_items = array_values(array_filter(is_array($posted_items) ? $posted_items : [], static function ($item) use (&$line_errors, $original_items): bool {
         if (!is_array($item)) return false;
         $id = max(0, (int)($item['id'] ?? 0));
@@ -216,11 +221,12 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
         }
         return true;
     }));
+    }
     if ($line_errors) $error_message = implode(' ', array_unique($line_errors));
 
     if ($error_message !== '') {
         // Keep the form values and show the Arabic row validation message.
-    } elseif (empty($posted_items) && empty($posted_damaged_items)) {
+    } elseif (empty($posted_items) && empty($posted_damaged_items) && ($order['flat_item_count'] ?? null) === null) {
         $error_message = 'يجب إضافة منتج واحد على الأقل';
     } else {
         try {
@@ -308,6 +314,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                 (float)$order['subtotal_amount'], $original_items, $posted_items, $posted_damaged_items,
                 $manual_override, $manual_subtotal
             );
+            if (!$original_items && array_key_exists('flat_item_count', $order)) {
+                $flatCount = max(1, (int)($_POST['flat_item_count'] ?? $order['flat_item_count'] ?? 1));
+                $order['flat_item_count'] = $flatCount;
+                $subtotal_amount = $manual_override ? $manual_subtotal : (float)$order['subtotal_amount'];
+            } elseif ($editImport) {
+                $order['flat_item_count'] = null;
+            }
             $expected_existing_tax = round(max(0, (float)$order['total_amount'] + (float)$order['shipping_cost']) * ($configured_tax_rate / 100), 2);
             $preserve_financial_values = !$manual_override &&
                                          abs($subtotal_amount - floatval($order['subtotal_amount'])) <= 0.001 &&
@@ -437,7 +450,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                     total_amount = ?, tax_amount = ?, final_amount = ?, shipping_cost = ?,
                     additional_discount = ?, notes = ?, status = ?,
                     order_link = ?, additional_link = ?,
-                    shein_exchange_rate_sar_yer = COALESCE(?, shein_exchange_rate_sar_yer), updated_at = NOW()
+                    shein_exchange_rate_sar_yer = COALESCE(?, shein_exchange_rate_sar_yer),
+                    flat_item_count = ?, updated_at = NOW()
                 WHERE id = ?
             ");
             $update_stmt->execute([
@@ -455,6 +469,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                 empty($order_link) ? null : $order_link,
                 empty($additional_link) ? null : $additional_link,
                 $editImport ? (float)$editImport['exchange_rate_sar_yer'] : null,
+                array_key_exists('flat_item_count', $order) ? $order['flat_item_count'] : null,
                 $order_id,
             ]);
 
@@ -479,7 +494,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
             // Track which existing items have been processed
             $processed_ids = [];
 
-            foreach ($posted_items as $item) {
+            foreach ($posted_items as $postedIndex => $item) {
                 $qty        = intval($item['quantity']);
                 $total_price = floatval($item['total']);
                 $unit_price  = isset($item['_unit_price_yer']) ? (float)$item['_unit_price_yer'] : (($qty > 0) ? ($total_price / $qty) : 0);
@@ -492,6 +507,12 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                 $item_link   = $item['link'] ?? ($item['link_hidden'] ?? '');
                 $item_name   = $item['name'] ?? '';
                 $item_id     = intval($item['id'] ?? 0);
+                $itemImagePath = null;
+                if (!$isSheinImportedOrder) {
+                    $itemImageUpload = yaman_upload_entry_at($_FILES['item_images'] ?? [], (string)$postedIndex);
+                    $itemImagePath = $itemImageUpload ? yaman_store_order_upload($itemImageUpload, $order_id, (int)$_SESSION['user_id'], $db, 0, true) : null;
+                    if ($itemImagePath !== null) $uploadedFilesToCleanup[] = yaman_order_upload_absolute_path($itemImagePath);
+                }
 
                 if ($item_id > 0 && isset($existing_items_map[$item_id])) {
                     // BUG 12 FIX: Preserve 'scanned' status — never overwrite it from form post
@@ -506,13 +527,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                     $update_stmt = $db->prepare("
                         UPDATE order_items SET
                             product_name = ?, quantity = ?, unit_price = ?, unit_price_sar = ?, total_price = ?,
-                            notes = ?, product_link = ?, product_status = ?, shein_sku = ?,
+                            notes = ?, product_link = ?, product_status = ?, shein_sku = ?, shein_image_url = COALESCE(?, shein_image_url),
                             updated_at = NOW()
                         WHERE id = ?
                     ");
                     $update_stmt->execute([
                         $item_name, $qty, $unit_price, $unit_price_sar, $total_price,
-                        $item_notes, $item_link, $safe_status, $safe_sku,
+                        $item_notes, $item_link, $safe_status, $safe_sku, $itemImagePath,
                         $item_id
                     ]);
                     $processed_ids[] = $item_id;
@@ -523,7 +544,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                         $order_id, $item_name, $qty, $unit_price, $item['_unit_price_sar'] ?? null,
                         $item['_shein_imported_unit_price_sar'] ?? null, $item['_shein_original_unit_price_sar'] ?? null,
                         $total_price, $item_notes, $item_link, $item_status, $sku_value,
-                        $item['_shein_image_url'] ?? null, $item['_shein_color'] ?? null, $item['_shein_size'] ?? null,
+                        $item['_shein_image_url'] ?? $itemImagePath, $item['_shein_color'] ?? null, $item['_shein_size'] ?? null,
                         $item['_shein_details'] ?? null, $item['_shein_store_name'] ?? null, $item['_shein_short_note'] ?? null,
                     ]);
                 }
@@ -706,6 +727,10 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
 
         } catch (Throwable $e) {
             if ($db->inTransaction()) $db->rollBack();
+            foreach ($uploadedFilesToCleanup as $uploadedPath) {
+                if (is_string($uploadedPath) && is_file($uploadedPath)) @unlink($uploadedPath);
+            }
+            $uploadedFilesToCleanup = [];
             error_log('Unable to update order ' . $order_id . ': ' . $e->getMessage());
             $error_message = $e instanceof RuntimeException && $e->getMessage() === 'STALE_ORDER_EDIT'
                 ? 'تم تعديل هذا الطلب في تبويب آخر. أعد تحميل الصفحة قبل حفظ تغييراتك.'
@@ -792,9 +817,10 @@ include '../../includes/header.php';
             </div>
         <?php endif; ?>
 
-        <form method="POST" id="editOrderForm">
+        <form method="POST" id="editOrderForm" enctype="multipart/form-data">
             <?php echo yaman_csrf_field(); ?>
             <input type="hidden" name="order_updated_at" value="<?php echo htmlspecialchars((string)($order['updated_at'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>">
+            <?php if (($order['flat_item_count'] ?? null) !== null): ?><div class="mb-5 rounded-xl border border-gray-200 bg-white p-5"><h3 class="mb-3 text-lg font-bold">بيانات الطلب</h3><label class="block text-sm font-semibold">عدد القطع<input type="number" name="flat_item_count" value="<?php echo (int)$order['flat_item_count']; ?>" min="1" step="1" class="form-input mt-1"></label><div class="mt-2 text-sm text-gray-600">الإجمالي الحالي: <?php echo number_format((float)$order['subtotal_amount'], 2, '.', ','); ?> ريال</div></div><?php endif; ?>
             <?php $sheinImportEndpoint = 'ajax/fetch_shein_cart.php'; $sheinOrderLinkSelector = '#order_link'; $sheinAllowManualRows = true; include '../../includes/shein_cart_import_form.php'; ?>
             <?php if ($isSheinImportedOrder && (float)($order['shein_exchange_rate_sar_yer'] ?? 0) > 0): ?>
                 <div class="mb-5 rounded-lg border border-purple-200 bg-purple-50 p-3 text-sm text-purple-900">
@@ -895,13 +921,16 @@ include '../../includes/header.php';
                                                 <?php
                                                     $sheinImageSource = (string)($item['shein_image_url'] ?? '');
                                                     $sheinImageHost = strtolower((string)parse_url($sheinImageSource, PHP_URL_HOST));
-                                                    $showSheinImage = $isSheinImportedOrder && parse_url($sheinImageSource, PHP_URL_SCHEME) === 'https' && in_array($sheinImageHost, ['img.ltwebstatic.com', 'img.shein.com'], true);
+                                                    $showRemoteSheinImage = $isSheinImportedOrder && parse_url($sheinImageSource, PHP_URL_SCHEME) === 'https' && in_array($sheinImageHost, ['img.ltwebstatic.com', 'img.shein.com'], true);
+                                                    $showLocalManualImage = !$isSheinImportedOrder && str_starts_with(ltrim($sheinImageSource, '/'), 'uploads/orders/images/') && !str_contains($sheinImageSource, '..');
+                                                    $sheinImageUrl = $showLocalManualImage ? (function_exists('yaman_app_path') ? yaman_app_path('/' . ltrim($sheinImageSource, '/')) : '../../' . ltrim($sheinImageSource, '/')) : $sheinImageSource;
                                                 ?>
-                                                <?php if ($showSheinImage): ?>
-                                                    <img src="<?php echo htmlspecialchars($sheinImageSource, ENT_QUOTES, 'UTF-8'); ?>" alt="صورة <?php echo htmlspecialchars($item['product_name'] ?? '', ENT_QUOTES, 'UTF-8'); ?>" class="h-20 w-20 flex-none rounded-lg border bg-white object-contain" loading="lazy">
+                                                <?php if ($showRemoteSheinImage || $showLocalManualImage): ?>
+                                                    <img src="<?php echo htmlspecialchars($sheinImageUrl, ENT_QUOTES, 'UTF-8'); ?>" alt="صورة <?php echo htmlspecialchars($item['product_name'] ?? '', ENT_QUOTES, 'UTF-8'); ?>" class="h-20 w-20 flex-none rounded-lg border bg-white object-contain" loading="lazy">
                                                 <?php endif; ?>
                                                 <div class="min-w-0 flex-1 space-y-2">
                                                     <input type="text" name="items[<?php echo $index; ?>][name]" value="<?php echo htmlspecialchars($item['product_name'] ?? ''); ?>" class="form-input text-sm" placeholder="اسم المنتج">
+                                                    <?php if (!$isSheinImportedOrder): ?><label class="block text-xs text-gray-500">تغيير صورة المنتج<input type="file" name="item_images[<?php echo $index; ?>]" accept="image/*" class="mt-1 block w-full rounded border p-2"></label><?php endif; ?>
                                                     <?php if ($isSheinImportedOrder && !empty($item['shein_sku'])): ?>
                                                         <div class="space-y-1 rounded bg-purple-50 p-2 text-xs text-gray-700">
                                                             <div class="flex flex-wrap gap-x-3 gap-y-1">
@@ -1265,6 +1294,20 @@ document.addEventListener('DOMContentLoaded', () => {
     updateItemsBadge();
 
     const itemsContainer = document.getElementById('items-container');
+    itemsContainer?.addEventListener('change', event => {
+        if (!event.target.matches('input[type="file"][name^="items"]')) return;
+        const file = event.target.files?.[0];
+        if (!file) return;
+        let preview = event.target.closest('td')?.querySelector('[data-manual-image-preview]');
+        if (!preview) {
+            preview = document.createElement('img');
+            preview.dataset.manualImagePreview = '1';
+            preview.className = 'mt-2 h-20 w-20 rounded-lg border bg-white object-contain';
+            event.target.insertAdjacentElement('beforebegin', preview);
+        }
+        preview.src = URL.createObjectURL(file);
+        preview.alt = file.name;
+    });
     const updateLineTotal = (row) => {
         if (!row) return;
         const quantityInput = row.querySelector('.item-quantity');
@@ -1470,6 +1513,7 @@ function addItem() {
             <input type="hidden" name="items[${itemIndex}][link_hidden]" value="">
             <input type="hidden" name="items[${itemIndex}][price_edited]" value="0" class="price-edited-flag">
             <input type="text" name="items[${itemIndex}][name]" class="form-input text-sm" placeholder="اسم المنتج">
+            <label class="mt-2 block text-xs text-gray-500">صورة المنتج<input type="file" name="item_images[${itemIndex}]" accept="image/*" class="mt-1 block w-full rounded border p-2"></label>
         </td>
         <td class="p-2"><input type="number" name="items[${itemIndex}][quantity]" value="1" min="1" class="form-input text-center item-quantity text-sm"></td>
         <td class="p-2"><input type="number" name="items[${itemIndex}][unit_price]" value="" min="0" step="0.01" placeholder="غير مسجل" class="form-input text-center dir-ltr item-unit-price item-unit-price-yer text-sm" data-price-currency="YER"></td>

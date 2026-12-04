@@ -66,7 +66,7 @@ try {
         SELECT o.*,
                c.name as customer_name, c.customer_code, c.mobile_number, c.whatsapp_number,
                c.email, c.city_name, c.address, u.username as creator_name,
-               COALESCE((SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = o.id), 0) as total_quantity
+               COALESCE(o.flat_item_count, (SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = o.id), 0) as total_quantity
         FROM customer_orders o
         LEFT JOIN customers c ON o.customer_id = c.id
         LEFT JOIN users u ON o.created_by = u.id
@@ -107,6 +107,13 @@ try {
     $sheinLineTotals = array_sum(array_map(static fn($item) => (float)($item['total_price'] ?? 0), $items));
     $sheinSubtotalAdjustment = round((float)$order['subtotal_amount'] - $sheinLineTotals, 2);
     $sorting_summary = getOrderSortingSummaryFromItems($items);
+
+    // Keep legacy order files, but exclude SHEIN product photos already rendered on their lines.
+    $order_images_stmt = $db->prepare("SELECT * FROM order_images WHERE order_id = ? ORDER BY display_order, id");
+    $order_images_stmt->execute([$order_id]);
+    $order_images = array_values(array_filter($order_images_stmt->fetchAll(PDO::FETCH_ASSOC), static function (array $file): bool {
+        return !str_contains((string)($file['image_path'] ?? ''), '_shein_');
+    }));
 
     // Product images render on product lines; only non-image attachments are listed separately.
     $attachments_stmt = $db->prepare("SELECT * FROM order_attachments WHERE order_id = ? ORDER BY created_at DESC");
@@ -347,7 +354,11 @@ include '../../includes/header.php';
                                 <?php foreach ($items as $index => $item): ?>
                                     <tr data-order-item-line data-sort-state="<?= isProductSorted($item) ? 'sorted' : 'unsorted' ?>">
                                         <td><?php echo $index + 1; ?></td>
-                                        <td class="font-semibold text-gray-800"><?php echo htmlspecialchars($item['product_name']); ?></td>
+                                        <td class="font-semibold text-gray-800">
+                                            <?php $lineImage = (string)($item['shein_image_url'] ?? ''); $lineImageLocal = str_starts_with(ltrim($lineImage, '/'), 'uploads/orders/images/') && !str_contains($lineImage, '..'); $lineImageUrl = $lineImageLocal ? (function_exists('yaman_app_path') ? yaman_app_path('/' . ltrim($lineImage, '/')) : '../../' . ltrim($lineImage, '/')) : ''; ?>
+                                            <?php if ($lineImageLocal): ?><img src="<?= htmlspecialchars($lineImageUrl, ENT_QUOTES, 'UTF-8') ?>" alt="" class="ml-2 inline-block h-12 w-12 rounded border object-contain" loading="lazy"><?php endif; ?>
+                                            <?php echo htmlspecialchars($item['product_name']); ?>
+                                        </td>
                                         <td class="text-center">
                                             <?php if (!empty($item['shein_sku'])): ?>
                                                 <span class="inline-block bg-indigo-50 text-indigo-700 border border-indigo-200 rounded px-2 py-1 text-xs font-mono font-bold"><?php echo htmlspecialchars($item['shein_sku']); ?></span>
@@ -421,6 +432,25 @@ include '../../includes/header.php';
                     <div class="card-box">
                         <div class="card-header"><h3 class="card-title text-purple-600"><i class="fas fa-paperclip"></i> مرفقات الطلب</h3></div>
                         <div class="card-body space-y-2"><?php foreach ($attachments as $file): ?><a class="block text-blue-700 hover:underline" href="../../<?= htmlspecialchars(ltrim((string)$file['file_path'],'/')) ?>" target="_blank" rel="noopener"><?= htmlspecialchars($file['file_name']) ?></a><?php endforeach; ?></div>
+                    </div>
+                <?php endif; ?>
+
+                <?php if (!empty($order_images)): ?>
+                    <div class="card-box">
+                        <div class="card-header"><h3 class="card-title text-purple-600"><i class="fas fa-paperclip"></i> صور ومرفقات الطلب</h3></div>
+                        <div class="card-body grid grid-cols-2 gap-3 sm:grid-cols-4">
+                            <?php foreach ($order_images as $file):
+                                $relativePath = ltrim((string)($file['image_path'] ?? ''), '/');
+                                $fileUrl = function_exists('yaman_app_path') ? yaman_app_path('/' . $relativePath) : '../../' . $relativePath;
+                                $mime = strtolower((string)($file['image_type'] ?? ''));
+                                $isImage = str_starts_with($mime, 'image/') || in_array(strtolower(pathinfo($relativePath, PATHINFO_EXTENSION)), ['jpg','jpeg','png','gif','webp','bmp','svg'], true);
+                            ?>
+                                <a class="block overflow-hidden rounded-lg border border-gray-200 bg-gray-50 p-2 text-sm text-blue-700 hover:underline" href="<?= htmlspecialchars($fileUrl, ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener">
+                                    <?php if ($isImage): ?><img class="h-28 w-full rounded object-contain" src="<?= htmlspecialchars($fileUrl, ENT_QUOTES, 'UTF-8') ?>" alt="<?= htmlspecialchars((string)($file['image_name'] ?? 'ملف الطلب'), ENT_QUOTES, 'UTF-8') ?>" loading="lazy"><?php else: ?><span class="flex h-28 items-center justify-center"><i class="fas fa-file-alt text-3xl text-gray-400"></i></span><?php endif; ?>
+                                    <span class="mt-2 block truncate"><?= htmlspecialchars((string)($file['image_name'] ?? basename($relativePath)), ENT_QUOTES, 'UTF-8') ?></span>
+                                </a>
+                            <?php endforeach; ?>
+                        </div>
                     </div>
                 <?php endif; ?>
 

@@ -31,7 +31,7 @@ $placeholders = implode(',', array_fill(0, count($ids), '?'));
 $stmt = $db->prepare("
     SELECT co.id, co.order_number, c.name, c.city_name, c.mobile_number,
            co.final_amount, co.paid_amount,
-           COALESCE((SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = co.id), 0) AS piece_count
+           COALESCE(co.flat_item_count, (SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = co.id), 0) AS piece_count
     FROM customer_orders co
     JOIN customers c ON c.id = co.customer_id
     WHERE co.id IN ($placeholders)

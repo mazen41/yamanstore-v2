@@ -243,14 +243,29 @@
             <label class="block text-sm font-semibold">سعر الوحدة (SAR)<input type="number" min="0" step="0.01" inputmode="decimal" class="shein-item-price-sar mt-1 w-full rounded border p-2" name="shein_items[${formIndex}][unit_price_sar]" value="${escapeHtml(item.unit_price_sar)}"></label>
             <label class="block text-sm font-semibold">الكمية<input type="number" min="1" max="10000" class="shein-item-quantity mt-1 w-full rounded border p-2" name="shein_items[${formIndex}][quantity]" value="${escapeHtml(item.quantity)}"></label>
             <label class="block text-sm font-semibold">SKU<input type="text" class="shein-item-sku mt-1 w-full rounded border p-2 dir-ltr" name="shein_items[${formIndex}][sku]" value="${escapeHtml(item.sku)}"></label>
+            <label class="block text-sm font-semibold">صورة المنتج<input type="file" accept="image/*" class="item-image-upload mt-1 w-full rounded border p-2" name="item_images[${formIndex}]"></label>
             <div class="shein-cart-price-line">إجمالي السطر: <strong class="shein-line-sar">0.00</strong> SAR</div>
             <div class="shein-cart-yer-line">0.00 YER</div><span class="shein-line-yer hidden">0.00</span>
         </div><button type="button" class="shein-remove-row rounded border border-red-200 px-2 py-1 text-sm text-red-700" aria-label="حذف السطر">حذف</button>`;
         rows.appendChild(card);
+        const imageInput = card.querySelector('.item-image-upload');
+        imageInput?.addEventListener('change', () => { item.imageFile = imageInput.files?.[0] || null; });
+        if (item.imageFile && imageInput) {
+            try { const transfer = new DataTransfer(); transfer.items.add(item.imageFile); imageInput.files = transfer.files; } catch (_) { item.imageFile = null; }
+        }
+    }
+
+    function captureManualFiles() {
+        rows.querySelectorAll('[data-shein-manual-index]').forEach(card => {
+            const item = manualRows[Number(card.dataset.sheinManualIndex)];
+            const file = card.querySelector('.item-image-upload')?.files?.[0];
+            if (item && file) item.imageFile = file;
+        });
     }
 
     function renderRows() {
         syncRequestedLineCount();
+        captureManualFiles();
         rows.replaceChildren();
         if (importedCart) importedCart.items.forEach(renderImportedItem);
         manualRows.forEach(renderManualRow);
@@ -322,6 +337,18 @@
         manualFields.querySelectorAll('input, select, textarea, button').forEach(input => { input.disabled = !enabled; });
     }
 
+    function syncStructureMode() {
+        const basketMode = urlInput.value.trim() !== '';
+        const label = panel.querySelector('label[for="sheinBasketUrl"]');
+        if (label) label.textContent = basketMode ? (label.dataset.sheinLabel || 'رابط سلة SHEIN') : (label.dataset.flatLabel || 'رابط السلة');
+        setManualFieldsEnabled(!basketMode);
+        panel.closest('form')?.querySelectorAll('[data-flat-mode-fields]').forEach(element => element.classList.toggle('hidden', basketMode));
+        panel.querySelectorAll('[data-shein-only]').forEach(element => element.classList.toggle('hidden', !basketMode));
+        summary.classList.toggle('hidden', !importedCart);
+        lineCounter.closest('.flex')?.classList.toggle('hidden', !importedCart);
+        rows.classList.toggle('hidden', !importedCart);
+    }
+
     const form = panel.closest('form');
     if (form) {
         form.addEventListener('invalid', () => {
@@ -350,16 +377,17 @@
             tokenInput.value = data.import_token;
             data.link_cart_total_sar = Number(data.cart_total_sar);
             importedCart = data;
+            document.dispatchEvent(new CustomEvent('yaman:shein-cart-change', { detail: { item_count: data.item_count, cart_total_yer: data.cart_total_yer } }));
             manualRows = [];
             requestedLineCount.value = String(data.items.filter(item => !item._removed).length);
             renderRows();
-            setManualFieldsEnabled(false);
+            syncStructureMode();
             formWarning.classList.add('hidden');
             showMessage(`تم جلب ${data.product_count} منتجًا. تحقق من الكميات والأسعار قبل الإرسال.`, 'success');
         } catch (error) {
             if (!importedCart) tokenInput.value = '';
             renderRows();
-            setManualFieldsEnabled(!importedCart);
+            syncStructureMode();
             showMessage(error.message || 'حدث خطأ أثناء جلب سلة SHEIN.', 'error');
         } finally {
             fetchButton.disabled = false;
@@ -368,20 +396,22 @@
     });
 
     urlInput.addEventListener('input', () => {
-        if (!tokenInput.value) return;
-        tokenInput.value = '';
-        importedCart = null;
-        requestedLineCount.value = '';
-        appTotalInput.value = '';
-        appTotalYerInput.value = '';
-        appTotalManuallyEdited = false;
-        appTotalEditedCurrency.value = 'sar';
-        priceDifferenceWarning.classList.add('hidden');
-        setManualFieldsEnabled(true);
-        renderRows();
-        message.className = 'hidden';
-        document.dispatchEvent(new CustomEvent('yaman:shein-cart-change', { detail: null }));
+        if (tokenInput.value) {
+            tokenInput.value = '';
+            importedCart = null;
+            requestedLineCount.value = '';
+            appTotalInput.value = '';
+            appTotalYerInput.value = '';
+            appTotalManuallyEdited = false;
+            appTotalEditedCurrency.value = 'sar';
+            priceDifferenceWarning.classList.add('hidden');
+            renderRows();
+            message.className = 'hidden';
+            document.dispatchEvent(new CustomEvent('yaman:shein-cart-change', { detail: null }));
+        }
+        syncStructureMode();
     });
 
     renderRows();
+    syncStructureMode();
 })(window, document);

@@ -145,7 +145,7 @@ try {
                         COALESCE(o.discount_amount, 0) as discount_amount,
                         COALESCE(o.final_amount, 0) as final_amount,
                         COALESCE(o.paid_amount, 0) as paid_amount,
-                        COALESCE((SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = o.id), 0) as total_quantity,
+                        COALESCE(o.flat_item_count, (SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = o.id), 0) as total_quantity,
                         (SELECT COUNT(*) FROM order_items oi_sort WHERE oi_sort.order_id = o.id) as sorting_total_items,
                         (SELECT COUNT(*) FROM order_items oi_sort WHERE oi_sort.order_id = o.id AND oi_sort.status = 'scanned') as sorting_sorted_items,
                         (SELECT COALESCE(SUM(price), 0) FROM order_damaged_items odi WHERE odi.order_id = o.id) as damaged_amount,

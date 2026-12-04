@@ -91,7 +91,7 @@ try {
             COALESCE(o.discount_amount, 0) as discount_amount,
             COALESCE(o.final_amount, 0) as final_amount,
             COALESCE(o.paid_amount, 0) as paid_amount,
-            (SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = o.id) as total_quantity,
+            COALESCE(o.flat_item_count, (SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = o.id), 0) as total_quantity,
             (SELECT COALESCE(SUM(price), 0) FROM order_damaged_items odi WHERE odi.order_id = o.id) as damaged_amount,
             (SELECT oi.product_link FROM order_items oi WHERE oi.order_id = o.id AND oi.product_link IS NOT NULL AND oi.product_link <> '' ORDER BY oi.id LIMIT 1) as first_product_link,
             pg.group_name as purchase_group_name,

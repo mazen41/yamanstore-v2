@@ -17,7 +17,10 @@ function yaman_shein_render_readonly_card(array $item, bool $showPrices = true):
     $sku = trim((string)($item['shein_sku'] ?? $item['sku'] ?? ''));
     $image = trim((string)($item['shein_image_url'] ?? $item['image_url'] ?? ''));
     $host = strtolower((string)parse_url($image, PHP_URL_HOST));
-    if (parse_url($image, PHP_URL_SCHEME) !== 'https' || !in_array($host, ['img.ltwebstatic.com', 'img.shein.com'], true)) $image = '';
+    $isSheinImage = parse_url($image, PHP_URL_SCHEME) === 'https' && in_array($host, ['img.ltwebstatic.com', 'img.shein.com'], true);
+    $isLocalOrderImage = str_starts_with(ltrim($image, '/'), 'uploads/orders/images/') && !str_contains($image, '..') && !str_contains($image, "\0");
+    if (!$isSheinImage && !$isLocalOrderImage) $image = '';
+    elseif ($isLocalOrderImage && function_exists('yaman_app_path')) $image = yaman_app_path('/' . ltrim($image, '/'));
     $seller = trim((string)($item['shein_store_name'] ?? $item['seller_name'] ?? ''));
     $variant = trim((string)($item['shein_details'] ?? $item['attributes'] ?? ''));
     if ($variant === '') {

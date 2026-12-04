@@ -86,7 +86,7 @@ if (isset($_GET['order_id'])) {
         SELECT 
             o.*, 
             c.name as customer_name, c.whatsapp_number, c.mobile_number, c.portal_token,
-            COALESCE((SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = o.id), 0) as total_quantity,
+            COALESCE(o.flat_item_count, (SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = o.id), 0) as total_quantity,
             (SELECT COALESCE(SUM(price), 0) FROM order_damaged_items odi WHERE odi.order_id = o.id) as damaged_amount,
             coup.discount_type, coup.discount_value
         FROM customer_orders o

@@ -65,7 +65,7 @@ try {
                         COALESCE(SUM(o.final_amount - o.paid_amount), 0) as total_remaining_amount,
                         COALESCE(SUM(o.subtotal_amount), 0) as total_subtotal_amount,
                         COALESCE(SUM(o.discount_amount), 0) as total_discount_amount,
-                        COALESCE(SUM((SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = o.id)), 0) as total_quantity_sum,
+                        COALESCE(SUM(COALESCE(o.flat_item_count, (SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = o.id), 0)), 0) as total_quantity_sum,
                         COALESCE(SUM((SELECT SUM(price) FROM order_damaged_items odi WHERE odi.order_id = o.id)), 0) as total_damaged_amount
                     ";
 
