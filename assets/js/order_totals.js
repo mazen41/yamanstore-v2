@@ -46,16 +46,9 @@
         const minQuantity = Math.max(1, parseInt(quantity.min, 10) || 1);
         const oldQuantity = Math.max(minQuantity, parseInt(quantity.value, 10) || minQuantity);
         const nextQuantity = Math.max(minQuantity, oldQuantity + Number(button.dataset.quantityStep || 0));
-        const unitPrice = (Number(total.value) || 0) / oldQuantity;
         quantity.value = String(nextQuantity);
-        if (quantity.dataset.preserveTotal !== '1') {
-            total.value = (unitPrice * nextQuantity).toFixed(2);
-        }
         syncManualItemDetails(row);
         quantity.dispatchEvent(new Event('input', { bubbles: true }));
-        if (quantity.dataset.preserveTotal !== '1') {
-            total.dispatchEvent(new Event('input', { bubbles: true }));
-        }
     });
 
     document.addEventListener('input', function (event) {
