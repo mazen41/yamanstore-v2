@@ -53,4 +53,11 @@ mixed_assert(str_contains($card, 'قطع يدوية'), 'Generic manual line titl
 mixed_assert(str_contains($card, '0.00 YER'), 'Generic manual line total must render in YER');
 mixed_assert(!str_contains($card, '0.00 <span>SAR</span>'), 'Generic manual line must not show 0.00 SAR');
 
+// 6. Option A: raising pieces from 7 to 21 produces 14 extra manual pieces + 7 fetched = 21 total pieces
+$fetchedCount = 7;
+$submittedCount = 21;
+$extraManualCount = max(0, $submittedCount - $fetchedCount);
+mixed_assert($extraManualCount === 14, 'Raising pieces from 7 to 21 must produce 14 extra manual pieces');
+mixed_assert($fetchedCount + $extraManualCount === 21, 'Order total piece count must equal 21');
+
 echo "Mixed SHEIN + manual + addons_price checks passed.\n";

@@ -1438,6 +1438,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const container = document.getElementById('sheinSkuGroups');
         const badge = document.getElementById('sheinGroupsCount');
         if (!quantityInput || !container) return;
+        if (sheinImportedQuantity !== null) {
+            container.replaceChildren();
+            return;
+        }
 
         const count = Math.max(0, parseInt(quantityInput.value, 10) || 0);
 
