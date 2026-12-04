@@ -689,7 +689,7 @@ $oldPortalNotes = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['notes
                             <?php if (!$allow_no_deposit): ?>
                                 <div>
                                     <label for="paid_amount" class="block text-sm font-medium text-gray-700 mb-1">المبلغ المدفوع *</label>
-                                    <input type="number" id="paid_amount" name="paid_amount" value="<?php echo htmlspecialchars($oldPortalPaid, ENT_QUOTES, 'UTF-8'); ?>" min="0" step="1" class="w-full p-2 border border-gray-300 rounded-md" required oninput="updateTotals()">
+                                    <input type="number" id="paid_amount" name="paid_amount" value="<?php echo htmlspecialchars($oldPortalPaid, ENT_QUOTES, 'UTF-8'); ?>" min="0" step="0.01" class="w-full p-2 border border-gray-300 rounded-md" required oninput="updateTotals()">
                                     <p class="text-xs text-gray-500 mt-1">يجب أن يكون ربع الإجمالي على الأقل: <strong id="requiredPayment">0</strong> <?php echo htmlspecialchars($customer_currency); ?></p>
                                     <p class="text-xs text-red-500 mt-1">سعر الصرف الحالي: 1 SAR = <?php echo number_format($exchange_rate_sar_yer_for_ui, 2, '.', ','); ?> YER.</p>
                                 </div>
@@ -1247,17 +1247,84 @@ $oldPortalNotes = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['notes
 
         fetchBtn?.addEventListener('click', runPortalSheinFetch);
 
-        if (portalLink) {
-            portalLink.addEventListener('invalid', () => {
-                portalLink.setCustomValidity('');
-                if (portalLink.validity.valueMissing) {
-                    portalLink.setCustomValidity('يرجى إدخال رابط سلة SHEIN.');
-                } else if (portalLink.validity.typeMismatch) {
-                    portalLink.setCustomValidity('أدخل رابط سلة SHEIN صالحًا (مثل https://onelink.shein.com/...).');
+        const fieldLabels = {
+            'items[0][product_link]': 'رابط سلة SHEIN',
+            'items[0][item_count]': 'إجمالي القطع',
+            'items[0][total]': 'الإجمالي',
+            'paid_amount': 'المبلغ المدفوع',
+            'payment_proof': 'إثبات الدفع',
+        };
+        const fieldCustomMessages = {
+            'items[0][product_link]': {
+                missing: 'يرجى إدخال رابط سلة SHEIN.',
+                typeMismatch: 'أدخل رابط سلة SHEIN صالحًا (مثل https://onelink.shein.com/...).'
+            },
+            'items[0][item_count]': {
+                over: 'الحد الأقصى لعدد القطع هو 500 قطعة.'
+            },
+            'payment_proof': {
+                missing: 'يرجى إرفاق ملف إيصال الدفع.'
+            }
+        };
+
+        function getFieldLabel(el) {
+            if (!el) return 'هذا الحقل';
+            if (el.name && fieldLabels[el.name]) return fieldLabels[el.name];
+            if (el.id && fieldLabels[el.id]) return fieldLabels[el.id];
+            const container = el.closest('div');
+            const labelEl = container ? container.querySelector('label') : null;
+            return labelEl ? labelEl.textContent.replace('*', '').trim() : 'هذا الحقل';
+        }
+
+        function applyArabicValidity(el) {
+            if (!el || typeof el.setCustomValidity !== 'function') return;
+            el.setCustomValidity('');
+            const label = getFieldLabel(el);
+            const msgs = (el.name && fieldCustomMessages[el.name]) || (el.id && fieldCustomMessages[el.id]) || {};
+            if (el.validity.valueMissing) {
+                if (el.tagName === 'SELECT') {
+                    el.setCustomValidity(msgs.missing || 'يرجى اختيار عنصر من القائمة.');
+                } else {
+                    el.setCustomValidity(msgs.missing || `يرجى ملء حقل ${label}.`);
                 }
-            });
+            } else if (el.validity.typeMismatch) {
+                el.setCustomValidity(msgs.typeMismatch || `يرجى إدخال قيمة صالحة في حقل ${label}.`);
+            } else if (el.validity.rangeUnderflow) {
+                el.setCustomValidity(msgs.under || `قيمة ${label} يجب أن تكون أكبر من أو تساوي ${el.min}.`);
+            } else if (el.validity.rangeOverflow) {
+                el.setCustomValidity(msgs.over || `قيمة ${label} يجب أن تكون أقل من أو تساوي ${el.max}.`);
+            } else if (el.validity.badInput || el.validity.stepMismatch || el.validity.patternMismatch || el.validity.tooShort || el.validity.tooLong) {
+                el.setCustomValidity(`يرجى إدخال قيمة صالحة في حقل ${label}.`);
+            }
+        }
+
+        function setFieldInlineError(el, msg) {
+            if (!el) return;
+            const anchor = (el.parentElement && el.parentElement.classList.contains('flex')) ? el.parentElement : el;
+            const existing = anchor.nextElementSibling && anchor.nextElementSibling.matches('[data-portal-field-error]')
+                ? anchor.nextElementSibling
+                : null;
+            if (!msg) {
+                if (existing) existing.remove();
+                el.classList.remove('border-red-500');
+                return;
+            }
+            el.classList.add('border-red-500');
+            if (existing) {
+                existing.textContent = msg;
+            } else {
+                const p = document.createElement('p');
+                p.setAttribute('data-portal-field-error', '1');
+                p.className = 'mt-1 text-xs font-semibold text-red-600';
+                p.textContent = msg;
+                anchor.insertAdjacentElement('afterend', p);
+            }
+        }
+
+        if (portalLink) {
             portalLink.addEventListener('input', () => {
                 portalLink.setCustomValidity('');
+                setFieldInlineError(portalLink, '');
                 const current = portalLink.value.trim();
                 if (current !== fetchedUrl) {
                     clearFetchedSummary();
@@ -1269,27 +1336,37 @@ $oldPortalNotes = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['notes
             });
         }
 
-        function bindArabicFieldValidity(el, label, msgs = {}) {
-            if (!el) return;
-            el.addEventListener('invalid', () => {
+        formEl?.querySelectorAll('input, select, textarea').forEach(el => {
+            if (el.type === 'hidden') return;
+            const clearFieldError = () => {
                 el.setCustomValidity('');
-                if (el.validity.valueMissing) {
-                    el.setCustomValidity(msgs.missing || `يرجى ملء حقل ${label}.`);
-                } else if (el.validity.rangeUnderflow) {
-                    el.setCustomValidity(msgs.under || `قيمة ${label} يجب أن تكون أكبر من أو تساوي ${el.min}.`);
-                } else if (el.validity.rangeOverflow) {
-                    el.setCustomValidity(msgs.over || `قيمة ${label} يجب أن تكون أقل من أو تساوي ${el.max}.`);
-                } else if (el.validity.badInput || el.validity.stepMismatch) {
-                    el.setCustomValidity(`يرجى إدخال قيمة صالحة في حقل ${label}.`);
+                setFieldInlineError(el, '');
+                const validityErrEl = document.getElementById('portalFormValidityError');
+                if (validityErrEl && !formEl.querySelector(':invalid')) {
+                    validityErrEl.textContent = '';
+                    validityErrEl.classList.add('hidden');
                 }
-            });
-            el.addEventListener('input', () => el.setCustomValidity(''));
-            el.addEventListener('change', () => el.setCustomValidity(''));
-        }
-        bindArabicFieldValidity(qtyInput, 'إجمالي القطع', { over: 'الحد الأقصى لعدد القطع هو 500 قطعة.' });
-        bindArabicFieldValidity(totalInput, 'الإجمالي');
-        bindArabicFieldValidity(document.getElementById('paid_amount'), 'المبلغ المدفوع');
-        bindArabicFieldValidity(document.getElementById('payment_proof'), 'إثبات الدفع', { missing: 'يرجى إرفاق ملف إيصال الدفع.' });
+            };
+            el.addEventListener('input', clearFieldError);
+            el.addEventListener('change', clearFieldError);
+        });
+
+        formEl?.addEventListener('invalid', e => {
+            const el = e.target;
+            applyArabicValidity(el);
+            const msg = el.validationMessage || 'يرجى التحقق من الحقول المطلوبة.';
+            setFieldInlineError(el, msg);
+            const firstInvalid = formEl.querySelector(':invalid');
+            if (el === firstInvalid) {
+                const validityErrEl = document.getElementById('portalFormValidityError');
+                if (validityErrEl) {
+                    validityErrEl.textContent = msg;
+                    validityErrEl.classList.remove('hidden');
+                }
+                el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                setTimeout(() => el.focus({ preventScroll: true }), 0);
+            }
+        }, true);
 
         // Restore fetched state after a validation reload (server still holds the fetched summary).
         const restoredSummary = <?php echo json_encode($restoredPortalSummary, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;

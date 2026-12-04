@@ -471,14 +471,15 @@ $remaining_amount = $final_amount - $paid_amount;
                                                 return "'" . $product_counter . "'";
                                             }, $cleaned_notes);
                                             
+                                            $portalActorDisplay = $log['username'] ?? '';
+                                            if ($portalActorDisplay === '' && preg_match('/\((بواسطة المندوب:\s*[^)]+)\)/u', (string)($log['notes'] ?? ''), $portalActorMatch)) {
+                                                $portalActorDisplay = trim(str_replace('بواسطة المندوب:', 'المندوب:', $portalActorMatch[1]));
+                                                $cleaned_notes = trim(preg_replace('/\s*\(بواسطة المندوب:\s*[^)]+\)/u', '', $cleaned_notes));
+                                            }
                                             echo htmlspecialchars($cleaned_notes); 
                                         ?>
                                     </div>
                                     <?php
-                                        $portalActorDisplay = $log['username'] ?? '';
-                                        if ($portalActorDisplay === '' && preg_match('/\((بواسطة المندوب:\s*[^)]+)\)/u', (string)($log['notes'] ?? ''), $portalActorMatch)) {
-                                            $portalActorDisplay = trim(str_replace('بواسطة المندوب:', 'المندوب:', $portalActorMatch[1]));
-                                        }
                                         if ($portalActorDisplay !== ''):
                                     ?>
                                     <div class="text-[11px] text-gray-400 mt-1">بواسطة: <?php echo htmlspecialchars($portalActorDisplay); ?></div>

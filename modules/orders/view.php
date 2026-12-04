@@ -497,14 +497,17 @@ include '../../includes/header.php';
                                                 </span>
                                                 <span class="text-xs text-gray-500 dir-ltr"><?php echo formatToYemenTime($log['created_at']); ?></span>
                                             </div>
-                                            <!-- The notes contain the detailed info (e.g., price changed from X to Y) -->
-                                            <p class="text-sm text-gray-600 bg-gray-50 p-2 rounded border"><?php echo htmlspecialchars($log['notes'] ?: 'لا توجد تفاصيل'); ?></p>
                                             <?php
+                                                $rawLogNotes = (string)($log['notes'] ?? '');
                                                 $actorDisplay = $log['username'] ?? '';
-                                                if ($actorDisplay === '' && preg_match('/\((بواسطة المندوب:\s*[^)]+)\)/u', (string)($log['notes'] ?? ''), $actorMatch)) {
+                                                $displayNotes = $rawLogNotes;
+                                                if ($actorDisplay === '' && preg_match('/\((بواسطة المندوب:\s*[^)]+)\)/u', $rawLogNotes, $actorMatch)) {
                                                     $actorDisplay = trim(str_replace('بواسطة المندوب:', 'المندوب:', $actorMatch[1]));
+                                                    $displayNotes = trim(preg_replace('/\s*\(بواسطة المندوب:\s*[^)]+\)/u', '', $rawLogNotes));
                                                 }
                                             ?>
+                                            <!-- The notes contain the detailed info (e.g., price changed from X to Y) -->
+                                            <p class="text-sm text-gray-600 bg-gray-50 p-2 rounded border"><?php echo htmlspecialchars($displayNotes !== '' ? $displayNotes : 'لا توجد تفاصيل'); ?></p>
                                             <span class="text-xs text-gray-400 mt-1 block">بواسطة: <?php echo htmlspecialchars($actorDisplay !== '' ? $actorDisplay : 'النظام'); ?></span>
                                         </div>
                                     </div>
