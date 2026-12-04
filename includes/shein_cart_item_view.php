@@ -31,9 +31,11 @@ function yaman_shein_render_readonly_card(array $item, bool $showPrices = true):
     }
     $note = trim((string)($item['shein_short_note'] ?? $item['short_note'] ?? ''));
     $quantity = max(1, (int)($item['item_count'] ?? $item['quantity'] ?? 1));
+    $hasSarPrice = (isset($item['unit_price_sar']) && $item['unit_price_sar'] !== null) || (isset($item['price_sar']) && (float)$item['price_sar'] > 0);
     $current = isset($item['unit_price_sar']) ? (float)$item['unit_price_sar'] : (float)($item['price_sar'] ?? 0);
     $original = isset($item['shein_original_unit_price_sar']) ? (float)$item['shein_original_unit_price_sar'] : (float)($item['original_unit_price_sar'] ?? $current);
-    $lineYer = isset($item['total']) ? (float)$item['total'] : (isset($item['total_price']) ? (float)$item['total_price'] : (float)($item['unit_price'] ?? $item['unit_price_yer'] ?? 0) * $quantity);
+    $unitYer = (float)($item['unit_price'] ?? $item['unit_price_yer'] ?? 0);
+    $lineYer = isset($item['total']) ? (float)$item['total'] : (isset($item['total_price']) ? (float)$item['total_price'] : $unitYer * $quantity);
     $discount = yaman_shein_card_discount_percent($current, $original);
 
     ob_start();
@@ -46,9 +48,13 @@ function yaman_shein_render_readonly_card(array $item, bool $showPrices = true):
             <?php if ($variant !== ''): ?><div class="shein-cart-variant"><?= yaman_shein_card_escape($variant) ?></div><?php endif; ?>
             <?php if ($note !== ''): ?><div class="shein-cart-note"><?= yaman_shein_card_escape($note) ?></div><?php endif; ?>
             <?php if ($showPrices): ?><div class="shein-cart-price-line">
-                <strong class="shein-cart-current-price"><?= number_format($current, 2, '.', ',') ?> <span>SAR</span></strong>
-                <?php if ($original > $current): ?><s class="shein-cart-original-price"><?= number_format($original, 2, '.', ',') ?> SAR</s><?php endif; ?>
-                <?php if ($discount > 0): ?><span class="shein-cart-discount">−<?= $discount ?>%</span><?php endif; ?>
+                <?php if ($hasSarPrice): ?>
+                    <strong class="shein-cart-current-price"><?= number_format($current, 2, '.', ',') ?> <span>SAR</span></strong>
+                    <?php if ($original > $current): ?><s class="shein-cart-original-price"><?= number_format($original, 2, '.', ',') ?> SAR</s><?php endif; ?>
+                    <?php if ($discount > 0): ?><span class="shein-cart-discount">−<?= $discount ?>%</span><?php endif; ?>
+                <?php else: ?>
+                    <strong class="shein-cart-current-price"><?= number_format($unitYer, 2, '.', ',') ?> <span>YER</span></strong>
+                <?php endif; ?>
             </div>
             <div class="shein-cart-yer-line"><?= number_format($lineYer, 2, '.', ',') ?> YER</div><?php endif; ?>
             <?php if ($sku !== ''): ?><div class="shein-cart-sku text-xs font-mono text-gray-500" dir="ltr">SKU: <?= yaman_shein_card_escape($sku) ?></div><?php endif; ?>

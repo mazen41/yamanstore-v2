@@ -71,6 +71,9 @@ function sheinEnsureSchema(PDO $db): void
     try {
         $db->exec("CREATE INDEX idx_order_items_status ON order_items (status)");
     } catch (PDOException $e) { /* already exists */ }
+    try {
+        $db->exec("ALTER TABLE customer_orders ADD COLUMN addons_price DECIMAL(10, 2) NOT NULL DEFAULT 0.00 AFTER shipping_cost");
+    } catch (PDOException $e) { /* already exists */ }
 }
 
 // =============================================================================

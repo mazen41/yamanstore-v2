@@ -286,6 +286,12 @@ $page_title = 'طباعة الطلب #' . htmlspecialchars($order['order_number'
                     <span><?php echo number_format((float)$order['shipping_cost'], 2, '.', ','); ?> ريال</span>
                 </div>
                 <?php endif; ?>
+                <?php if ((float)($order['addons_price'] ?? 0) > 0): ?>
+                <div class="flex justify-between">
+                    <span class="font-semibold text-gray-600">سعر الإضافات:</span>
+                    <span><?php echo number_format((float)$order['addons_price'], 2, '.', ','); ?> ريال</span>
+                </div>
+                <?php endif; ?>
                 <div class="flex justify-between text-base font-bold text-gray-800 border-t-2 pt-2 mt-2">
                     <span>الإجمالي:</span>
                     <span><?php echo number_format((float)$order['final_amount'], 2, '.', ','); ?> ريال</span>

@@ -18,7 +18,7 @@ function yaman_order_edit_journal_discount_total(float $discount, float $additio
 
 function yaman_order_edit_financial_figures_changed(array $before, array $after): bool
 {
-    foreach (['subtotal_amount', 'automatic_discount_percentage', 'automatic_discount_amount', 'discount_amount', 'total_amount', 'tax_amount', 'final_amount', 'shipping_cost', 'additional_discount'] as $field) {
+    foreach (['subtotal_amount', 'automatic_discount_percentage', 'automatic_discount_amount', 'discount_amount', 'total_amount', 'tax_amount', 'final_amount', 'shipping_cost', 'addons_price', 'additional_discount'] as $field) {
         if (abs((float)($before[$field] ?? 0) - (float)($after[$field] ?? 0)) > 0.009) return true;
     }
     return false;

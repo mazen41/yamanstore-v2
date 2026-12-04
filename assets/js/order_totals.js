@@ -1,13 +1,21 @@
 (function (window, document) {
     'use strict';
 
-    window.yamanCalculateOrderTotals = function (subtotal, discount, shipping, taxRate) {
+    window.yamanCalculateOrderTotals = function (subtotal, discount, shipping, taxRate, addonsPrice) {
         const net = Math.max(0, (Number(subtotal) || 0) - (Number(discount) || 0));
         const shippingAmount = Math.max(0, Number(shipping) || 0);
+        const addonsAmount = Math.round((Math.max(0, Number(addonsPrice) || 0) + Number.EPSILON) * 100) / 100;
         const taxable = Math.max(0, net + shippingAmount);
         const rate = Math.max(0, Number(taxRate) || 0);
         const tax = Math.round((taxable * rate / 100 + Number.EPSILON) * 100) / 100;
-        return { subtotal: Number(subtotal) || 0, net, shipping: shippingAmount, taxable, tax, total: taxable + tax };
+        return {
+            subtotal: Number(subtotal) || 0,
+            net,
+            shipping: shippingAmount,
+            taxable,
+            tax,
+            total: Math.round((taxable + tax + addonsAmount + Number.EPSILON) * 100) / 100,
+        };
     };
 
     window.yamanCalculateMinimumDeposit = function (finalTotal) {
@@ -35,14 +43,19 @@
         const total = row.querySelector('.item-total-input');
         if (!quantity || !total) return;
 
-        const oldQuantity = Math.max(1, parseInt(quantity.value, 10) || 1);
-        const nextQuantity = Math.max(1, oldQuantity + Number(button.dataset.quantityStep || 0));
+        const minQuantity = Math.max(1, parseInt(quantity.min, 10) || 1);
+        const oldQuantity = Math.max(minQuantity, parseInt(quantity.value, 10) || minQuantity);
+        const nextQuantity = Math.max(minQuantity, oldQuantity + Number(button.dataset.quantityStep || 0));
         const unitPrice = (Number(total.value) || 0) / oldQuantity;
         quantity.value = String(nextQuantity);
-        total.value = (unitPrice * nextQuantity).toFixed(2);
+        if (quantity.dataset.preserveTotal !== '1') {
+            total.value = (unitPrice * nextQuantity).toFixed(2);
+        }
         syncManualItemDetails(row);
         quantity.dispatchEvent(new Event('input', { bubbles: true }));
-        total.dispatchEvent(new Event('input', { bubbles: true }));
+        if (quantity.dataset.preserveTotal !== '1') {
+            total.dispatchEvent(new Event('input', { bubbles: true }));
+        }
     });
 
     document.addEventListener('input', function (event) {
