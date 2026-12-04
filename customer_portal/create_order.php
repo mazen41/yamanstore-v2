@@ -322,9 +322,16 @@ $total_after_discounts = $portalTotals['final_total'];
 $final_amount = $portalTotals['final_total'];
     
     if (!$allow_no_deposit) {
-        $required_payment = $portalTotals['minimum_deposit'];
-        if ($paid_amount < $required_payment) {
-            $errors[] = 'المبلغ المدفوع يجب أن يكون على الأقل ربع قيمة الطلب (' . number_format($required_payment, 0) . ' ' . $customer_currency . ').';
+        // Exact comparison in integer minor units (no rounding of the total or the 25% minimum).
+        $finalCents = (int)round($portalTotals['final_total'] * 100);
+        $paidCents = (int)round($paid_amount * 100);
+        $minimumCentsTimesFour = $finalCents; // paid >= final / 4  <=>  paid * 4 >= final
+        if ($paidCents * 4 < $minimumCentsTimesFour) {
+            $minimumDisplay = number_format($portalTotals['final_total'] / 4, 2, '.', ',');
+            $errors[] = 'المبلغ المدفوع يجب أن يكون على الأقل ربع قيمة الطلب (' . $minimumDisplay . ' ' . $customer_currency . ').';
+        }
+        if ($paidCents > $finalCents) {
+            $errors[] = 'المبلغ المدفوع لا يمكن أن يتجاوز قيمة الطلب (' . number_format($portalTotals['final_total'], 2, '.', ',') . ' ' . $customer_currency . ').';
         }
     }
 
@@ -584,6 +591,21 @@ $oldPortalProductLink = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST[
 $oldPortalAdditionalLink = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['items'][0]['additional_link'] ?? '') : '';
 $oldPortalItemCount = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['items'][0]['item_count'] ?? '') : '';
 $oldPortalItemTotal = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['items'][0]['total'] ?? '') : '';
+// After a validation reload, restore the fetched SHEIN summary (still held in session) so the form keeps its fetched state.
+$restoredPortalSummary = null;
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $sumSess = $_SESSION['portal_shein_summaries'][$customer_id] ?? null;
+    $postedSumLink = trim((string)($_POST['items'][0]['product_link'] ?? ''));
+    if (is_array($sumSess) && $postedSumLink !== ''
+        && hash_equals((string)($sumSess['url'] ?? ''), $postedSumLink)
+        && (time() - (int)($sumSess['created_at'] ?? 0)) <= 3600) {
+        $restoredPortalSummary = [
+            'url' => (string)$sumSess['url'],
+            'item_count' => (int)$sumSess['item_count'],
+            'order_total_yer' => (float)$sumSess['order_total_yer'],
+        ];
+    }
+}
 $oldPortalCoupon = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['coupon_code'] ?? '') : '';
 $oldPortalPaid = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['paid_amount'] ?? '') : '';
 $oldPortalNotes = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['notes'] ?? '') : '';
@@ -676,6 +698,9 @@ $oldPortalNotes = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['notes
                                     <label for="payment_proof" class="block text-sm font-medium text-gray-700 mb-1">إرفاق إثبات الدفع *</label>
                                     <input type="file" id="payment_proof" name="payment_proof" class="w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100" required onchange="previewPaymentProof(this)">
                                     <div id="paymentProofPreview" class="mt-4 hidden"></div>
+                <?php if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($error_message)): ?>
+                <p class="mt-2 text-sm font-semibold text-amber-700">يرجى إعادة إرفاق إثبات الدفع فقط؛ بقية البيانات محفوظة كما هي.</p>
+                <?php endif; ?>
                                 </div>
                             <?php else: ?>
                                 <div class="p-4 bg-green-50 text-green-700 border border-green-200 rounded-lg">
@@ -1194,6 +1219,16 @@ $oldPortalNotes = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['notes
                     autoFetchTimer = setTimeout(runPortalSheinFetch, 600);
                 }
             });
+        }
+
+        // Restore fetched state after a validation reload (server still holds the fetched summary).
+        const restoredSummary = <?php echo json_encode($restoredPortalSummary, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+        if (restoredSummary && portalLink && portalLink.value.trim() === restoredSummary.url) {
+            fetchedUrl = restoredSummary.url;
+            sheinFetchState = 'fetched';
+            if (summaryPieces) summaryPieces.textContent = String(restoredSummary.item_count);
+            if (summaryTotalYer) summaryTotalYer.textContent = Number(restoredSummary.order_total_yer || 0).toLocaleString('en-US', { maximumFractionDigits: 2 });
+            summaryBox?.classList.remove('hidden');
         }
 
         formEl?.addEventListener('submit', e => {

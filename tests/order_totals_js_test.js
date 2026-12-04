@@ -13,6 +13,6 @@ assert.deepEqual(window.yamanCalculateOrderTotals(590, 0, 0, 15), {
     tax: 88.5,
     total: 678.5,
 });
-assert.equal(window.yamanCalculateMinimumDeposit(188640.2), 47161);
+assert.equal(window.yamanCalculateMinimumDeposit(188640.2), 47160.05);
 
 console.log('Shared browser order totals checks passed.');

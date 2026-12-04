@@ -20,7 +20,7 @@
 
     window.yamanCalculateMinimumDeposit = function (finalTotal) {
         const exactMinimum = Math.max(0, Number(finalTotal) || 0) / 4;
-        return Math.ceil(exactMinimum - Number.EPSILON);
+        return Math.round(exactMinimum * 100) / 100;
     };
 
     function syncManualItemDetails(row) {
