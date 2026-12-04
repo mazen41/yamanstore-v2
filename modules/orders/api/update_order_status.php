@@ -79,7 +79,19 @@ try {
             $original_lines = $db->prepare("SELECT jei.account_id, jei.type, jei.amount
                 FROM journal_entries je
                 JOIN journal_entry_items jei ON jei.entry_id = je.id
-                WHERE je.source_module = 'orders' AND je.source_id = ?");
+                WHERE je.id = (
+                    SELECT active_entry.id
+                    FROM journal_entries active_entry
+                    WHERE active_entry.source_module = 'orders'
+                      AND active_entry.source_id = ?
+                      AND NOT EXISTS (
+                          SELECT 1 FROM journal_entries superseding
+                          WHERE superseding.source_module = 'orders_reversal'
+                            AND superseding.source_id = active_entry.id
+                      )
+                    ORDER BY active_entry.id DESC
+                    LIMIT 1
+                )");
             $original_lines->execute([$order_id]);
             $reversal_items = [];
             foreach ($original_lines->fetchAll(PDO::FETCH_ASSOC) as $line) {

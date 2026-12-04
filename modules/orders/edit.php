@@ -405,6 +405,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
             if (!is_finite($shipping_cost) || $shipping_cost < 0 || !is_finite($additional_discount) || $additional_discount < 0 || $total_amount < -0.009 || $final_amount < -0.009) {
                 throw new Exception('لا يمكن أن تكون تكاليف الشحن أو الخصم سالبة.');
             }
+            if ($damaged_total - $subtotal_amount > 0.009) {
+                throw new Exception('قيمة التالف أكبر من إجمالي الطلب.');
+            }
             if ($manual_override) {
                 $expectedManualTotal = $subtotal_amount - $damaged_total - $calculated_discount - $additional_discount;
                 if (abs($manual_subtotal - $subtotal_amount) > 0.01 || abs($total_amount - $expectedManualTotal) > 0.01) {
@@ -568,6 +571,23 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
             // --- 6. Accounting (reverse the prior entry, then post the replacement) ---
             if ($financial_figures_changed) {
                 try {
+                    $ar_account_id = (int)get_accounting_setting($db, 'default_accounts_receivable_id');
+                    $discount_account_id = (int)get_accounting_setting($db, 'default_sales_discount_id');
+                    $activeJournalStmt = $db->prepare("SELECT je.id FROM journal_entries je WHERE je.source_module = 'orders' AND je.source_id = ? AND NOT EXISTS (SELECT 1 FROM journal_entries rev WHERE rev.source_module = 'orders_reversal' AND rev.source_id = je.id) ORDER BY je.id DESC LIMIT 1 FOR UPDATE");
+                    $activeJournalStmt->execute([$order_id]);
+                    $activeJournalId = (int)$activeJournalStmt->fetchColumn();
+                    $embeddedPaymentLines = [];
+                    $embeddedPaymentTotal = 0.0;
+                    if ($activeJournalId > 0) {
+                        $paymentLinesStmt = $db->prepare('SELECT jei.account_id, jei.amount FROM journal_entry_items jei JOIN accounts a ON a.id = jei.account_id WHERE jei.entry_id = ? AND jei.type = \'debit\' AND a.type = \'asset\' AND jei.account_id <> ? AND jei.account_id <> ? ORDER BY jei.id');
+                        $paymentLinesStmt->execute([$activeJournalId, $ar_account_id, $discount_account_id]);
+                        foreach ($paymentLinesStmt->fetchAll(PDO::FETCH_ASSOC) as $paymentLine) {
+                            $paymentAmount = round((float)$paymentLine['amount'], 2);
+                            if ($paymentAmount <= 0) continue;
+                            $embeddedPaymentLines[] = ['account_id' => (int)$paymentLine['account_id'], 'type' => 'debit', 'amount' => $paymentAmount];
+                            $embeddedPaymentTotal += $paymentAmount;
+                        }
+                    }
                     reverse_latest_journal_entry_by_source(
                         $db,
                         'orders',
@@ -576,16 +596,15 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                         'عكس القيد السابق لتعديل الطلب رقم ' . $order['order_number'],
                         (int)$_SESSION['user_id']
                     );
-                    $ar_account_id       = get_accounting_setting($db, 'default_accounts_receivable_id');
                     $sales_account_id    = get_accounting_setting($db, 'default_sales_revenue_id');
                     $shipping_account_id = get_accounting_setting($db, 'default_shipping_revenue_id');
-                    $discount_account_id = get_accounting_setting($db, 'default_sales_discount_id');
                     $tax_payable_id      = get_accounting_setting($db, 'default_vat_payable_id');
                     $description         = "تعديل إيراد الطلب رقم " . $order['order_number'];
                     $entry_items = [
+                        ...$embeddedPaymentLines,
                         // Keep collected cash matched against receivables. Any excess
                         // collection becomes a customer liability available for payout.
-                        ['account_id' => $ar_account_id,       'type' => 'debit',  'amount' => max($final_amount, $paid_amount)],
+                        ['account_id' => $ar_account_id,       'type' => 'debit',  'amount' => max(0, max($final_amount, $paid_amount) - $embeddedPaymentTotal)],
                         ['account_id' => $discount_account_id, 'type' => 'debit',  'amount' => $total_discount_for_journal],
                         ['account_id' => $sales_account_id,    'type' => 'credit', 'amount' => $subtotal_amount],
                         ['account_id' => $shipping_account_id, 'type' => 'credit', 'amount' => $shipping_cost],
@@ -1144,7 +1163,7 @@ include '../../includes/header.php';
                         <div class="case-card p-5 space-y-4">
                             <div>
                                 <label for="order_link" class="block text-sm font-medium text-gray-700 mb-1"><i class="fas fa-link ml-1 text-blue-500"></i> رابط الطلب</label>
-                                <input type="url" id="order_link" name="order_link" value="<?php echo htmlspecialchars($order['order_link'] ?? ''); ?>" class="form-input" placeholder="https://example.com/order">
+                                <input type="text" id="order_link" name="order_link" value="<?php echo htmlspecialchars($order['order_link'] ?? ''); ?>" class="form-input" placeholder="https://example.com/order أو وصف نصي">
                             </div>
                             <div>
                                 <label for="additional_link" class="block text-sm font-medium text-gray-700 mb-1"><i class="fas fa-link ml-1 text-purple-500"></i> رابط إضافي</label>

@@ -79,9 +79,9 @@ function yaman_normalize_order_edit_damaged_items(mixed $postedItems): array
         $name = trim(is_scalar($item['name'] ?? null) ? (string)$item['name'] : '');
         $rawPrice = $item['price'] ?? null;
         $reason = is_scalar($item['reason'] ?? null) ? trim((string)$item['reason']) : '';
-        if ($name === '' || !is_numeric($rawPrice) || !is_finite((float)$rawPrice) || (float)$rawPrice < 0
+        if ($name === '' || !is_numeric($rawPrice) || !is_finite((float)$rawPrice) || (float)$rawPrice <= 0
             || !in_array($reason, ['damaged', 'expired', 'defective'], true)) {
-            throw new InvalidArgumentException('أدخل اسم المنتج التالف وقيمته وسبباً صحيحاً.');
+            throw new InvalidArgumentException('أدخل اسم المنتج التالف وقيمة أكبر من صفر وسبباً صحيحاً.');
         }
         $link = $item['link'] ?? '';
         $notes = $item['notes'] ?? '';
