@@ -48,7 +48,7 @@ if ($baseUrl !== '' && $portalToken !== '') {
         CURLOPT_TIMEOUT => 15,
     ]);
     $html = (string)curl_exec($ch);
-    curl_close($ch);
+    unset($ch);
     preg_match('/name="csrf_token"\s+value="([^"]+)"/', $html, $m);
     $csrf = $m[1] ?? '';
     pss_assert($csrf !== '', 'Could not extract CSRF token from portal create_order.php');
