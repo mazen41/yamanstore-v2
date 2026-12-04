@@ -205,8 +205,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
         $priceValue = $item['unit_price_sar'] ?? $item['unit_price'] ?? '';
         $hasPrice = (is_numeric($priceValue) && is_finite((float)$priceValue) && (float)$priceValue > 0)
             || (is_numeric($item['total'] ?? null) && is_finite((float)$item['total']) && (float)$item['total'] > 0);
+        $isGenericManual = ($name === 'قطع يدوية' && $sku === '');
         if ($id === 0 && $name === '' && $sku === '' && !$hasPrice) return false;
-        if ($name === '' || ($sku === '' && !$hasPrice)) {
+        if ($name === '' || (!$isGenericManual && $sku === '' && !$hasPrice)) {
             if ($id > 0 && $name === '' && $sku === '' && !$hasPrice) {
                 foreach ($original_items as $original) {
                     if ((int)$original['id'] !== $id) continue;
@@ -796,9 +797,19 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
             }
             $uploadedFilesToCleanup = [];
             error_log('Unable to update order ' . $order_id . ': ' . $e->getMessage());
-            $error_message = $e instanceof RuntimeException && $e->getMessage() === 'STALE_ORDER_EDIT'
-                ? 'تم تعديل هذا الطلب في تبويب آخر. أعد تحميل الصفحة قبل حفظ تغييراتك.'
-                : 'حدث خطأ أثناء تحديث الطلب. لم يتم حفظ أي تغييرات.';
+            $knownValidationMessages = [
+                'قيمة التالف أكبر من إجمالي الطلب.',
+                'لا يمكن أن تكون تكاليف الشحن أو الإضافات أو الخصم سالبة.',
+                'الإجمالي النهائي اليدوي لا يطابق الإجمالي بعد الضريبة.',
+                'إجمالي الطلب اليدوي لا يطابق مجموع المنتجات والخصومات والشحن. راجع القيم ثم أعد الحفظ.',
+            ];
+            if ($e instanceof RuntimeException && $e->getMessage() === 'STALE_ORDER_EDIT') {
+                $error_message = 'تم تعديل هذا الطلب في تبويب آخر. أعد تحميل الصفحة قبل حفظ تغييراتك.';
+            } elseif ($e instanceof InvalidArgumentException || in_array($e->getMessage(), $knownValidationMessages, true)) {
+                $error_message = $e->getMessage();
+            } else {
+                $error_message = 'حدث خطأ أثناء تحديث الطلب. لم يتم حفظ أي تغييرات.';
+            }
         }
     }
 }
@@ -1079,7 +1090,7 @@ include '../../includes/header.php';
                                                 </select>
                                             </td>
                                             <td class="p-2" data-label="القيمة المخصومة">
-                                                <input type="number" name="damaged_items[<?php echo $index; ?>][price]" value="<?php echo number_format(floatval($item['price']), 2, '.', ''); ?>" step="0.01" min="0" class="form-input text-center dir-ltr damaged-price text-sm" required>
+                                                <input type="number" name="damaged_items[<?php echo $index; ?>][price]" value="<?php echo number_format(floatval($item['price']), 2, '.', ''); ?>" step="0.01" min="0.01" class="form-input text-center dir-ltr damaged-price text-sm" required>
                                             </td>
                                             <td class="p-2" data-label="ملاحظة"><input type="text" name="damaged_items[<?php echo $index; ?>][notes]" value="<?php echo htmlspecialchars((string)($item['notes'] ?? '')); ?>" class="form-input text-sm" placeholder="ملاحظة اختيارية"></td>
                                             <td class="p-2 text-center" data-label="حذف">
@@ -1540,12 +1551,28 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         }
     });
+
+    const modTableBody = document.getElementById('modification-table-body');
+    modTableBody?.addEventListener('invalid', event => {
+        if (!event.target.classList?.contains('damaged-price')) return;
+        event.target.setCustomValidity('');
+        if (event.target.validity.rangeUnderflow || event.target.validity.valueMissing || event.target.validity.badInput) {
+            event.target.setCustomValidity('قيمة المنتج التالف يجب أن تكون أكبر من صفر.');
+        }
+    }, true);
+    modTableBody?.addEventListener('input', event => {
+        if (event.target.classList?.contains('damaged-price')) {
+            event.target.setCustomValidity('');
+        }
+    });
 });
 
 // DB values loaded from PHP — never recalculate from products
 const DB_SUBTOTAL           = <?php echo number_format($val_subtotal, 2, '.', ''); ?>;
 const PAID_AMOUNT           = <?php echo number_format((float)($order['paid_amount'] ?? 0), 2, '.', ''); ?>;
 const ORIGINAL_ITEM_TOTALS  = <?php echo json_encode(array_map(static fn($item) => ['id' => (int)$item['id'], 'total' => (float)($item['total_price'] ?? 0)], $original_items), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT); ?>;
+const EDIT_IS_SHEIN         = <?php echo $isSheinImportedOrder ? 'true' : 'false'; ?>;
+const EDIT_SHEIN_APP_TOTAL_YER = <?php echo ($order['shein_app_checkout_total_yer'] ?? null) !== null ? json_encode((float)$order['shein_app_checkout_total_yer']) : 'null'; ?>;
 const DB_PRIMARY_DISCOUNT   = <?php echo number_format($val_primary_discount, 2, '.', ''); ?>;
 const DISCOUNT_IS_COUPON    = <?php echo $is_coupon_discount ? 'true' : 'false'; ?>;
 const DISCOUNT_TYPE         = '<?php echo htmlspecialchars($order['coupon_discount_type'] ?? 'automatic'); ?>';
@@ -1576,11 +1603,18 @@ function updateAllTotals() {
     });
     const subtotal = Math.round((DB_SUBTOTAL + subtotalDelta) * 100) / 100;
     document.getElementById('subtotal_input').value = subtotal.toFixed(2);
+    const lineSum = Array.from(document.querySelectorAll('#items-container .item-row .item-total'))
+        .reduce((sum, input) => sum + (parseFloat(input.value) || 0), 0);
     const sheinAdjustment = document.getElementById('shein_adjustment_preview');
     if (sheinAdjustment) {
-        const lineSum = Array.from(document.querySelectorAll('#items-container .item-row .item-total'))
-            .reduce((sum, input) => sum + (parseFloat(input.value) || 0), 0);
         sheinAdjustment.value = (subtotal - lineSum).toFixed(2);
+    }
+    const diffWarning = document.getElementById('sheinPriceDifferenceWarning');
+    if (diffWarning && EDIT_IS_SHEIN) {
+        const hasAppDiff = EDIT_SHEIN_APP_TOTAL_YER !== null
+            ? Math.abs(lineSum - EDIT_SHEIN_APP_TOTAL_YER) >= 0.01
+            : Math.abs(subtotal - lineSum) >= 0.01;
+        diffWarning.classList.toggle('hidden', !hasAppDiff);
     }
 
     // Damaged total = sum of damaged inputs
@@ -1683,7 +1717,7 @@ function addModificationRow(source = null) {
                 ${source ? '<option value="damaged">تالف</option><option value="expired">منتهي</option>' : '<option value="damaged">تالف</option><option value="expired">منتهي</option><option value="defective">مفقود</option>'}
             </select>
         </td>
-        <td class="p-2" data-label="القيمة المخصومة"><input type="number" name="damaged_items[${modificationIndex}][price]" value="${Number(source?.amount || 0).toFixed(2)}" step="0.01" min="0" class="form-input text-center dir-ltr damaged-price text-sm" required></td>
+        <td class="p-2" data-label="القيمة المخصومة"><input type="number" name="damaged_items[${modificationIndex}][price]" value="${Number(source?.amount || 0).toFixed(2)}" step="0.01" min="0.01" class="form-input text-center dir-ltr damaged-price text-sm" required></td>
         <td class="p-2" data-label="ملاحظة"><input type="text" name="damaged_items[${modificationIndex}][notes]" class="form-input text-sm" placeholder="ملاحظة اختيارية"></td>
         <td class="p-2 text-center" data-label="حذف"><button type="button" class="btn-delete-row" onclick="removeModificationRow(this)" title="حذف">&#10005;</button></td>
     `;

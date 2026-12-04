@@ -11,7 +11,11 @@ yaman_csrf_require_post();
 // --- 1. Customer Authentication via Token ---
 $token = $_GET['token'] ?? '';
 if (empty($token)) {
-    die('Invalid access link. Please use the link provided to you.');
+    http_response_code(401);
+    $errorTitle = 'رابط الدخول غير صالح';
+    $errorHint = 'اطلب من مرسل رابط البوابة إرسال رابط جديد.';
+    require __DIR__ . '/sorting_error_card.php';
+    exit;
 }
 
 $stmt = $db->prepare("
@@ -24,7 +28,11 @@ $stmt->execute([$token]);
 $customer = $stmt->fetch(PDO::FETCH_ASSOC);
 
 if (!$customer) {
-    die('Invalid or expired link. Please contact support.');
+    http_response_code(401);
+    $errorTitle = 'رابط الدخول غير صالح';
+    $errorHint = 'اطلب من مرسل رابط البوابة إرسال رابط جديد.';
+    require __DIR__ . '/sorting_error_card.php';
+    exit;
 }
 
 $customer_id = $customer['id'];
@@ -298,8 +306,18 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         $errors[] = 'يرجى إضافة منتج واحد على الأقل (الرابط إلزامي، السعر إلزامي، وإجمالي القطع إلزامي ويجب أن يكون أكبر من صفر).';
     } else {
         foreach ($items as $index => $item) {
-            if (empty(trim($item['product_link'] ?? '')) && empty(trim($item['additional_link'] ?? ''))) {
+            $pLink = trim((string)($item['product_link'] ?? ''));
+            if (empty($pLink) && empty(trim($item['additional_link'] ?? ''))) {
                  $errors[] = 'المنتج ' . ($index + 1) . ': رابط المنتج أو رابط إضافي إلزامي.';
+            } elseif ($pLink !== '') {
+                $pParts = parse_url($pLink);
+                $pScheme = strtolower((string)($pParts['scheme'] ?? ''));
+                $pHost = strtolower((string)($pParts['host'] ?? ''));
+                $validSheinHost = in_array($pHost, ['onelink.shein.com', 'm.shein.com', 'ar.shein.com', 'shein.com'], true)
+                    || str_ends_with($pHost, '.shein.com');
+                if ($pScheme !== 'https' || !$validSheinHost) {
+                    $errors[] = 'أدخل رابط سلة SHEIN صالحًا (مثل https://onelink.shein.com/...).';
+                }
             }
             if (intval($item['item_count'] ?? 0) <= 0) {
                 $errors[] = 'المنتج ' . ($index + 1) . ': إجمالي القطع إلزامي ويجب أن يكون أكبر من صفر.';
@@ -605,6 +623,15 @@ $final_amount = $portalTotals['final_total'];
                 </div>
             <?php endif; ?>
 
+<?php
+$oldPortalProductLink = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['items'][0]['product_link'] ?? '') : '';
+$oldPortalAdditionalLink = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['items'][0]['additional_link'] ?? '') : '';
+$oldPortalItemCount = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['items'][0]['item_count'] ?? '') : '';
+$oldPortalItemTotal = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['items'][0]['total'] ?? '') : '';
+$oldPortalCoupon = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['coupon_code'] ?? '') : '';
+$oldPortalPaid = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['paid_amount'] ?? '') : '';
+$oldPortalNotes = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['notes'] ?? '') : '';
+?>
             <form method="POST" enctype="multipart/form-data" class="p-6 sm:p-8 space-y-8">
                 <?php echo yaman_csrf_field(); ?>
                 <!-- Hidden inputs -->
@@ -619,12 +646,12 @@ $final_amount = $portalTotals['final_total'];
                         <div id="portalManualFields" class="space-y-4 item-row">
                             <div>
                                 <label class="block text-sm font-medium text-gray-700 mb-1">رابط سلة SHEIN *</label>
-                                <input type="text" id="portalProductLink" name="items[0][product_link]" class="w-full p-2 border border-gray-300 rounded-md" placeholder="الصق رابط السلة هنا" required>
+                                <input type="url" id="portalProductLink" name="items[0][product_link]" value="<?php echo htmlspecialchars($oldPortalProductLink, ENT_QUOTES, 'UTF-8'); ?>" class="w-full p-2 border border-gray-300 rounded-md" placeholder="https://onelink.shein.com/..." required>
                             </div>
                             
                             <div>
                                 <label class="block text-sm font-medium text-gray-700 mb-1">رابط إضافي للمنتج (اختياري)</label>
-                                <input type="text" name="items[0][additional_link]" class="w-full p-2 border border-gray-300 rounded-md" placeholder="رابط آخر للمنتج">
+                                <input type="text" name="items[0][additional_link]" value="<?php echo htmlspecialchars($oldPortalAdditionalLink, ENT_QUOTES, 'UTF-8'); ?>" class="w-full p-2 border border-gray-300 rounded-md" placeholder="رابط آخر للمنتج">
                             </div>
 
                             <div class="manual-order-item grid grid-cols-1 sm:grid-cols-2 gap-4 rounded-lg border border-gray-200 p-3">
@@ -632,14 +659,14 @@ $final_amount = $portalTotals['final_total'];
                                     <label class="block text-sm font-medium text-gray-700 mb-1">إجمالي القطع *</label>
                                     <div class="flex items-center gap-2">
                                         <button type="button" data-quantity-step="-1" class="rounded border px-3 py-2" aria-label="تقليل الكمية">−</button>
-                                        <input type="number" name="items[0][item_count]" min="1" class="w-full p-2 border border-gray-300 rounded-md item-quantity text-center" oninput="updateTotals()" required>
+                                        <input type="number" name="items[0][item_count]" value="<?php echo htmlspecialchars($oldPortalItemCount, ENT_QUOTES, 'UTF-8'); ?>" min="1" class="w-full p-2 border border-gray-300 rounded-md item-quantity text-center" oninput="updateTotals()" required>
                                         <button type="button" data-quantity-step="1" class="rounded border px-3 py-2" aria-label="زيادة الكمية">+</button>
                                     </div>
                                     <p class="mt-1 text-xs text-gray-500">سعر القطعة المحسوب: <span data-unit-price-preview>0.00</span> <?php echo htmlspecialchars($customer_currency); ?></p>
                                 </div>
                                 <div>
                                     <label class="block text-sm font-medium text-gray-700 mb-1">الإجمالي <?php echo htmlspecialchars($customer_currency); ?> *</label>
-                                    <input type="number" name="items[0][total]" min="0" step="0.01" class="w-full p-2 border border-gray-300 rounded-md item-total-input" oninput="updateTotals()" required>
+                                    <input type="number" name="items[0][total]" value="<?php echo htmlspecialchars($oldPortalItemTotal, ENT_QUOTES, 'UTF-8'); ?>" min="0" step="0.01" class="w-full p-2 border border-gray-300 rounded-md item-total-input" oninput="updateTotals()" required>
                                 </div>
                             </div>
                         </div>
@@ -657,7 +684,7 @@ $final_amount = $portalTotals['final_total'];
                             <div>
                                 <label for="coupon_code" class="block text-sm font-medium text-gray-700 mb-1">كود الكوبون (اختياري)</label>
                                 <div class="flex items-center space-x-2 rtl:space-x-reverse">
-                                    <input type="text" id="coupon_code" name="coupon_code" class="flex-grow p-2 border border-gray-300 rounded-md uppercase" placeholder="أدخل الكود إن وجد">
+                                    <input type="text" id="coupon_code" name="coupon_code" value="<?php echo htmlspecialchars($oldPortalCoupon, ENT_QUOTES, 'UTF-8'); ?>" class="flex-grow p-2 border border-gray-300 rounded-md uppercase" placeholder="أدخل الكود إن وجد">
                                     <button type="button" onclick="applyCoupon()" class="px-4 py-2 bg-indigo-500 text-white font-semibold rounded-md hover:bg-indigo-600 transition">تطبيق</button>
                                     <button type="button" id="cancelCouponBtn" onclick="cancelCoupon()" class="hidden px-4 py-2 bg-red-500 text-white font-semibold rounded-md hover:bg-red-600 transition whitespace-nowrap"><i class="fas fa-times ml-1"></i>إلغاء الكوبون</button>
                                 </div>
@@ -667,7 +694,7 @@ $final_amount = $portalTotals['final_total'];
                             <?php if (!$allow_no_deposit): ?>
                                 <div>
                                     <label for="paid_amount" class="block text-sm font-medium text-gray-700 mb-1">المبلغ المدفوع *</label>
-                                    <input type="number" id="paid_amount" name="paid_amount" min="0" step="1" class="w-full p-2 border border-gray-300 rounded-md" required oninput="updateTotals()">
+                                    <input type="number" id="paid_amount" name="paid_amount" value="<?php echo htmlspecialchars($oldPortalPaid, ENT_QUOTES, 'UTF-8'); ?>" min="0" step="1" class="w-full p-2 border border-gray-300 rounded-md" required oninput="updateTotals()">
                                     <p class="text-xs text-gray-500 mt-1">يجب أن يكون ربع الإجمالي على الأقل: <strong id="requiredPayment">0</strong> <?php echo htmlspecialchars($customer_currency); ?></p>
                                     <p class="text-xs text-red-500 mt-1">سعر الصرف الحالي: 1 SAR = <?php echo number_format($exchange_rate_sar_yer_for_ui, 2, '.', ','); ?> YER.</p>
                                 </div>
@@ -685,7 +712,7 @@ $final_amount = $portalTotals['final_total'];
 
                             <div>
                                 <label for="notes" class="block text-sm font-medium text-gray-700 mb-1">ملاحظات إضافية</label>
-                                <textarea id="notes" name="notes" rows="3" class="w-full p-2 border border-gray-300 rounded-md" placeholder="أضف أي ملاحظات تخص الطلب هنا..."></textarea>
+                                <textarea id="notes" name="notes" rows="3" class="w-full p-2 border border-gray-300 rounded-md" placeholder="أضف أي ملاحظات تخص الطلب هنا..."><?php echo htmlspecialchars($oldPortalNotes, ENT_QUOTES, 'UTF-8'); ?></textarea>
                             </div>
                         </div>
                     </div>
@@ -1079,6 +1106,22 @@ $final_amount = $portalTotals['final_total'];
     function closeWhatsappModal() {
         document.getElementById('whatsappSuccessModal').classList.add('hidden');
     }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        const portalLink = document.getElementById('portalProductLink');
+        if (portalLink) {
+            portalLink.addEventListener('invalid', () => {
+                portalLink.setCustomValidity('');
+                if (portalLink.validity.valueMissing) {
+                    portalLink.setCustomValidity('يرجى إدخال رابط سلة SHEIN.');
+                } else if (portalLink.validity.typeMismatch) {
+                    portalLink.setCustomValidity('أدخل رابط سلة SHEIN صالحًا (مثل https://onelink.shein.com/...).');
+                }
+            });
+            portalLink.addEventListener('input', () => portalLink.setCustomValidity(''));
+        }
+        if (typeof updateTotals === 'function') updateTotals();
+    });
 </script>
 </body>
 </html>

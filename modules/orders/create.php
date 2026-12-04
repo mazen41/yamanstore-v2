@@ -966,6 +966,27 @@ include '../../includes/header.php';
             </div>
         <?php endif; ?>
 
+<?php
+$oldCustomerId = $_SERVER['REQUEST_METHOD'] === 'POST' ? (int)($_POST['customer_id'] ?? 0) : 0;
+$oldCustomerSearch = '';
+if ($oldCustomerId > 0) {
+    foreach ($customers as $c) {
+        if ((int)$c['id'] === $oldCustomerId) {
+            $oldCustomerSearch = $c['name'] . ' (' . $c['customer_code'] . ')';
+            break;
+        }
+    }
+}
+$oldBasketLink = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['items'][0]['product_link'] ?? $_POST['order_link'] ?? '') : '';
+$oldAdditionalLink = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['additional_link'] ?? '') : '';
+$oldItemCount = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['items'][0]['item_count'] ?? '1') : '1';
+$oldItemTotal = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['items'][0]['total'] ?? '0') : '0';
+$oldAddonsPrice = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['addons_price'] ?? '0') : '0';
+$oldItemNotes = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['items'][0]['notes'] ?? '') : '';
+$oldShippingCost = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['shipping_cost'] ?? '0') : '0';
+$oldOrderNotes = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['notes'] ?? '') : '';
+$oldCouponCode = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['coupon_code'] ?? '') : '';
+?>
         <!-- Order Form -->
         <form method="POST" id="orderForm" enctype="multipart/form-data" class="bg-white shadow rounded-lg overflow-hidden">
             <?php echo yaman_csrf_field(); ?>
@@ -981,7 +1002,7 @@ include '../../includes/header.php';
                     </label>
                     <div class="relative">
                         <div class="relative">
-                            <input type="text" id="customerSearch" class="form-input w-full pl-10" placeholder="ابحث بالاسم, الجوال, أو الكود..." autocomplete="off">
+                            <input type="text" id="customerSearch" value="<?php echo htmlspecialchars($oldCustomerSearch, ENT_QUOTES, 'UTF-8'); ?>" class="form-input w-full pl-10" placeholder="ابحث بالاسم, الجوال, أو الكود..." autocomplete="off">
                             <i class="fas fa-search absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400"></i>
                         </div>
                         <div id="searchResults" class="absolute z-[9999] w-full bg-white border border-gray-300 rounded-lg shadow-lg mt-1 max-h-64 overflow-y-auto hidden"></div>
@@ -990,7 +1011,7 @@ include '../../includes/header.php';
                     <select id="customer_id" name="customer_id" class="hidden" required>
                         <option value="">-- اختر العميل --</option>
                         <?php foreach ($customers as $customer): ?>
-                            <option value="<?php echo htmlspecialchars($customer['id']); ?>"
+                            <option value="<?php echo htmlspecialchars($customer['id']); ?>" <?php echo ((int)$customer['id'] === $oldCustomerId) ? 'selected' : ''; ?>
                                 data-mobile="<?php echo htmlspecialchars($customer['mobile_number'] ?? ''); ?>"
                                 data-whatsapp="<?php echo htmlspecialchars($customer['whatsapp_number'] ?? ''); ?>"
                                 data-email="<?php echo htmlspecialchars($customer['email'] ?? ''); ?>"
@@ -1042,7 +1063,7 @@ include '../../includes/header.php';
 
                             <div>
                                 <label class="block text-sm font-medium text-gray-700 mb-2">رابط إضافي</label>
-                <input type="url" name="additional_link" class="form-input" placeholder="https://example.com/additional">
+                <input type="url" name="additional_link" value="<?php echo htmlspecialchars($oldAdditionalLink, ENT_QUOTES, 'UTF-8'); ?>" class="form-input" placeholder="https://example.com/additional">
                             </div>
 
                                     <div id="adminManualFields" class="space-y-4">
@@ -1051,7 +1072,7 @@ include '../../includes/header.php';
                                         <label class="block text-sm font-medium text-gray-700 mb-2">عدد القطع</label>
                                         <div class="flex items-center gap-2">
                                             <button type="button" data-quantity-step="-1" class="rounded border px-3 py-2" aria-label="تقليل الكمية">−</button>
-                                            <input type="number" name="items[0][item_count]" value="1" min="1" max="10000" class="form-input item-quantity text-center" oninput="updateTotals()">
+                                            <input type="number" name="items[0][item_count]" value="<?php echo htmlspecialchars($oldItemCount, ENT_QUOTES, 'UTF-8'); ?>" min="1" max="10000" class="form-input item-quantity text-center" oninput="updateTotals()">
                                             <button type="button" data-quantity-step="1" class="rounded border px-3 py-2" aria-label="زيادة الكمية">+</button>
                                         </div>
                                         <p class="mt-1 text-xs text-gray-500">سعر القطعة المحسوب: <span data-unit-price-preview>0.00</span> ريال</p>
@@ -1059,11 +1080,11 @@ include '../../includes/header.php';
                                     <div class="space-y-3">
                                         <div>
                                             <label class="block text-sm font-medium text-gray-700 mb-2">الإجمالي (ريال)</label>
-                                            <input type="number" name="items[0][total]" value="0" min="0" max="99999999.99" step="0.01" class="form-input item-total-input" oninput="updateTotals()">
+                                            <input type="number" name="items[0][total]" value="<?php echo htmlspecialchars($oldItemTotal, ENT_QUOTES, 'UTF-8'); ?>" min="0" max="99999999.99" step="0.01" class="form-input item-total-input" oninput="updateTotals()">
                                         </div>
                                         <div>
                                             <label for="addonsPrice" class="block text-sm font-medium text-gray-700 mb-2">سعر الإضافات</label>
-                                            <input type="number" name="addons_price" id="addonsPrice" value="0" min="0" max="99999999.99" step="0.01" class="form-input text-left dir-ltr" oninput="updateTotals()">
+                                            <input type="number" name="addons_price" id="addonsPrice" value="<?php echo htmlspecialchars($oldAddonsPrice, ENT_QUOTES, 'UTF-8'); ?>" min="0" max="99999999.99" step="0.01" class="form-input text-left dir-ltr" oninput="updateTotals()">
                                         </div>
                                     </div>
                                 </div>
@@ -1083,7 +1104,7 @@ include '../../includes/header.php';
 
                                 <div>
                                     <label class="block text-sm font-medium text-gray-700 mb-2">ملاحظات</label>
-                                <textarea name="items[0][notes]" class="form-input" rows="2" placeholder="أضف ملاحظات..."></textarea>
+                                <textarea name="items[0][notes]" class="form-input" rows="2" placeholder="أضف ملاحظات..."><?php echo htmlspecialchars($oldItemNotes, ENT_QUOTES, 'UTF-8'); ?></textarea>
                                 </div>
                                 <div id="sheinSkuGroups" class="space-y-3"></div>
                             </div>
@@ -1152,7 +1173,7 @@ include '../../includes/header.php';
 
                             <div class="flex justify-between items-center">
                                 <span class="font-semibold text-gray-700">تكلفة الشحن:</span>
-                                <input type="number" name="shipping_cost" id="shippingCost" value="0" min="0" step="0.01" class="form-input w-32 p-2 text-right dir-ltr font-semibold">
+                                <input type="number" name="shipping_cost" id="shippingCost" value="<?php echo htmlspecialchars($oldShippingCost, ENT_QUOTES, 'UTF-8'); ?>" min="0" step="0.01" class="form-input w-32 p-2 text-right dir-ltr font-semibold">
                             </div>
 
                             <div class="flex justify-between items-center bg-amber-50 p-2 rounded">
@@ -1178,7 +1199,7 @@ include '../../includes/header.php';
                             <div>
                                 <label for="coupon_code" class="block text-sm font-medium text-gray-700 mb-1"><i class="fas fa-ticket-alt ml-1 text-green-600"></i> كود الكوبون</label>
                                 <div class="flex gap-2">
-                                    <input type="text" id="coupon_code" name="coupon_code" class="form-input flex-1 uppercase" placeholder="أدخل الكود" style="text-transform: uppercase;">
+                                    <input type="text" id="coupon_code" name="coupon_code" value="<?php echo htmlspecialchars($oldCouponCode, ENT_QUOTES, 'UTF-8'); ?>" class="form-input flex-1 uppercase" placeholder="أدخل الكود" style="text-transform: uppercase;">
                                     <button type="button" id="applyCouponBtn" class="px-4 py-2 bg-green-500 text-white rounded-lg hover:bg-green-600 transition font-semibold">تطبيق</button>
                                 </div>
                                 <div id="couponMessage" class="mt-2 text-sm hidden"></div>
@@ -1196,7 +1217,7 @@ include '../../includes/header.php';
                             <!-- Notes -->
                             <div>
                                 <label for="notes" class="block text-sm font-medium text-gray-700 mb-1">ملاحظات</label>
-                                <textarea id="notes" name="notes" rows="3" class="form-input"></textarea>
+                                <textarea id="notes" name="notes" rows="3" class="form-input"><?php echo htmlspecialchars($oldOrderNotes, ENT_QUOTES, 'UTF-8'); ?></textarea>
                             </div>
 
                         </div>
@@ -1227,6 +1248,30 @@ include '../../includes/header.php';
 </div>
 
 <script src="../../assets/js/order_totals.js"></script>
+<?php if ($_SERVER['REQUEST_METHOD'] === 'POST'): ?>
+<script>
+window.yamanInitialSheinImport = <?php echo json_encode(
+    ($cart_import ?? null) ? [
+        'token' => $cart_import_token ?? '',
+        'url' => $oldBasketLink,
+        'requestedLineCount' => $requestedSheinLineCount ?? count($cart_import['items'] ?? []),
+        'cart' => $cart_import,
+    ] : null,
+    JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
+); ?>;
+document.addEventListener('DOMContentLoaded', () => {
+    const basketUrlEl = document.getElementById('sheinBasketUrl');
+    if (basketUrlEl && !basketUrlEl.value && <?php echo json_encode($oldBasketLink); ?>) {
+        basketUrlEl.value = <?php echo json_encode($oldBasketLink); ?>;
+    }
+    const custSelect = document.getElementById('customer_id');
+    if (custSelect && custSelect.value) {
+        custSelect.dispatchEvent(new Event('change'));
+    }
+    if (typeof updateTotals === 'function') updateTotals();
+});
+</script>
+<?php endif; ?>
 <script src="../../assets/js/shein_cart_import.js"></script>
 <script>
     const customerSearch = document.getElementById('customerSearch');

@@ -8,6 +8,17 @@ if (!isset($_SESSION['user_id'])) {
 
 require_once '../../config/database.php';
 
+function formatToYemenTime($dateString, $format = 'Y-m-d h:i A') {
+    if (empty($dateString)) return '-';
+    try {
+        $date = new DateTime($dateString, new DateTimeZone('UTC'));
+        $date->setTimezone(new DateTimeZone('Asia/Aden'));
+        return $date->format($format);
+    } catch (Exception $e) {
+        return $dateString;
+    }
+}
+
 // Check if order ID is provided
 if (!isset($_GET['id']) || !is_numeric($_GET['id'])) {
     header('Location: index.php');
@@ -217,7 +228,7 @@ $page_title = 'طباعة الطلب #' . htmlspecialchars($order['order_number'
             <div class="text-left">
                 <h2 class="text-lg font-semibold text-gray-700">طلب عميل</h2>
                 <p class="text-xs text-gray-600"><strong>رقم الطلب:</strong> #<?php echo htmlspecialchars($order['order_number']); ?></p>
-                <p class="text-xs text-gray-600"><strong>تاريخ الطلب:</strong> <?php echo date('Y-m-d', strtotime($order['created_at'])); ?></p>
+                <p class="text-xs text-gray-600"><strong>تاريخ الطلب:</strong> <?php echo htmlspecialchars(formatToYemenTime($order['created_at'], 'Y-m-d')); ?></p>
             </div>
         </div>
 
@@ -332,7 +343,7 @@ $page_title = 'طباعة الطلب #' . htmlspecialchars($order['order_number'
                 <tbody>
                     <?php foreach ($status_history as $history): ?>
                     <tr>
-                        <td class="py-1 px-2"><?php echo date('Y-m-d H:i', strtotime($history['created_at'])); ?></td>
+                        <td class="py-1 px-2 dir-ltr"><?php echo htmlspecialchars(formatToYemenTime($history['created_at'])); ?></td>
                         <td class="py-1 px-2"><?php echo htmlspecialchars($status_labels[$history['status']] ?? $history['status']); ?></td>
                         <td class="py-1 px-2"><?php echo htmlspecialchars($history['username'] ?? '-'); ?></td>
                         <td class="py-1 px-2"><?php echo htmlspecialchars($history['notes'] ?? '-'); ?></td>
@@ -351,7 +362,7 @@ $page_title = 'طباعة الطلب #' . htmlspecialchars($order['order_number'
                 <p class="text-gray-700"><?php echo nl2br(htmlspecialchars($note['note'])); ?></p>
                 <p class="text-gray-500 mt-1">
                     بواسطة: <?php echo htmlspecialchars($note['username'] ?? 'مجهول'); ?> - 
-                    <?php echo date('Y-m-d H:i', strtotime($note['created_at'])); ?>
+                    <?php echo htmlspecialchars(formatToYemenTime($note['created_at'])); ?>
                 </p>
             </div>
             <?php endforeach; ?>

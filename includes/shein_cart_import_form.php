@@ -25,7 +25,7 @@ $sheinFlatBasketLabel = $sheinFlatBasketLabel ?? $sheinBasketLabel;
         <div>إجمالي السطور المحول: <strong id="sheinTotalYer">0.00</strong> YER</div>
         <div>الإجمالي قبل خصومات المنتجات: <strong id="sheinOriginalTotalSar">0.00</strong> SAR</div>
         <div>خصم أسعار المنتجات: <strong id="sheinProductDiscountSar">0.00</strong> SAR</div>
-        <label class="block font-semibold" for="sheinRequestedLineCount">عدد القطع
+        <label class="block font-semibold" for="sheinRequestedLineCount">عدد سطور المنتجات
             <input type="number" id="sheinRequestedLineCount" name="shein_requested_line_count" min="1" step="1" value="" class="mt-1 w-full rounded border p-2 text-left font-normal" inputmode="numeric">
         </label>
         <label class="block font-semibold" for="sheinAppCheckoutTotalSar">إجمالي SHEIN app checkout (SAR)

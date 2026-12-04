@@ -130,12 +130,6 @@ include '../../includes/header.php';
                         <h1 class="text-2xl font-bold text-gray-900">إدارة المدفوعات</h1>
                         <p class="text-gray-600 mt-1">إدارة وتتبع مدفوعات العملاء</p>
                     </div>
-                    <div>
-                        <a href="add.php" class="inline-flex items-center px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition duration-200">
-                            <i class="fas fa-plus ml-2"></i>
-                            إضافة دفعة جديدة
-                        </a>
-                    </div>
                 </div>
             </div>
         </div>

@@ -15,7 +15,11 @@ require_once __DIR__ . '/portal_helpers.php';
 $token = $_GET['token'] ?? '';
 
 if (empty($token)) {
-    die('Invalid access. Please use the link provided to you.');
+    http_response_code(401);
+    $errorTitle = 'رابط الدخول غير صالح';
+    $errorHint = 'اطلب من مرسل رابط البوابة إرسال رابط جديد.';
+    require __DIR__ . '/sorting_error_card.php';
+    exit;
 }
 
 // 1. Validate Customer Token
@@ -24,7 +28,11 @@ $stmt->execute([$token]);
 $customer = $stmt->fetch(PDO::FETCH_ASSOC);
 
 if (!$customer) {
-    die('Invalid or expired link. Please contact support.');
+    http_response_code(401);
+    $errorTitle = 'رابط الدخول غير صالح';
+    $errorHint = 'اطلب من مرسل رابط البوابة إرسال رابط جديد.';
+    require __DIR__ . '/sorting_error_card.php';
+    exit;
 }
 
 // NEW LOGIC: Determine if "Shop" button should be shown

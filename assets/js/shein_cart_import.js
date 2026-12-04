@@ -434,6 +434,17 @@
         syncStructureMode();
     });
 
+    if (window.yamanInitialSheinImport && window.yamanInitialSheinImport.cart) {
+        const initData = window.yamanInitialSheinImport;
+        urlInput.value = initData.url || initData.cart.share_url || '';
+        tokenInput.value = initData.token || '';
+        importedCart = initData.cart;
+        if (Array.isArray(importedCart.items)) {
+            importedCart.items.forEach(item => { item._fetched_quantity = Number(item.quantity) || 1; });
+        }
+        requestedLineCount.value = String(initData.requestedLineCount || importedCart.items?.length || 1);
+    }
+
     renderRows();
     syncStructureMode();
 })(window, document);
