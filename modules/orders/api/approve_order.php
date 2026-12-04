@@ -27,6 +27,7 @@ require_once '../../../includes/check_permissions.php';
 require_once '../../../includes/csrf.php';
 require_once '../../../includes/accounting_functions.php';
 require_once '../../../includes/auto_generate_helpers.php'; // Ensure this is included for generateOrderNumber and createInvoiceForOrder
+require_once '../../../includes/order_approval_journal.php';
 yaman_csrf_require_post();
 
 if (!canApproveOrderApprovals($_SESSION['user_id'])) {
@@ -505,6 +506,26 @@ try {
     $tax_payable_id = get_accounting_setting($db, 'default_vat_payable_id');
     $cash_account_id = get_accounting_setting($db, 'default_cash_account_id');
     $customer_deposit_liability_id = get_accounting_setting($db, 'default_customer_deposit_liability_id'); // NEW
+    $payment_bank = null;
+    $payment_receiving_account_id = null;
+    if ($final_data['paid_amount'] > 0) {
+        if ($final_data['payment_method'] === 'transfer') {
+            $bank_stmt = $db->prepare("SELECT id, account_id, currency, current_balance FROM bank_accounts WHERE id = ? AND is_active = 1 FOR UPDATE");
+            $bank_stmt->execute([$final_data['bank_account_id']]);
+            $payment_bank = $bank_stmt->fetch(PDO::FETCH_ASSOC);
+            if (!$payment_bank || strtoupper((string)$payment_bank['currency']) !== strtoupper((string)$approval['currency'])) {
+                throw new Exception('حساب البنك المحدد غير نشط أو لا يطابق عملة الطلب.');
+            }
+            $payment_receiving_account_id = (int)($payment_bank['account_id'] ?? 0);
+        } elseif ($final_data['payment_method'] === 'cash') {
+            $payment_receiving_account_id = (int)$cash_account_id;
+        } elseif ($final_data['payment_method'] === 'customer_card') {
+            $payment_receiving_account_id = (int)$customer_deposit_liability_id;
+        }
+        if (!$payment_receiving_account_id) {
+            throw new Exception('تعذر تحديد حساب استلام الدفعة؛ لم تتم الموافقة على الطلب.');
+        }
+    }
 
     if (empty($ar_account_id) || empty($sales_account_id)
         || ($total_discount_amount > 0 && empty($discount_account_id))
@@ -517,20 +538,28 @@ try {
         throw new Exception('حساب أرصدة العملاء المرتبطة بالبطاقات غير مضبوط كحساب التزام.');
     }
     {
-        // Journal entry for the order itself (Revenue, AR, Discounts, Shipping)
-        $order_entry_items = [
-            ['account_id' => $ar_account_id, 'type' => 'debit', 'amount' => max(0, $final_amount - $final_data['paid_amount'])],
-            ['account_id' => $sales_account_id, 'type' => 'credit', 'amount' => $subtotal_amount]
-        ];
-        if ($total_discount_amount > 0 && $discount_account_id) { $order_entry_items[] = ['account_id' => $discount_account_id, 'type' => 'debit', 'amount' => $total_discount_amount]; }
-        if ($final_data['shipping_cost'] > 0 && $shipping_account_id) { $order_entry_items[] = ['account_id' => $shipping_account_id, 'type' => 'credit', 'amount' => $final_data['shipping_cost']]; }
-        if ($tax_amount > 0) {
-            if (empty($tax_payable_id) || get_account_type($db, (int)$tax_payable_id) !== 'liability') {
-                throw new Exception('اربط حساب ضريبة المبيعات قبل الموافقة على طلب خاضع للضريبة.');
-            }
-            $order_entry_items[] = ['account_id' => (int)$tax_payable_id, 'type' => 'credit', 'amount' => $tax_amount];
+        if ($tax_amount > 0 && (empty($tax_payable_id) || get_account_type($db, (int)$tax_payable_id) !== 'liability')) {
+            throw new Exception('اربط حساب ضريبة المبيعات قبل الموافقة على طلب خاضع للضريبة.');
         }
-        
+        $order_entry_items = yaman_build_order_approval_journal_items(
+            [
+                'receivable' => (int)$ar_account_id,
+                'sales' => (int)$sales_account_id,
+                'discount' => (int)$discount_account_id,
+                'shipping' => (int)$shipping_account_id,
+                'tax' => (int)$tax_payable_id,
+                'payment' => (int)$payment_receiving_account_id,
+            ],
+            [
+                'final' => $final_amount,
+                'paid' => $final_data['paid_amount'],
+                'discount' => $total_discount_amount,
+                'subtotal' => $subtotal_amount,
+                'shipping' => $final_data['shipping_cost'],
+                'tax' => $tax_amount,
+            ]
+        );
+
         create_journal_entry($db, date('Y-m-d'), "إيراد الطلب رقم " . $order_number, $order_entry_items, 'orders', $order_id, $user_id);
         $db->prepare('UPDATE order_approvals SET final_order_id = ? WHERE id = ?')->execute([$order_id, $approval_id]);
 
@@ -538,62 +567,23 @@ try {
             $db->prepare('UPDATE customer_orders SET paid_amount = ? WHERE id = ?')->execute([$final_data['paid_amount'], $order_id]);
         }
         
-        // Journal entry for the initial payment, if any
         if ($final_data['paid_amount'] > 0 && isset($payment_id)) {
-            $payment_receiving_account_id = null;
-            $payment_bank = null;
-            if ($final_data['payment_method'] === 'transfer' && !empty($final_data['bank_account_id'])) {
-                $bank_stmt = $db->prepare("SELECT id, account_id, currency, current_balance FROM bank_accounts WHERE id = ? AND is_active = 1 FOR UPDATE");
-                $bank_stmt->execute([$final_data['bank_account_id']]);
-                $payment_bank = $bank_stmt->fetch(PDO::FETCH_ASSOC);
-                if (!$payment_bank || strtoupper((string)$payment_bank['currency']) !== strtoupper((string)$approval['currency'])) {
-                    throw new Exception('حساب البنك المحدد غير نشط أو لا يطابق عملة الطلب.');
-                }
-                $payment_receiving_account_id = $payment_bank['account_id'];
+            if ($payment_bank) {
+                $balance_before = (float)$payment_bank['current_balance'];
+                $db->prepare('UPDATE bank_accounts SET current_balance = current_balance + ? WHERE id = ?')
+                    ->execute([$final_data['paid_amount'], $payment_bank['id']]);
+                $bank_balance = $db->prepare('SELECT current_balance FROM bank_accounts WHERE id = ?');
+                $bank_balance->execute([$payment_bank['id']]);
+                $balance_after = (float)$bank_balance->fetchColumn();
+                $db->prepare("INSERT INTO bank_account_transactions (account_id, transaction_type, amount, balance_before, balance_after, description, created_by) VALUES (?, 'deposit', ?, ?, ?, ?, ?)")
+                    ->execute([$payment_bank['id'], $final_data['paid_amount'], $balance_before, $balance_after, 'دفعة أولية لطلب ' . $order_number, $user_id]);
             } elseif ($final_data['payment_method'] === 'cash') {
-                $payment_receiving_account_id = $cash_account_id;
-            } elseif ($final_data['payment_method'] === 'customer_card') {
-                $payment_receiving_account_id = $customer_deposit_liability_id;
-            }
-
-            if (!empty($payment_receiving_account_id) || ($final_data['payment_method'] === 'customer_card' && !empty($customer_deposit_liability_id))) {
-                if ($final_data['payment_method'] === 'customer_card') $payment_receiving_account_id = $customer_deposit_liability_id;
-                $payment_entry_items = [];
-                if ($final_data['payment_method'] === 'customer_card') {
-                    // Debit: Customer Deposit Liability (reduces liability)
-                    // Credit: Accounts Receivable (reduces customer debt)
-                    $payment_entry_items = [
-                        ['account_id' => $payment_receiving_account_id, 'type' => 'debit', 'amount' => $final_data['paid_amount']], // Debit Liability
-                        ['account_id' => $ar_account_id, 'type' => 'credit', 'amount' => $final_data['paid_amount']],      // Credit AR
-                    ];
-                } else {
-                    // Debit: Cash/Bank (money came in)
-                    // Credit: Accounts Receivable (customer debt decreased)
-                    $payment_entry_items = [
-                        ['account_id' => $payment_receiving_account_id, 'type' => 'debit', 'amount' => $final_data['paid_amount']],
-                        ['account_id' => $ar_account_id, 'type' => 'credit', 'amount' => $final_data['paid_amount']],
-                    ];
-                }
-                create_journal_entry($db, date('Y-m-d'), "تحصيل دفعة للطلب رقم " . $order_number . " (بطريقة " . $final_data['payment_method'] . ")", $payment_entry_items, 'payments', $payment_id, $user_id);
-                if ($payment_bank) {
-                    $balance_before = (float)$payment_bank['current_balance'];
-                    $db->prepare('UPDATE bank_accounts SET current_balance = current_balance + ? WHERE id = ?')
-                        ->execute([$final_data['paid_amount'], $payment_bank['id']]);
-                    $bank_balance = $db->prepare('SELECT current_balance FROM bank_accounts WHERE id = ?');
-                    $bank_balance->execute([$payment_bank['id']]);
-                    $balance_after = (float)$bank_balance->fetchColumn();
-                    $db->prepare("INSERT INTO bank_account_transactions (account_id, transaction_type, amount, balance_before, balance_after, description, created_by) VALUES (?, 'deposit', ?, ?, ?, ?, ?)")
-                        ->execute([$payment_bank['id'], $final_data['paid_amount'], $balance_before, $balance_after, 'دفعة أولية لطلب ' . $order_number, $user_id]);
-                } elseif ($final_data['payment_method'] === 'cash') {
-                    $cash_box = $db->prepare("SELECT id FROM bank_accounts WHERE bank_name = 'الصندوق' AND is_active = 1 ORDER BY id LIMIT 1 FOR UPDATE");
-                    $cash_box->execute();
-                    $cash_box_id = (int)$cash_box->fetchColumn();
-                    if ($cash_box_id > 0) $db->prepare('UPDATE bank_accounts SET current_balance = COALESCE(current_balance, 0) + ? WHERE id = ?')->execute([$final_data['paid_amount'], $cash_box_id]);
-                    $db->prepare("INSERT INTO cash_transactions (amount, type, description, created_by) VALUES (?, 'in', ?, ?)")
-                        ->execute([$final_data['paid_amount'], 'دفعة أولية لطلب ' . $order_number, $user_id]);
-                }
-            } else {
-                throw new Exception('تعذر تحديد حساب استلام الدفعة؛ لم تتم الموافقة على الطلب.');
+                $cash_box = $db->prepare("SELECT id FROM bank_accounts WHERE bank_name = 'الصندوق' AND is_active = 1 ORDER BY id LIMIT 1 FOR UPDATE");
+                $cash_box->execute();
+                $cash_box_id = (int)$cash_box->fetchColumn();
+                if ($cash_box_id > 0) $db->prepare('UPDATE bank_accounts SET current_balance = COALESCE(current_balance, 0) + ? WHERE id = ?')->execute([$final_data['paid_amount'], $cash_box_id]);
+                $db->prepare("INSERT INTO cash_transactions (amount, type, description, created_by) VALUES (?, 'in', ?, ?)")
+                    ->execute([$final_data['paid_amount'], 'دفعة أولية لطلب ' . $order_number, $user_id]);
             }
         }
     }
