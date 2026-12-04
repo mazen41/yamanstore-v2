@@ -30,9 +30,12 @@ $isJsonPost = is_array($jsonBody);
 
 $token = trim((string)(($isJsonPost ? ($jsonBody['token'] ?? $jsonBody['portal_token'] ?? '') : null) ?? $_POST['portal_token'] ?? $_GET['token'] ?? ''));
 
-$delegateStmt = $db->prepare('SELECT id, name, portal_token, is_sorting_delegate, is_active FROM customers WHERE portal_token = ? LIMIT 1');
-$delegateStmt->execute([$token]);
-$delegate = $delegateStmt->fetch(PDO::FETCH_ASSOC);
+$delegate = false;
+if ($token !== '') {
+    $delegateStmt = $db->prepare('SELECT id, name, portal_token, is_sorting_delegate, is_active FROM customers WHERE portal_token = ? LIMIT 1');
+    $delegateStmt->execute([$token]);
+    $delegate = $delegateStmt->fetch(PDO::FETCH_ASSOC);
+}
 
 if (!$delegate || (int)$delegate['is_active'] !== 1 || (int)$delegate['is_sorting_delegate'] !== 1) {
     $code = (!$delegate || (int)($delegate['is_active'] ?? 0) !== 1) ? 401 : 403;
