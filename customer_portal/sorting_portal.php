@@ -213,7 +213,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 $adminUserId > 0 ? $adminUserId : null,
                 'sorted',
                 (string)($item['shein_sku'] ?? ''),
-                $adminUserId > 0 ? '' : ('بوابة الفرز: ' . $delegateName)
+                $adminUserId > 0 ? '' : ('بواسطة المندوب: ' . $delegateName)
             );
             $db->commit();
 
@@ -257,7 +257,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                     $adminUserId > 0 ? $adminUserId : null,
                     'unsorted',
                     (string)($item['shein_sku'] ?? ''),
-                    $adminUserId > 0 ? '' : ('بوابة الفرز: ' . $delegateName)
+                    $adminUserId > 0 ? '' : ('بواسطة المندوب: ' . $delegateName)
                 );
             }
             $db->commit();

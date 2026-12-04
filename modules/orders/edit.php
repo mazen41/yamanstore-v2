@@ -225,6 +225,42 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
     }
     if ($line_errors) $error_message = implode(' ', array_unique($line_errors));
 
+    if ($error_message === '' && $original_items && isset($_POST['edit_total_pieces']) && $_POST['edit_total_pieces'] !== '') {
+        $postedTotalPieces = (int)$_POST['edit_total_pieces'];
+        $fetchedPiecesCount = 0;
+        $currentPiecesCount = 0;
+        $genericManualIdx = null;
+        foreach ($posted_items as $idx => $pi) {
+            $q = max(1, (int)($pi['quantity'] ?? 1));
+            $currentPiecesCount += $q;
+            if (!empty($pi['sku']) || !empty($pi['shein_sku'])) {
+                $fetchedPiecesCount += $q;
+            } elseif (trim((string)($pi['name'] ?? '')) === 'قطع يدوية' && $genericManualIdx === null) {
+                $genericManualIdx = $idx;
+            }
+        }
+        if ($postedTotalPieces < $fetchedPiecesCount) {
+            $error_message = 'عدد القطع لا يمكن أن يكون أقل من عدد القطع المجلوبة من SHEIN (' . $fetchedPiecesCount . ').';
+        } elseif ($postedTotalPieces > $currentPiecesCount) {
+            $extraPieces = $postedTotalPieces - $currentPiecesCount;
+            if ($genericManualIdx !== null) {
+                $posted_items[$genericManualIdx]['quantity'] = max(1, (int)$posted_items[$genericManualIdx]['quantity']) + $extraPieces;
+            } else {
+                $posted_items[] = [
+                    'id' => 0,
+                    'name' => 'قطع يدوية',
+                    'quantity' => $extraPieces,
+                    'unit_price' => '0.00',
+                    'total' => '0.00',
+                    'sku' => '',
+                    'status' => 'available',
+                    'notes' => '',
+                    'link' => '',
+                ];
+            }
+        }
+    }
+
     if ($error_message !== '') {
         // Keep the form values and show the Arabic row validation message.
     } elseif (empty($posted_items) && empty($posted_damaged_items) && ($order['flat_item_count'] ?? null) === null) {
@@ -1079,6 +1115,18 @@ include '../../includes/header.php';
                             <input type="hidden" name="manual_total_after_discount"  id="manual_total_after_discount_hidden" value="<?php echo number_format($val_total_after_discount, 2, '.', ''); ?>">
                             <input type="hidden" name="manual_final_total"           id="manual_final_total_hidden"         value="<?php echo number_format($val_final, 2, '.', ''); ?>">
                             <div class="p-5 space-y-1">
+                                <?php if (!empty($original_items)):
+                                    $editTotalPieces = array_sum(array_map(static fn($i) => max(1, (int)($i['quantity'] ?? 1)), $original_items));
+                                    $editFetchedPieces = array_sum(array_map(static fn($i) => !empty($i['shein_sku']) ? max(1, (int)($i['quantity'] ?? 1)) : 0, $original_items));
+                                ?>
+                                <div class="money-input-group">
+                                    <label><span>إجمالي القطع:</span></label>
+                                    <div class="input-wrapper">
+                                        <span class="currency">قطعة</span>
+                                        <input type="number" name="edit_total_pieces" id="edit_total_pieces_input" min="<?php echo max(1, $editFetchedPieces); ?>" max="10000" step="1" class="form-input text-indigo-700 border-indigo-200 focus:border-indigo-500" value="<?php echo (int)$editTotalPieces; ?>">
+                                    </div>
+                                </div>
+                                <?php endif; ?>
 
                                 <div class="money-input-group">
                                     <label><span>المجموع الفرعي:</span></label>
@@ -1440,6 +1488,32 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('shipping_cost_input').addEventListener('change',     () => { if (!manualOverrideActive) updateAllTotals(); });
     document.getElementById('addons_price_input')?.addEventListener('input',      () => { if (!manualOverrideActive) updateAllTotals(); });
     document.getElementById('addons_price_input')?.addEventListener('change',     () => { if (!manualOverrideActive) updateAllTotals(); });
+    const editPiecesInput = document.getElementById('edit_total_pieces_input');
+    if (editPiecesInput) {
+        editPiecesInput.addEventListener('invalid', () => {
+            editPiecesInput.setCustomValidity('');
+            if (editPiecesInput.validity.rangeUnderflow) {
+                editPiecesInput.setCustomValidity(`عدد القطع لا يمكن أن يكون أقل من عدد القطع المجلوبة من SHEIN (${editPiecesInput.min}).`);
+            } else if (editPiecesInput.validity.rangeOverflow) {
+                editPiecesInput.setCustomValidity(`عدد القطع يجب أن يكون أقل من أو يساوي ${editPiecesInput.max}.`);
+            } else if (editPiecesInput.validity.valueMissing || editPiecesInput.validity.badInput) {
+                editPiecesInput.setCustomValidity('يرجى إدخال عدد قطع صالح.');
+            }
+        });
+        editPiecesInput.addEventListener('input', () => editPiecesInput.setCustomValidity(''));
+    }
+    const addonsEditInput = document.getElementById('addons_price_input');
+    if (addonsEditInput) {
+        addonsEditInput.addEventListener('invalid', () => {
+            addonsEditInput.setCustomValidity('');
+            if (addonsEditInput.validity.rangeUnderflow) {
+                addonsEditInput.setCustomValidity('سعر الإضافات يجب أن يكون أكبر من أو يساوي 0.');
+            } else if (addonsEditInput.validity.badInput) {
+                addonsEditInput.setCustomValidity('يرجى إدخال سعر إضافات صالح.');
+            }
+        });
+        addonsEditInput.addEventListener('input', () => addonsEditInput.setCustomValidity(''));
+    }
     document.getElementById('additional_discount_input').addEventListener('input', () => { if (!manualOverrideActive) updateAllTotals(); });
     document.getElementById('additional_discount_input').addEventListener('change',() => { if (!manualOverrideActive) updateAllTotals(); });
 

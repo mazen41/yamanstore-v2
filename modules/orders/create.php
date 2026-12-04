@@ -1068,6 +1068,19 @@ include '../../includes/header.php';
                                     </div>
                                 </div>
 
+                                <div id="pendingGenericManualLine" class="hidden rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
+                                    <div class="flex flex-wrap items-center justify-between gap-2">
+                                        <div class="flex items-center gap-2">
+                                            <span class="rounded-full bg-amber-200 px-2 py-0.5 text-xs font-bold text-amber-900">يدوي</span>
+                                            <strong class="text-gray-900">قطع يدوية</strong>
+                                        </div>
+                                        <div class="flex items-center gap-4 text-xs sm:text-sm font-semibold text-gray-700">
+                                            <span>الكمية: <strong id="pendingManualQty" class="text-gray-900">0</strong></span>
+                                            <span>الإجمالي: <strong id="pendingManualTotal" class="text-indigo-700">0.00</strong> ريال</span>
+                                        </div>
+                                    </div>
+                                </div>
+
                                 <div>
                                     <label class="block text-sm font-medium text-gray-700 mb-2">ملاحظات</label>
                                 <textarea name="items[0][notes]" class="form-input" rows="2" placeholder="أضف ملاحظات..."></textarea>
@@ -1499,6 +1512,31 @@ include '../../includes/header.php';
     (function bindManualSheinSync() {
         const quantityInput = document.querySelector('input[name="items[0][item_count]"]');
         const totalInput = document.querySelector('input[name="items[0][total]"]');
+        const addonsInput = document.getElementById('addonsPrice');
+
+        function applyArabicNumericValidity(input, label) {
+            if (!input) return;
+            const updateMsg = () => {
+                input.setCustomValidity('');
+                const v = input.validity;
+                if (v.valueMissing || v.badInput) {
+                    input.setCustomValidity(`يرجى إدخال قيمة رقمية صالحة لحقل ${label}.`);
+                } else if (v.rangeOverflow) {
+                    input.setCustomValidity(`قيمة ${label} يجب أن تكون أقل من أو تساوي ${input.max}.`);
+                } else if (v.rangeUnderflow) {
+                    input.setCustomValidity(`قيمة ${label} يجب أن تكون أكبر من أو تساوي ${input.min}.`);
+                } else if (v.stepMismatch) {
+                    input.setCustomValidity(`يرجى إدخال قيمة صالحة لحقل ${label}.`);
+                }
+            };
+            input.addEventListener('invalid', updateMsg);
+            input.addEventListener('input', () => input.setCustomValidity(''));
+        }
+
+        applyArabicNumericValidity(quantityInput, 'عدد القطع');
+        applyArabicNumericValidity(totalInput, 'الإجمالي');
+        applyArabicNumericValidity(addonsInput, 'سعر الإضافات');
+
         if (quantityInput) {
             quantityInput.addEventListener('input', () => {
                 const rawQty = Math.max(0, parseInt(quantityInput.value, 10) || 0);
@@ -1511,8 +1549,13 @@ include '../../includes/header.php';
             });
             quantityInput.addEventListener('change', () => {
                 if (sheinImportedQuantity !== null) {
-                    const rawQty = Math.max(sheinImportedQuantity, parseInt(quantityInput.value, 10) || sheinImportedQuantity);
-                    quantityInput.value = String(rawQty);
+                    const rawQty = parseInt(quantityInput.value, 10) || 0;
+                    if (rawQty < sheinImportedQuantity) {
+                        quantityInput.setCustomValidity(`عدد القطع لا يمكن أن يكون أقل من عدد القطع المجلوبة من SHEIN (${sheinImportedQuantity}).`);
+                        quantityInput.reportValidity();
+                        return;
+                    }
+                    quantityInput.setCustomValidity('');
                     manualQuantity = Math.max(0, rawQty - sheinImportedQuantity);
                     updateTotals();
                 }
@@ -1670,6 +1713,16 @@ include '../../includes/header.php';
         document.getElementById('totalAmount').textContent = money(totalAfterDiscount);
         document.getElementById('taxAmount').textContent = money(taxAmount);
         document.getElementById('finalTotal').textContent = money(finalAmount);
+
+        const pendingManualBox = document.getElementById('pendingGenericManualLine');
+        if (pendingManualBox) {
+            const showPendingManual = sheinImportedQuantity !== null && (manualQuantity > 0 || manualTotal > 0);
+            pendingManualBox.classList.toggle('hidden', !showPendingManual);
+            if (showPendingManual) {
+                document.getElementById('pendingManualQty').textContent = String(manualQuantity > 0 ? manualQuantity : 1);
+                document.getElementById('pendingManualTotal').textContent = money(manualTotal);
+            }
+        }
     }
 
     const shippingCostEl = document.getElementById('shippingCost');

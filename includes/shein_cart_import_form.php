@@ -17,8 +17,8 @@ $sheinFlatBasketLabel = $sheinFlatBasketLabel ?? $sheinBasketLabel;
     </div>
     <input type="hidden" id="sheinCartImportToken" name="shein_cart_import_token" value="">
     <div id="sheinCartImportMessage" class="hidden rounded-lg p-3 text-sm" role="status"></div>
-    <p id="sheinPriceDifferenceWarning" data-shein-only class="hidden rounded-lg bg-amber-100 p-3 text-sm font-semibold text-amber-900" role="alert">إجمالي التطبيق يختلف عن الإجمالي المحسوب للمنتجات.</p>
-    <div id="sheinFormValidationMessage" data-shein-only class="hidden rounded-lg bg-red-100 p-3 text-sm text-red-800" role="alert"></div>
+    <p id="sheinPriceDifferenceWarning" class="hidden rounded-lg bg-amber-100 p-3 text-sm font-semibold text-amber-900" role="alert">إجمالي التطبيق يختلف عن الإجمالي المحسوب للمنتجات.</p>
+    <div id="sheinFormValidationMessage" class="hidden rounded-lg bg-red-100 p-3 text-sm text-red-800" role="alert"></div>
     <div id="sheinImportSummary" data-shein-only class="hidden grid grid-cols-1 gap-2 rounded-lg bg-white p-3 text-sm sm:grid-cols-3">
         <div>إجمالي أسعار السطور: <strong id="sheinTotalSar">0.00</strong> SAR</div>
         <div>سعر الصرف المستخدم: <strong id="sheinExchangeRate">0.00</strong> YER/SAR</div>

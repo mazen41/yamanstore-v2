@@ -67,6 +67,7 @@ try {
     } catch (PDOException $e) {
         $status_labels = [];
     }
+    $status_labels += ['new' => 'جديد', 'modified' => 'تم التعديل', 'modifed' => 'تم التعديل', 'deleted' => 'محذوف'];
     
     // Fetch order status history (with error handling)
     $status_history = [];

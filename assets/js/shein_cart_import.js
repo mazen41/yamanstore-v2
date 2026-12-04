@@ -70,6 +70,7 @@
 
     function recalculate() {
         if (!importedCart) {
+            priceDifferenceWarning.classList.add('hidden');
             updateLineCounter();
             return;
         }
