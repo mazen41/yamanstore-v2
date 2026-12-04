@@ -28,7 +28,7 @@ $rawBody = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' ? file_get_contents(
 $jsonBody = ($rawBody !== '' && $rawBody !== false) ? json_decode($rawBody, true) : null;
 $isJsonPost = is_array($jsonBody);
 
-$token = trim((string)(($isJsonPost ? ($jsonBody['token'] ?? $jsonBody['portal_token'] ?? '') : null) ?? $_POST['portal_token'] ?? $_GET['token'] ?? ''));
+$token = trim((string)(($isJsonPost ? ($jsonBody['token'] ?? $jsonBody['portal_token'] ?? null) : null) ?? $_POST['portal_token'] ?? $_GET['token'] ?? ''));
 
 $delegate = false;
 if ($token !== '') {
