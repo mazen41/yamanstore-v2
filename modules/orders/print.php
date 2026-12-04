@@ -51,7 +51,8 @@ try {
     if (!isset($order['paid_amount'])) $order['paid_amount'] = 0;
     
     // Calculate remaining amount
-    $remaining_amount = $order['final_amount'] - $order['paid_amount'];
+    $is_cancelled_order = in_array(strtolower((string)($order['status'] ?? '')), ['cancelled', 'canceled'], true);
+    $remaining_amount = $is_cancelled_order ? 0.0 : max(0, $order['final_amount'] - $order['paid_amount']);
 
     // Fetch order items
     $items_stmt = $db->prepare("
@@ -59,6 +60,13 @@ try {
     ");
     $items_stmt->execute([$order_id]);
     $items = $items_stmt->fetchAll(PDO::FETCH_ASSOC);
+
+    $status_labels = [];
+    try {
+        $status_labels = $db->query('SELECT status_key, status_name_ar FROM customer_order_statuses')->fetchAll(PDO::FETCH_KEY_PAIR);
+    } catch (PDOException $e) {
+        $status_labels = [];
+    }
     
     // Fetch order status history (with error handling)
     $status_history = [];
@@ -233,7 +241,7 @@ $page_title = 'طباعة الطلب #' . htmlspecialchars($order['order_number'
             </div>
         </div>
 
-        <div>
+        <?php if (!empty($items)): ?><div>
             <h3 class="text-base font-semibold text-gray-700 mb-2">المنتجات المطلوبة</h3>
             <table class="min-w-full">
                 <thead>
@@ -252,44 +260,44 @@ $page_title = 'طباعة الطلب #' . htmlspecialchars($order['order_number'
                             <td><?php echo $index + 1; ?></td>
                             <td><?php echo $isEmptySkuPlaceholder ? '' : htmlspecialchars($item['product_name']); ?></td>
                             <td class="text-center"><?php echo $item['quantity']; ?></td>
-                            <td class="text-left"><?php if (!$isEmptySkuPlaceholder): ?><?php echo number_format($item['unit_price'], 0, '', ''); ?> ريال<?php endif; ?></td>
-                            <td class="text-left"><?php if (!$isEmptySkuPlaceholder): ?><?php echo number_format($item['total_price'], 0, '', ''); ?> ريال<?php endif; ?><?php if (!empty($item['shein_sku'])): ?><div style="font-size:8pt;font-family:monospace;direction:ltr">SKU: <?php echo htmlspecialchars($item['shein_sku']); ?></div><?php endif; ?></td>
+                            <td class="text-left"><?php if (!$isEmptySkuPlaceholder): ?><?php echo number_format((float)$item['unit_price'], 2, '.', ','); ?> ريال<?php endif; ?></td>
+                            <td class="text-left"><?php if (!$isEmptySkuPlaceholder): ?><?php echo number_format((float)$item['total_price'], 2, '.', ','); ?> ريال<?php endif; ?><?php if (!empty($item['shein_sku'])): ?><div style="font-size:8pt;font-family:monospace;direction:ltr">SKU: <?php echo htmlspecialchars($item['shein_sku']); ?></div><?php endif; ?></td>
                         </tr>
                     <?php endforeach; ?>
                 </tbody>
             </table>
-        </div>
+        </div><?php endif; ?>
 
         <div class="mt-6 flex justify-end">
             <div class="w-full max-w-[250px] space-y-2 text-sm">
                 <div class="flex justify-between">
                     <span class="font-semibold text-gray-600">المجموع الفرعي:</span>
-                    <span><?php echo number_format($order['subtotal_amount'], 0, '', ''); ?> ريال</span>
+                    <span><?php echo number_format((float)$order['subtotal_amount'], 2, '.', ','); ?> ريال</span>
                 </div>
                 <?php if ($order['discount_amount'] > 0): ?>
                 <div class="flex justify-between text-amber-600">
                     <span class="font-semibold">الخصم:</span>
-                    <span>-<?php echo number_format($order['discount_amount'], 0, '', ''); ?> ريال</span>
+                    <span>-<?php echo number_format((float)$order['discount_amount'], 2, '.', ','); ?> ريال</span>
                 </div>
                 <?php endif; ?>
                 <?php if ($order['shipping_cost'] > 0): ?>
                 <div class="flex justify-between">
                     <span class="font-semibold text-gray-600">تكلفة الشحن:</span>
-                    <span><?php echo number_format($order['shipping_cost'], 0, '', ''); ?> ريال</span>
+                    <span><?php echo number_format((float)$order['shipping_cost'], 2, '.', ','); ?> ريال</span>
                 </div>
                 <?php endif; ?>
                 <div class="flex justify-between text-base font-bold text-gray-800 border-t-2 pt-2 mt-2">
                     <span>الإجمالي:</span>
-                    <span><?php echo number_format($order['final_amount'], 0, '', ''); ?> ريال</span>
+                    <span><?php echo number_format((float)$order['final_amount'], 2, '.', ','); ?> ريال</span>
                 </div>
                 <?php if ($order['paid_amount'] > 0): ?>
                 <div class="flex justify-between text-blue-600 border-t pt-2">
                     <span class="font-semibold">المدفوع:</span>
-                    <span class="font-bold"><?php echo number_format($order['paid_amount'], 0, '', ''); ?> ريال</span>
+                    <span class="font-bold"><?php echo number_format((float)$order['paid_amount'], 2, '.', ','); ?> ريال</span>
                 </div>
                 <div class="flex justify-between text-base font-bold <?php echo $remaining_amount > 0 ? 'text-orange-600' : 'text-amber-600'; ?> border-t-2 pt-2">
                     <span>المتبقي:</span>
-                    <span><?php echo number_format($remaining_amount, 0, '', ''); ?> ريال</span>
+                    <span><?php echo number_format($remaining_amount, 2, '.', ','); ?> ريال</span>
                 </div>
                 <?php endif; ?>
             </div>
@@ -318,7 +326,7 @@ $page_title = 'طباعة الطلب #' . htmlspecialchars($order['order_number'
                     <?php foreach ($status_history as $history): ?>
                     <tr>
                         <td class="py-1 px-2"><?php echo date('Y-m-d H:i', strtotime($history['created_at'])); ?></td>
-                        <td class="py-1 px-2"><?php echo htmlspecialchars($history['status']); ?></td>
+                        <td class="py-1 px-2"><?php echo htmlspecialchars($status_labels[$history['status']] ?? $history['status']); ?></td>
                         <td class="py-1 px-2"><?php echo htmlspecialchars($history['username'] ?? '-'); ?></td>
                         <td class="py-1 px-2"><?php echo htmlspecialchars($history['notes'] ?? '-'); ?></td>
                     </tr>

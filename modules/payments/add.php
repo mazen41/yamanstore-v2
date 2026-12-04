@@ -194,6 +194,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $payment_invoice_id = isset($_POST['invoice_id']) ? intval($_POST['invoice_id']) : 0;
     // Thousands separators: "20.000" or "20,000" mean 20000; "20,5" or "20.5" mean 20.5
     $amount_post = trim((string)($_POST['amount'] ?? ''));
+    $amount_post = strtr($amount_post, ['٠'=>'0','١'=>'1','٢'=>'2','٣'=>'3','٤'=>'4','٥'=>'5','٦'=>'6','٧'=>'7','٨'=>'8','٩'=>'9','۰'=>'0','۱'=>'1','۲'=>'2','۳'=>'3','۴'=>'4','۵'=>'5','۶'=>'6','۷'=>'7','۸'=>'8','۹'=>'9']);
     if (preg_match('/^\d{1,3}([.,]\d{3})+$/', $amount_post)) {
         $amount_post = str_replace([',', '.'], '', $amount_post);
     } else {
@@ -764,6 +765,8 @@ include '../../includes/header.php';
         const amountInput = document.getElementById('amount');
         const invoiceSelect = document.getElementById('invoice_id_dropdown');
         let isSubmitting = false;
+        const normalizeEasternDigits = value => String(value || '').replace(/[٠-٩۰-۹]/g, digit => ({'٠':'0','١':'1','٢':'2','٣':'3','٤':'4','٥':'5','٦':'6','٧':'7','٨':'8','٩':'9','۰':'0','۱':'1','۲':'2','۳':'3','۴':'4','۵':'5','۶':'6','۷':'7','۸':'8','۹':'9'}[digit]));
+        amountInput.addEventListener('input', function() { this.value = normalizeEasternDigits(this.value); });
 
         // NEW: Image preview elements
         const receiptImageInput = document.getElementById('receipt_image');
@@ -859,7 +862,7 @@ include '../../includes/header.php';
         form.addEventListener('submit', function(e) {
             // Normalize thousands separators before validating ("20.000" or "20,000" -> "20000"; "20,5" -> "20.5")
             amountInput.value = (function (raw) {
-                let v = String(raw || '').trim();
+                let v = normalizeEasternDigits(raw).trim();
                 if (/^\d{1,3}([.,]\d{3})+$/.test(v)) return v.replace(/[.,]/g, '');
                 return v.replace(',', '.');
             })(amountInput.value);

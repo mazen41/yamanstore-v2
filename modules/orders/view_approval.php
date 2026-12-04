@@ -505,13 +505,13 @@ include '../../includes/header.php';
                     <?php else: ?>
                         <?php if ($mob !== ''): ?>
                         <label class="flex items-center gap-2 cursor-pointer text-sm">
-                            <input type="checkbox" name="whatsapp_contacts[]" value="mobile" class="rounded" checked>
+                            <input type="checkbox" name="whatsapp_contacts[]" value="mobile" class="rounded">
                             <span>الجوال: <?php echo htmlspecialchars($mob); ?></span>
                         </label>
                         <?php endif; ?>
                         <?php if ($wa !== ''): ?>
                         <label class="flex items-center gap-2 cursor-pointer text-sm">
-                            <input type="checkbox" name="whatsapp_contacts[]" value="whatsapp" class="rounded" <?php echo ($mob === '') ? 'checked' : ''; ?>>
+                            <input type="checkbox" name="whatsapp_contacts[]" value="whatsapp" class="rounded">
                             <span>واتساب: <?php echo htmlspecialchars($wa); ?></span>
                         </label>
                         <?php endif; ?>
@@ -546,13 +546,13 @@ include '../../includes/header.php';
                 <?php else: ?>
                     <?php if ($mob !== ''): ?>
                     <label class="flex items-center gap-2 cursor-pointer text-sm">
-                        <input type="checkbox" id="approve_whatsapp_mobile" value="mobile" class="rounded" checked>
+                        <input type="checkbox" id="approve_whatsapp_mobile" value="mobile" class="rounded">
                         <span>الجوال: <?php echo htmlspecialchars($mob); ?></span>
                     </label>
                     <?php endif; ?>
                     <?php if ($wa !== ''): ?>
                     <label class="flex items-center gap-2 cursor-pointer text-sm">
-                        <input type="checkbox" id="approve_whatsapp_wa" value="whatsapp" class="rounded" <?php echo ($mob === '') ? 'checked' : ''; ?>>
+                        <input type="checkbox" id="approve_whatsapp_wa" value="whatsapp" class="rounded">
                         <span>واتساب: <?php echo htmlspecialchars($wa); ?></span>
                     </label>
                     <?php endif; ?>

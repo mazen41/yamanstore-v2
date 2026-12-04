@@ -62,7 +62,8 @@ $current_page = max(1, (int)($_GET['page'] ?? 1));
 
 // ── Build WHERE clause ────────────────────────────────────────────────────────
 $single_order_mode = $target_order_id > 0;
-$sql_conditions = $single_order_mode ? [] : ["TRIM(COALESCE(oi.shein_sku, '')) = ''"];
+$sql_conditions = ["LOWER(o.status) NOT IN ('cancelled', 'canceled')"];
+if (!$single_order_mode) $sql_conditions[] = "TRIM(COALESCE(oi.shein_sku, '')) = ''";
 $sql_params     = [];
 
 if ($target_order_id > 0) { $sql_conditions[] = 'o.id = ?';               $sql_params[] = $target_order_id; }

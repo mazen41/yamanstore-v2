@@ -143,13 +143,15 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     // Flat orders store quantity and amount on the order header, without a synthetic product row.
     $flatItemCount = max(1, (int)($submittedCartItems['item_count'] ?? 1));
     $flatOrderTotal = $submittedCartItems['total'] ?? '0';
+    $maxOrderTotal = 99999999.99;
+    $maxOrderQuantity = 10000;
     if (!$cart_import) {
-        if (!is_numeric($flatOrderTotal) || !is_finite((float)$flatOrderTotal) || (float)$flatOrderTotal < 0) {
-            $errors[] = 'الإجمالي يجب أن يكون مبلغًا صحيحًا غير سالب.';
+        if (!is_numeric($flatOrderTotal) || !is_finite((float)$flatOrderTotal) || (float)$flatOrderTotal < 0 || (float)$flatOrderTotal > $maxOrderTotal) {
+            $errors[] = 'تعذر حفظ الطلب بسبب تجاوز الحد المسموح لإجمالي الطلب أو عدد القطع.';
             $flatOrderTotal = 0;
         }
-        if (!is_numeric($submittedCartItems['item_count'] ?? null) || (int)$submittedCartItems['item_count'] < 1 || (float)$submittedCartItems['item_count'] !== (float)(int)$submittedCartItems['item_count']) {
-            $errors[] = 'يجب أن يكون عدد القطع واحدًا على الأقل.';
+        if (!is_numeric($submittedCartItems['item_count'] ?? null) || (int)$submittedCartItems['item_count'] < 1 || (int)$submittedCartItems['item_count'] > $maxOrderQuantity || (float)$submittedCartItems['item_count'] !== (float)(int)$submittedCartItems['item_count']) {
+            $errors[] = 'تعذر حفظ الطلب بسبب تجاوز الحد المسموح لإجمالي الطلب أو عدد القطع.';
             $flatItemCount = 1;
         }
         $notes = trim((string)($submittedCartItems['notes'] ?? $notes));
@@ -181,6 +183,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         $cart_import['item_count'] = $savedTotals['item_count'];
         $cart_import['cart_total_sar'] = $savedTotals['cart_total_sar'];
         $cart_import['cart_total_yer'] = $savedTotals['cart_total_yer'];
+        if ((int)$savedTotals['item_count'] > $maxOrderQuantity || (float)$savedTotals['cart_total_yer'] > $maxOrderTotal) {
+            $errors[] = 'تعذر حفظ الطلب بسبب تجاوز الحد المسموح لإجمالي الطلب أو عدد القطع.';
+        }
         $editedAppCurrency = ($_POST['shein_app_checkout_total_edited_currency'] ?? 'sar') === 'yer' ? 'yer' : 'sar';
         $rawAppTotal = trim((string)($_POST[$editedAppCurrency === 'yer' ? 'shein_app_checkout_total_yer' : 'shein_app_checkout_total_sar'] ?? ''));
         $manualAppTotal = (($_POST['shein_app_checkout_total_mode'] ?? 'auto') === 'manual' && $rawAppTotal !== '');
@@ -977,14 +982,14 @@ include '../../includes/header.php';
                                         <label class="block text-sm font-medium text-gray-700 mb-2">عدد القطع</label>
                                         <div class="flex items-center gap-2">
                                             <button type="button" data-quantity-step="-1" class="rounded border px-3 py-2" aria-label="تقليل الكمية">−</button>
-                                            <input type="number" name="items[0][item_count]" value="1" min="1" class="form-input item-quantity text-center" oninput="updateTotals()">
+                                            <input type="number" name="items[0][item_count]" value="1" min="1" max="10000" class="form-input item-quantity text-center" oninput="updateTotals()">
                                             <button type="button" data-quantity-step="1" class="rounded border px-3 py-2" aria-label="زيادة الكمية">+</button>
                                         </div>
                                         <p class="mt-1 text-xs text-gray-500">سعر القطعة المحسوب: <span data-unit-price-preview>0.00</span> ريال</p>
                                     </div>
                                     <div>
                                         <label class="block text-sm font-medium text-gray-700 mb-2">الإجمالي (ريال)</label>
-                                        <input type="number" name="items[0][total]" value="0" min="0" step="0.01" class="form-input item-total-input" oninput="updateTotals()">
+                                        <input type="number" name="items[0][total]" value="0" min="0" max="99999999.99" step="0.01" class="form-input item-total-input" oninput="updateTotals()">
                                     </div>
                                 </div>
 
@@ -1345,7 +1350,8 @@ include '../../includes/header.php';
         const statusEl  = group.querySelector('.shein-status');
         const colors = { success: 'bg-green-100 text-green-800 border border-green-200', loading: 'bg-blue-100 text-blue-800 border border-blue-200', error: 'bg-red-100 text-red-800 border border-red-200' }[type] || '';
         messageEl.textContent = message;
-        messageEl.className = `shein-message text-xs mt-2 rounded p-2 ${colors}`;
+        messageEl.className = `shein-message text-xs mt-2 rounded p-2 ${message ? colors : 'hidden'}`;
+        messageEl.hidden = !message;
         statusEl.textContent = type === 'success' ? '\u2705 تم الجلب' : (type === 'loading' ? '\u23F3 جاري...' : '\u274C خطأ');
         statusEl.className   = `shein-status text-xs ${type === 'success' ? 'text-green-600' : type === 'loading' ? 'text-blue-600' : 'text-red-600'}`;
     }
@@ -1567,9 +1573,12 @@ include '../../includes/header.php';
                     showCouponMessage(data.message, 'success');
                     updateTotals();
                 } else {
-                    showCouponMessage(data.message, 'error');
-                    appliedCoupon = null;
-                    updateTotals();
+                    if (appliedCoupon) {
+                        document.getElementById('coupon_code').value = appliedCoupon.code;
+                        showCouponMessage('الكوبون الجديد غير صالح؛ تم الاحتفاظ بالكوبون السابق.', 'error');
+                    } else {
+                        showCouponMessage(data.message, 'error');
+                    }
                 }
             })
             .catch(() => showCouponMessage('حدث خطأ في التحقق من الكوبون', 'error'));
@@ -1586,6 +1595,7 @@ include '../../includes/header.php';
 
     function showCouponMessage(message, type) {
         const messageDiv = document.getElementById('couponMessage');
+        if (!message) { messageDiv.textContent = ''; messageDiv.classList.add('hidden'); return; }
         messageDiv.textContent = message;
         messageDiv.className = `mt-2 text-sm p-2 rounded-lg ${type === 'success' ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`;
         messageDiv.classList.remove('hidden');

@@ -235,10 +235,16 @@ try {
     }
 
     if ($search) {
-        $search_param = "%$search%";
-        $query .= " AND (o.order_number LIKE ? OR c.name LIKE ? OR c.mobile_number LIKE ?)";
-        $count_query .= " AND (o.order_number LIKE ? OR c.name LIKE ? OR c.mobile_number LIKE ?)";
-        $params = array_merge($params, [$search_param, $search_param, $search_param]);
+        $normalizedSearch = preg_replace('/^ORD[-\\s]*/i', '', trim((string)$search));
+        $search_param = "%$normalizedSearch%";
+        $searchCondition = ctype_digit($normalizedSearch)
+            ? "(o.order_number LIKE ? OR c.name LIKE ? OR c.mobile_number LIKE ? OR o.id = ?)"
+            : "(o.order_number LIKE ? OR c.name LIKE ? OR c.mobile_number LIKE ?)";
+        $query .= " AND $searchCondition";
+        $count_query .= " AND $searchCondition";
+        $searchParams = [$search_param, $search_param, $search_param];
+        if (ctype_digit($normalizedSearch)) $searchParams[] = (int)$normalizedSearch;
+        $params = array_merge($params, $searchParams);
     }
     if ($remaining_filter === 'has_remaining') {
         $query .= " AND (o.final_amount - o.paid_amount) > 0.01";
@@ -684,7 +690,8 @@ include '../../includes/header.php';
                         </tr>
                     <?php else: ?>
                         <?php foreach ($orders as $order):
-                            $remaining_amount = $order['final_amount'] - $order['paid_amount'];
+                            $isCancelledOrder = in_array(strtolower((string)$order['status']), ['cancelled', 'canceled'], true);
+                            $remaining_amount = $isCancelledOrder ? 0.0 : ($order['final_amount'] - $order['paid_amount']);
                             // Determine if manual: if source_approval_id is empty, it's manual
                             $is_manual_order = empty($order['source_approval_id']);
                             $order_sorting_summary = getOrderSortingSummaryFromRow($order);
@@ -721,7 +728,7 @@ include '../../includes/header.php';
                                             <?php foreach ($all_statuses as $status): ?><option value="<?php echo htmlspecialchars($status['status_key']); ?>" <?php echo ($order['status'] == $status['status_key']) ? 'selected' : ''; ?>><?php echo htmlspecialchars($status['status_name_ar']); ?></option><?php endforeach; ?>
                                         </select>
                                     <?php else: ?>
-                                        <span><?php echo htmlspecialchars($order['status_name_ar'] ?? $order['status']); ?></span>
+                                        <span><?php echo $isCancelledOrder ? 'ملغي' : htmlspecialchars($order['status_name_ar'] ?? $order['status']); ?></span>
                                     <?php endif; ?>
                                 </td>
                                 <td><?php echo renderOrderSortingBadge($order_sorting_summary); ?></td>
@@ -790,7 +797,7 @@ include '../../includes/header.php';
                                         <?php if ($can_add_order_skus): ?><a href="skus.php?order_id=<?php echo (int)$order['id']; ?>" class="action-icon" style="background: #dcfce7; color: #166534;" title="تعبئة SKU"><i class="fas fa-barcode"></i></a><?php endif; ?>
                                         <?php if ($can_edit_orders): ?><a href="edit.php?id=<?php echo $order['id']; ?>" class="action-icon" style="background: #fef3c7; color: #92400e;" title="تعديل"><i class="fas fa-edit"></i></a><?php endif; ?>
                                         <a href="print.php?id=<?php echo $order['id']; ?>" target="_blank" class="action-icon" style="background: #f3f4f6; color: #374151;" title="طباعة"><i class="fas fa-print"></i></a>
-                                        <?php if ($can_edit_orders): ?><button onclick="deleteOrder(<?php echo $order['id']; ?>, '<?php echo htmlspecialchars($order['order_number']); ?>')" class="action-icon" style="background: #fee2e2; color: #b91c1c; border: none;" title="حذف"><i class="fas fa-trash-alt"></i></button><?php endif; ?>
+                                        <?php if ($can_edit_orders): ?><button onclick="deleteOrder(<?php echo $order['id']; ?>, '<?php echo htmlspecialchars($order['order_number']); ?>')" class="action-icon" style="background: #fee2e2; color: #b91c1c; border: none;" title="إلغاء"><i class="fas fa-ban"></i></button><?php endif; ?>
                                         <?php $phone_number = !empty($order['whatsapp_number']) ? $order['whatsapp_number'] : $order['mobile_number'];
                                         if (!empty($phone_number) && canView($user_id, 'whatsapp')): $whatsapp_url = '/modules/whatsapp/send.php?' . http_build_query(['customer_id' => $order['customer_id'], 'phone' => $phone_number, 'order_id' => $order['id']]); ?>
                                             <a href="<?php echo htmlspecialchars($whatsapp_url); ?>" class="action-icon" style="background: #25D366; color: white;" title="إرسال واتساب"><i class="fab fa-whatsapp"></i></a>
@@ -962,6 +969,11 @@ include '../../includes/header.php';
                 const newStatusKey = dropdown.value;
                 const originalStatusKey = dropdown.dataset.originalStatus;
                 const statusFeedback = document.getElementById('orderStatusFeedback');
+                const isDeliveredStatus = ['delivered', 'delivered_to_customer', 'وصل للعميل', 'تم التسليم'].includes(originalStatusKey);
+                if (isDeliveredStatus && newStatusKey !== originalStatusKey && !window.confirm('تم تسليم هذا الطلب. هل تريد إعادته إلى حالة أخرى؟')) {
+                    dropdown.value = originalStatusKey;
+                    return;
+                }
                 if (newStatusKey === 'custom_status') {
                     statusFeedback.textContent = 'إضافة حالة جديدة يجب أن تتم من صفحة الإعدادات.';
                     statusFeedback.className = 'mb-3 rounded-lg bg-amber-100 px-4 py-2 text-amber-900';

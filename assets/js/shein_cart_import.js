@@ -36,6 +36,7 @@
     }
 
     function showMessage(text, type) {
+        if (/HTTP غير متاح/i.test(String(text || ''))) text = 'الرابط غير صالح أو منتهي';
         message.textContent = text;
         message.className = `rounded-lg p-3 text-sm ${type === 'error' ? 'bg-red-100 text-red-800' : 'bg-green-100 text-green-800'}`;
     }
@@ -361,6 +362,14 @@
     fetchButton.addEventListener('click', async () => {
         const url = urlInput.value.trim();
         if (!url) return showMessage('أدخل رابط سلة SHEIN أولاً.', 'error');
+        const previousUrl = importedCart?.share_url || '';
+        const hasManualEdits = !!importedCart && (
+            importedCart.items.some(item => !item._removed && (
+                Math.abs((Number(item.quantity) || 1) - (Number(item._fetched_quantity) || Number(item.quantity) || 1)) > 0
+                || Math.abs((Number(item.unit_price_sar) || 0) - (Number(item.imported_unit_price_sar) || 0)) > 0.005
+            )) || manualRows.some(item => String(item.name || '').trim() || String(item.sku || '').trim() || String(item.unit_price_sar || '').trim())
+        );
+        if (hasManualEdits && !window.confirm('سيؤدي جلب السلة مجددًا إلى استبدال التعديلات اليدوية على الكميات والأسعار. هل تريد المتابعة؟')) return;
         fetchButton.disabled = true;
         fetchButton.textContent = 'جاري جلب السلة…';
         message.className = 'hidden';
@@ -376,6 +385,7 @@
             if (!response.ok || !data.success) throw new Error(data.message || 'تعذر جلب السلة.');
             tokenInput.value = data.import_token;
             data.link_cart_total_sar = Number(data.cart_total_sar);
+            data.items.forEach(item => { item._fetched_quantity = Number(item.quantity) || 1; });
             importedCart = data;
             document.dispatchEvent(new CustomEvent('yaman:shein-cart-change', { detail: { item_count: data.item_count, cart_total_yer: data.cart_total_yer } }));
             manualRows = [];
@@ -385,10 +395,16 @@
             formWarning.classList.add('hidden');
             showMessage(`تم جلب ${data.product_count} منتجًا. تحقق من الكميات والأسعار قبل الإرسال.`, 'success');
         } catch (error) {
-            if (!importedCart) tokenInput.value = '';
+            urlInput.value = previousUrl || '';
+            if (!previousUrl) {
+                tokenInput.value = '';
+                importedCart = null;
+                manualRows = [];
+                requestedLineCount.value = '';
+            }
             renderRows();
             syncStructureMode();
-            showMessage(error.message || 'حدث خطأ أثناء جلب سلة SHEIN.', 'error');
+            showMessage(error.message || 'الرابط غير صالح أو منتهي', 'error');
         } finally {
             fetchButton.disabled = false;
             fetchButton.innerHTML = '<i class="fas fa-cloud-download-alt ml-1"></i> جلب سلة SHEIN';
