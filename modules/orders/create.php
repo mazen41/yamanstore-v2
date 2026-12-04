@@ -1126,7 +1126,6 @@ $oldCouponCode = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['coupon
                                             <input type="number" name="items[0][item_count]" value="<?php echo htmlspecialchars($oldItemCount, ENT_QUOTES, 'UTF-8'); ?>" min="1" max="10000" class="form-input item-quantity text-center" oninput="updateTotals()">
                                             <button type="button" data-quantity-step="1" class="rounded border px-3 py-2" aria-label="زيادة الكمية">+</button>
                                         </div>
-                                        <p class="mt-1 text-xs text-gray-500">سعر القطعة المحسوب: <span data-unit-price-preview>0.00</span> ريال</p>
                                     </div>
                                     <div class="space-y-3">
                                         <div>
@@ -1287,7 +1286,7 @@ $oldCouponCode = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['coupon
     </div>
 </div>
 
-<script src="../../assets/js/order_totals.js"></script>
+<script src="../../assets/js/order_totals.js?v=<?php echo @filemtime('../../assets/js/order_totals.js') ?: '2'; ?>"></script>
 <?php if ($_SERVER['REQUEST_METHOD'] === 'POST'): ?>
 <script>
 window.yamanInitialSheinImport = <?php echo json_encode(
@@ -1312,7 +1311,7 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 </script>
 <?php endif; ?>
-<script src="../../assets/js/shein_cart_import.js"></script>
+<script src="../../assets/js/shein_cart_import.js?v=<?php echo @filemtime('../../assets/js/shein_cart_import.js') ?: '2'; ?>"></script>
 <script>
     const customerSearch = document.getElementById('customerSearch');
     const customerSelect = document.getElementById('customer_id');
