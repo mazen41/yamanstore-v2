@@ -2,14 +2,27 @@
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/delegate_sort_helpers.php';
 
-$delegate = yaman_delegate_auth($db);
+$delegateToken = trim((string)($_GET['token'] ?? ''));
+$delegateStmt = $db->prepare('SELECT id, name, portal_token, is_sorting_delegate, is_active FROM customers WHERE portal_token = ? LIMIT 1');
+$delegateStmt->execute([$delegateToken]);
+$delegate = $delegateStmt->fetch(PDO::FETCH_ASSOC);
+if (!$delegate || (int)$delegate['is_active'] !== 1 || (int)$delegate['is_sorting_delegate'] !== 1) {
+    http_response_code(!$delegate || (int)($delegate['is_active'] ?? 0) !== 1 ? 401 : 403);
+    $errorTitle = (!$delegate || (int)($delegate['is_active'] ?? 0) !== 1) ? 'رابط الدخول غير صالح' : 'هذه الميزة غير مفعلة لهذا الحساب';
+    $errorHint = 'اطلب من مرسل رابط السلة إرسال رابط جديد أو تفعيل صلاحية الفرز.';
+    require __DIR__ . '/sorting_error_card.php';
+    exit;
+}
 $ownerId = (int)$delegate['id'];
 $token = (string)$delegate['portal_token'];
 $customerId = (int)($_GET['customer_id'] ?? 0);
 $customer = yaman_delegate_owned_customer($db, $ownerId, $customerId);
 if (!$customer) {
     http_response_code(404);
-    exit('العميل غير موجود');
+    $errorTitle = 'العميل غير موجود';
+    $errorHint = 'تأكد من الرابط واطلب من مرسل رابط السلة إرسال رابط جديد إذا انتهت صلاحيته.';
+    require __DIR__ . '/sorting_error_card.php';
+    exit;
 }
 
 $db->beginTransaction();

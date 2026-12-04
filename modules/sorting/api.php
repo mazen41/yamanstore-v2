@@ -33,6 +33,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 require_once '../../config/database.php';
 require_once '../../includes/shein_helpers.php';
 require_once '../../includes/sorting_status_helpers.php';
+require_once '../../includes/sorting_activity.php';
 if (file_exists(__DIR__ . '/../../includes/serpapi_lookup.php')) {
     require_once '../../includes/serpapi_lookup.php';
 }
@@ -167,6 +168,7 @@ function handleScan(PDO $db, int $userId): void
         $db->prepare("UPDATE order_items SET status = 'scanned', updated_at = NOW() WHERE id = ?")
            ->execute([$item['id']]);
         $item['status'] = 'scanned';
+        yaman_log_sorting_activity($db, (int)$item['order_id'], (int)($_SESSION['user_id'] ?? 0), 'sorted', (string)($item['shein_sku'] ?? $sku));
 
         // Log the scan for stats
         try {
@@ -216,12 +218,13 @@ function handleUnscan(PDO $db): void
     $itemId = (int) ($body['item_id'] ?? $_POST['item_id'] ?? 0);
     if ($itemId <= 0) fail('item_id is required', 400);
 
-    $stmt = $db->prepare("SELECT id, order_id FROM order_items WHERE id = ? LIMIT 1");
+    $stmt = $db->prepare("SELECT id, order_id, shein_sku FROM order_items WHERE id = ? LIMIT 1");
     $stmt->execute([$itemId]);
     $row = $stmt->fetch(PDO::FETCH_ASSOC);
     if (!$row) fail('Item not found');
 
     $db->prepare("UPDATE order_items SET status = 'pending', updated_at = NOW() WHERE id = ?")->execute([$itemId]);
+    yaman_log_sorting_activity($db, (int)$row['order_id'], (int)($_SESSION['user_id'] ?? 0), 'unsorted', (string)($row['shein_sku'] ?? ''));
     $counts = getOrderCounts($db, $row['order_id']);
 
     ok(['message' => 'Item reverted to pending', 'counts' => $counts]);
@@ -389,13 +392,15 @@ function findOrderItem(PDO $db, string $sku, int $selectedItemId = 0): ?array
     if ($selectedItemId > 0) {
         $stmt = $db->prepare($base . "
             WHERE oi.id = ?
+              AND LOWER(co.status) NOT IN ('cancelled', 'canceled')
               AND UPPER(REPLACE(REPLACE(REPLACE(TRIM(oi.shein_sku), '-', ''), ' ', ''), CHAR(9), '')) = ?
             LIMIT 1
         ");
         $stmt->execute([$selectedItemId, $normalizedSku]);
     } else {
         $stmt = $db->prepare($base . "
-            WHERE UPPER(REPLACE(REPLACE(REPLACE(TRIM(oi.shein_sku), '-', ''), ' ', ''), CHAR(9), '')) = ?
+            WHERE LOWER(co.status) NOT IN ('cancelled', 'canceled')
+              AND UPPER(REPLACE(REPLACE(REPLACE(TRIM(oi.shein_sku), '-', ''), ' ', ''), CHAR(9), '')) = ?
             ORDER BY CASE WHEN oi.status = 'pending' THEN 0 ELSE 1 END, oi.id ASC
             LIMIT 1
         ");
@@ -414,6 +419,7 @@ function findOrderItemsBySku(PDO $db, string $sku): array
         JOIN customer_orders co ON co.id = oi.order_id
         LEFT JOIN customers c ON c.id = co.customer_id
         WHERE UPPER(REPLACE(REPLACE(REPLACE(TRIM(oi.shein_sku), '-', ''), ' ', ''), CHAR(9), '')) = ?
+          AND LOWER(co.status) NOT IN ('cancelled', 'canceled')
         ORDER BY CASE WHEN oi.status = 'pending' THEN 0 ELSE 1 END, oi.id ASC
     ");
     $stmt->execute([$normalizedSku]);

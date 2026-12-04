@@ -25,6 +25,7 @@ require_once '../../includes/check_permissions.php';
 require_once '../../includes/shein_helpers.php';
 require_once '../../includes/sorting_status_helpers.php';
 require_once '../../includes/sorting_notifications_helpers.php';
+require_once '../../includes/sorting_activity.php';
 require_once '../../includes/serpapi_lookup.php';
 
 header('Content-Type: application/json; charset=utf-8');
@@ -153,6 +154,7 @@ function handle_scan(PDO $db): void
         $db->prepare("UPDATE order_items SET status = 'scanned', sorted_by = ?, sorted_at = NOW(), updated_at = NOW() WHERE id = ?")
            ->execute([(int)($_SESSION['user_id'] ?? 0), $item['id']]);
         $item['status'] = 'scanned';
+        yaman_log_sorting_activity($db, (int)$item['order_id'], (int)($_SESSION['user_id'] ?? 0), 'sorted', (string)($item['shein_sku'] ?? $rawInput));
         $item['sorted_by'] = (int)($_SESSION['user_id'] ?? 0);
         $item['sorted_at'] = date('Y-m-d H:i:s');
         createSortingItemNotification($db, $item, (int)($_SESSION['user_id'] ?? 0));
@@ -201,12 +203,13 @@ function handle_unscan(PDO $db): void
     $itemId = (int) ($_POST['item_id'] ?? 0);
     if ($itemId <= 0) throw new InvalidArgumentException('item_id غير صالح');
 
-    $stmt = $db->prepare("SELECT id, order_id FROM order_items WHERE id = ? LIMIT 1");
+    $stmt = $db->prepare("SELECT id, order_id, shein_sku FROM order_items WHERE id = ? LIMIT 1");
     $stmt->execute([$itemId]);
     $row = $stmt->fetch(PDO::FETCH_ASSOC);
     if (!$row) throw new RuntimeException('العنصر غير موجود');
 
     $db->prepare("UPDATE order_items SET status = 'pending', sorted_by = NULL, sorted_at = NULL, updated_at = NOW() WHERE id = ?")->execute([$itemId]);
+    yaman_log_sorting_activity($db, (int)$row['order_id'], (int)($_SESSION['user_id'] ?? 0), 'unsorted', (string)($row['shein_sku'] ?? ''));
 
     $counts = get_order_counts($db, $row['order_id']);
     echo json_encode(['success' => true, 'message' => 'تم إرجاع الحالة إلى قيد الانتظار', 'counts' => $counts], JSON_UNESCAPED_UNICODE);
@@ -307,6 +310,7 @@ function find_order_item(PDO $db, string $sku, int $selectedItemId = 0, int $pur
             LEFT JOIN purchase_baskets pb ON pb.id = co.basket_id
             LEFT JOIN customers c ON c.id = co.customer_id
             WHERE oi.id = ? AND oi.shein_sku COLLATE utf8mb4_unicode_ci = ? COLLATE utf8mb4_unicode_ci
+              AND LOWER(co.status) NOT IN ('cancelled', 'canceled')
               AND (? <= 0 OR COALESCE(co.purchase_group_id, pb.purchase_group_id) = ?)
             LIMIT 1
         ");
@@ -331,6 +335,7 @@ function find_order_item(PDO $db, string $sku, int $selectedItemId = 0, int $pur
         LEFT JOIN purchase_baskets pb ON pb.id = co.basket_id
         LEFT JOIN customers c ON c.id = co.customer_id
         WHERE oi.shein_sku COLLATE utf8mb4_unicode_ci = ? COLLATE utf8mb4_unicode_ci
+          AND LOWER(co.status) NOT IN ('cancelled', 'canceled')
           AND (? <= 0 OR COALESCE(co.purchase_group_id, pb.purchase_group_id) = ?)
         ORDER BY
             CASE WHEN oi.status = 'pending' THEN 0 ELSE 1 END,
@@ -352,6 +357,7 @@ function find_order_items_by_sku(PDO $db, string $sku, int $purchaseGroupId = 0)
         LEFT JOIN purchase_baskets pb ON pb.id = co.basket_id
         LEFT JOIN customers c ON c.id = co.customer_id
         WHERE oi.shein_sku COLLATE utf8mb4_unicode_ci = ? COLLATE utf8mb4_unicode_ci
+          AND LOWER(co.status) NOT IN ('cancelled', 'canceled')
           AND (? <= 0 OR COALESCE(co.purchase_group_id, pb.purchase_group_id) = ?)
         ORDER BY CASE WHEN oi.status = 'pending' THEN 0 ELSE 1 END, oi.id ASC
     ");

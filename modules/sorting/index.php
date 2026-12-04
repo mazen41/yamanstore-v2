@@ -69,7 +69,8 @@ include '../../includes/header.php';
 .sort-stat-pill { background: rgba(255,255,255,.86); border: 1px solid var(--sort-border); border-radius: 999px; padding: 8px 14px; font-size: .8rem; font-weight: 700; color: var(--sort-text); display: flex; align-items: center; gap: 7px; box-shadow: var(--sort-shadow-sm); }
 .sort-stat-pill .dot { width: 8px; height: 8px; border-radius: 50%; }
 
-.sort-layout { display: grid; grid-template-columns: minmax(320px, 390px) 1fr; gap: 22px; padding: 24px 28px; max-width: 1420px; margin: 0 auto; }
+.sort-layout { display: grid; grid-template-columns: minmax(0, 390px) minmax(0, 1fr); gap: 22px; padding: 24px 28px; max-width: 1420px; margin: 0 auto; }
+.sort-layout > *, .prod-hero > *, .prod-meta { min-width: 0; }
 @media (max-width: 900px) { .sort-layout { grid-template-columns: 1fr; padding: 16px; } .sort-header { padding: 18px 16px; } }
 
 .s-card { background: var(--sort-card); border: 1px solid var(--sort-border); border-radius: var(--sort-radius); overflow: hidden; box-shadow: var(--sort-shadow-sm); }
@@ -120,11 +121,11 @@ include '../../includes/header.php';
 
 .prod-hero { display: flex; gap: 16px; align-items: flex-start; }
 .prod-img { width: 112px; height: 112px; object-fit: cover; border-radius: 14px; border: 1px solid var(--sort-border); flex-shrink: 0; background: #f3f4f6; }
-.prod-meta h2 { margin: 0 0 6px; font-size: 1.08rem; font-weight: 800; line-height: 1.45; color: var(--sort-text); }
+.prod-meta h2 { margin: 0 0 6px; font-size: 1.08rem; font-weight: 800; line-height: 1.45; color: var(--sort-text); overflow-wrap: anywhere; }
 .prod-sku { font-family: monospace; font-size: .8rem; color: var(--sort-muted); direction: ltr; display: block; margin-bottom: 10px; }
 .prod-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
-.s-badge { display: inline-flex; align-items: center; gap: 5px; padding: 5px 11px; border-radius: 999px; font-size: .74rem; font-weight: 800; border: 1px solid transparent; white-space: nowrap; }
+.s-badge { display: inline-flex; align-items: center; gap: 5px; padding: 5px 11px; border-radius: 999px; font-size: .74rem; font-weight: 800; border: 1px solid transparent; white-space: normal; overflow-wrap: anywhere; }
 .s-badge.scanned, .s-badge.done { background: var(--sort-green-soft); color: #047857; border-color: #a7f3d0; }
 .s-badge.pending { background: var(--sort-yellow-soft); color: #92400e; border-color: #fde68a; }
 .s-badge.warning { background: var(--sort-yellow-soft); color: #92400e; border-color: #fde68a; }
@@ -133,7 +134,7 @@ include '../../includes/header.php';
 .order-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(155px, 1fr)); gap: 10px; }
 .o-cell { background: #f9fafb; border-radius: 12px; padding: 11px 12px; border: 1px solid var(--sort-border); }
 .o-cell .lbl { font-size: .72rem; color: var(--sort-muted); margin-bottom: 5px; display: block; }
-.o-cell .val { font-size: .92rem; font-weight: 800; color: var(--sort-text); display: block; }
+.o-cell .val { font-size: .92rem; font-weight: 800; color: var(--sort-text); display: block; overflow-wrap: anywhere; }
 .o-cell.accent .val { color: var(--sort-accent2); }
 .o-cell.green .val { color: #047857; }
 .o-cell.yellow .val { color: #92400e; }
@@ -152,7 +153,7 @@ include '../../includes/header.php';
 .item-row:hover { background: #f9fafb; }
 .item-row .th { width: 38px; height: 38px; border-radius: 10px; object-fit: cover; background: #f3f4f6; flex-shrink: 0; border: 1px solid var(--sort-border); }
 .item-row .nm { flex: 1; min-width: 0; }
-.item-row .nm p { margin: 0; font-size: .84rem; font-weight: 700; color: var(--sort-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.item-row .nm p { margin: 0; font-size: .84rem; font-weight: 700; color: var(--sort-text); white-space: normal; overflow: hidden; overflow-wrap: anywhere; text-overflow: ellipsis; }
 .item-row .nm small { color: var(--sort-muted); font-size: .71rem; font-family: monospace; direction: ltr; }
 
 .sort-progress-wrap { background: #e5e7eb; border-radius: 999px; height: 8px; overflow: hidden; }
