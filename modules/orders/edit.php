@@ -129,7 +129,10 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
     $additional_link      = trim($_POST['additional_link'] ?? '');
 
     $shipping_cost           = floatval($_POST['shipping_cost'] ?? 0);
-    $addons_price            = floatval($_POST['addons_price'] ?? ($order['addons_price'] ?? 0));
+    $raw_addons_price        = trim((string)($_POST['addons_price'] ?? ($order['addons_price'] ?? 0)));
+    if ($raw_addons_price === '') $raw_addons_price = '0';
+    $addons_invalid          = !is_numeric($raw_addons_price) || !is_finite((float)$raw_addons_price) || (float)$raw_addons_price < 0 || (float)$raw_addons_price > 99999999.99;
+    $addons_price            = $addons_invalid ? 0.0 : round((float)$raw_addons_price, 2);
     $additional_discount     = floatval($_POST['additional_discount'] ?? 0);
     $manual_override         = isset($_POST['manual_override']) && $_POST['manual_override'] == '1';
     $manual_subtotal         = $manual_override ? floatval($_POST['manual_subtotal'] ?? 0) : 0;
@@ -225,6 +228,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
     }));
     }
     if ($line_errors) $error_message = implode(' ', array_unique($line_errors));
+    if ($error_message === '' && $addons_invalid) {
+        $error_message = 'سعر الإضافات يجب أن يكون رقماً بين 0 و 99,999,999.99.';
+    }
 
     if ($error_message === '' && $original_items && isset($_POST['edit_total_pieces']) && $_POST['edit_total_pieces'] !== '') {
         $postedTotalPieces = (int)$_POST['edit_total_pieces'];
@@ -359,6 +365,10 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
             } elseif ($editImport) {
                 $order['flat_item_count'] = null;
             }
+            if (!$manual_override) {
+                $addonsDelta = round($addons_price - (float)($order['addons_price'] ?? 0), 2);
+                $subtotal_amount = round($subtotal_amount + $addonsDelta, 2);
+            }
             $expected_existing_tax = round(max(0, (float)$order['total_amount'] + (float)$order['shipping_cost']) * ($configured_tax_rate / 100), 2);
             $preserve_financial_values = !$manual_override &&
                                          abs($subtotal_amount - floatval($order['subtotal_amount'])) <= 0.001 &&
@@ -433,7 +443,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
 
                 $taxable_amount = max(0, $total_amount + $shipping_cost);
                 $tax_amount = round($taxable_amount * ($configured_tax_rate / 100), 2);
-                $final_amount = round($taxable_amount + $tax_amount + $addons_price, 2);
+                $final_amount = round($taxable_amount + $tax_amount, 2);
                 if ($manual_override && $manual_final_total > 0 && abs($manual_final_total - $final_amount) > 0.01) {
                     throw new Exception('الإجمالي النهائي اليدوي لا يطابق الإجمالي بعد الضريبة.');
                 }
@@ -521,7 +531,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
             $total_discount_for_journal = yaman_order_edit_journal_discount_total($calculated_discount, $additional_discount, $damaged_total);
 
             if (!$preserve_financial_values) {
-                $invoice_base_amount  = $total_amount + $shipping_cost + $addons_price;
+                $invoice_base_amount  = $total_amount + $shipping_cost;
                 $invoice_tax_amount   = $tax_amount;
                 $invoice_total_amount = $final_amount;
                 $db->prepare("UPDATE customer_invoices SET amount = ?, tax_amount = ?, total_amount = ?, updated_at = NOW() WHERE order_id = ?")
@@ -647,7 +657,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                         // collection becomes a customer liability available for payout.
                         ['account_id' => $ar_account_id,       'type' => 'debit',  'amount' => max(0, max($final_amount, $paid_amount) - $embeddedPaymentTotal)],
                         ['account_id' => $discount_account_id, 'type' => 'debit',  'amount' => $total_discount_for_journal],
-                        ['account_id' => $sales_account_id,    'type' => 'credit', 'amount' => round($subtotal_amount + $addons_price, 2)],
+                        ['account_id' => $sales_account_id,    'type' => 'credit', 'amount' => round($subtotal_amount, 2)],
                         ['account_id' => $shipping_account_id, 'type' => 'credit', 'amount' => $shipping_cost],
                     ];
                     if ($customer_credit > 0.009) {
@@ -840,7 +850,7 @@ $is_coupon_discount = !empty($order['coupon_id']);
 
 $val_subtotal          = floatval($order['subtotal_amount'] ?? 0);
 $editSheinLineSum = array_sum(array_map(static fn($item) => (float)($item['total_price'] ?? 0), $original_items));
-$editSheinAdjustment = round($val_subtotal - $editSheinLineSum, 2);
+$editSheinAdjustment = round($val_subtotal - floatval($order['addons_price'] ?? 0) - $editSheinLineSum, 2);
 $val_damaged           = 0;
 foreach ($original_damaged_items as $d) { $val_damaged += floatval($d['price']); }
 $val_primary_discount  = floatval($order['discount_amount'] ?? 0);
@@ -1225,7 +1235,7 @@ include '../../includes/header.php';
                                     <label><span class="text-indigo-700">سعر الإضافات:</span></label>
                                     <div class="input-wrapper">
                                         <span class="currency">ريال</span>
-                                        <input type="number" name="addons_price" id="addons_price_input" min="0" step="0.01" class="form-input text-indigo-700 border-indigo-200 focus:border-indigo-500" value="<?php echo number_format((float)($order['addons_price'] ?? 0), 2, '.', ''); ?>">
+                                        <input type="number" name="addons_price" id="addons_price_input" min="0" max="99999999.99" step="0.01" class="form-input text-indigo-700 border-indigo-200 focus:border-indigo-500" value="<?php echo number_format((float)($_POST['addons_price'] ?? ($order['addons_price'] ?? 0)), 2, '.', ''); ?>">
                                     </div>
                                 </div>
 
@@ -1538,6 +1548,8 @@ document.addEventListener('DOMContentLoaded', () => {
             addonsEditInput.setCustomValidity('');
             if (addonsEditInput.validity.rangeUnderflow) {
                 addonsEditInput.setCustomValidity('سعر الإضافات يجب أن يكون أكبر من أو يساوي 0.');
+            } else if (addonsEditInput.validity.rangeOverflow) {
+                addonsEditInput.setCustomValidity(`سعر الإضافات يجب أن يكون أقل من أو يساوي ${addonsEditInput.max}.`);
             } else if (addonsEditInput.validity.badInput) {
                 addonsEditInput.setCustomValidity('يرجى إدخال سعر إضافات صالح.');
             }
@@ -1588,6 +1600,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 // DB values loaded from PHP — never recalculate from products
 const DB_SUBTOTAL           = <?php echo number_format($val_subtotal, 2, '.', ''); ?>;
+const DB_ADDONS_PRICE       = <?php echo number_format((float)($order['addons_price'] ?? 0), 2, '.', ''); ?>;
 const PAID_AMOUNT           = <?php echo number_format((float)($order['paid_amount'] ?? 0), 2, '.', ''); ?>;
 const ORIGINAL_ITEM_TOTALS  = <?php echo json_encode(array_map(static fn($item) => ['id' => (int)$item['id'], 'total' => (float)($item['total_price'] ?? 0)], $original_items), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT); ?>;
 const EDIT_IS_SHEIN         = <?php echo $isSheinImportedOrder ? 'true' : 'false'; ?>;
@@ -1620,19 +1633,21 @@ function updateAllTotals() {
         if (postedById.has(id)) subtotalDelta += postedById.get(id) - originalTotal;
         else if (!transferred.has(id)) subtotalDelta -= originalTotal;
     });
-    const subtotal = Math.round((DB_SUBTOTAL + subtotalDelta) * 100) / 100;
+    const addonsPrice = Math.max(0, Math.min(99999999.99, parseFloat(document.getElementById('addons_price_input')?.value) || 0));
+    const addonsDelta = addonsPrice - DB_ADDONS_PRICE;
+    const subtotal = Math.round((DB_SUBTOTAL + subtotalDelta + addonsDelta) * 100) / 100;
     document.getElementById('subtotal_input').value = subtotal.toFixed(2);
     const lineSum = Array.from(document.querySelectorAll('#items-container .item-row .item-total'))
         .reduce((sum, input) => sum + (parseFloat(input.value) || 0), 0);
     const sheinAdjustment = document.getElementById('shein_adjustment_preview');
     if (sheinAdjustment) {
-        sheinAdjustment.value = (subtotal - lineSum).toFixed(2);
+        sheinAdjustment.value = (subtotal - addonsPrice - lineSum).toFixed(2);
     }
     const diffWarning = document.getElementById('sheinPriceDifferenceWarning');
     if (diffWarning && EDIT_IS_SHEIN) {
         const hasAppDiff = EDIT_SHEIN_APP_TOTAL_YER !== null
             ? Math.abs(lineSum - EDIT_SHEIN_APP_TOTAL_YER) >= 0.01
-            : Math.abs(subtotal - lineSum) >= 0.01;
+            : Math.abs((subtotal - addonsPrice) - lineSum) >= 0.01;
         diffWarning.classList.toggle('hidden', !hasAppDiff);
     }
 
@@ -1664,12 +1679,11 @@ function updateAllTotals() {
     // total_after_discount = netBase - primaryDiscount - additionalDiscount
     const additionalDiscount = parseFloat(document.getElementById('additional_discount_input').value) || 0;
     const shippingCost       = parseFloat(document.getElementById('shipping_cost_input').value) || 0;
-    const addonsPrice        = Math.max(0, parseFloat(document.getElementById('addons_price_input')?.value) || 0);
     const totalAfterDeductions = netBase - calculatedDiscount - additionalDiscount;
     const taxRate = <?php echo json_encode($configured_tax_rate); ?>;
     const taxableAmount = Math.max(0, totalAfterDeductions + shippingCost);
     const taxAmount = Math.round(taxableAmount * taxRate) / 100;
-    const finalTotal = taxableAmount + taxAmount + addonsPrice;
+    const finalTotal = taxableAmount + taxAmount;
 
     document.getElementById('total_after_discount').value = totalAfterDeductions.toFixed(2);
     document.getElementById('tax_amount_display').value = taxAmount.toFixed(2);

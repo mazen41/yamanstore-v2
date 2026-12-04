@@ -145,9 +145,10 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     $flatOrderTotal = $submittedCartItems['total'] ?? '0';
     $maxOrderTotal = 99999999.99;
     $maxOrderQuantity = 10000;
-    $raw_addons_price = $_POST['addons_price'] ?? 0;
+    $raw_addons_price = trim((string)($_POST['addons_price'] ?? '0'));
+    if ($raw_addons_price === '') $raw_addons_price = '0';
     if (!is_numeric($raw_addons_price) || !is_finite((float)$raw_addons_price) || (float)$raw_addons_price < 0 || (float)$raw_addons_price > $maxOrderTotal) {
-        $errors[] = 'سعر الإضافات يجب أن يكون رقماً أكبر من أو يساوي صفر.';
+        $errors[] = 'سعر الإضافات يجب أن يكون رقماً بين 0 و 99,999,999.99.';
         $addons_price = 0.0;
     } else {
         $addons_price = round((float)$raw_addons_price, 2);
@@ -412,7 +413,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         try {
             $db->beginTransaction();
 
-            // Calculate subtotal (before discount)
+            // Calculate subtotal (before discount), including addons_price
             $subtotal_amount = $cart_import
                 ? 0.0
                 : round((float)$flatOrderTotal, 2);
@@ -420,6 +421,10 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 $quantity = (int)($item['item_count'] ?? $item['quantity'] ?? 1);
                 $unit_price = (float)($item['price'] ?? 0);
                 $subtotal_amount += round($quantity * $unit_price, 2);
+            }
+            $subtotal_amount = round($subtotal_amount + $addons_price, 2);
+            if ($subtotal_amount > $maxOrderTotal) {
+                $errors[] = 'تعذر حفظ الطلب بسبب تجاوز الحد المسموح لإجمالي الطلب.';
             }
 
             // Get customer type information
@@ -530,7 +535,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 (float)$automatic_discount_amount + (float)$discount_info['discount_amount'],
                 (float)$shipping_cost,
                 (float)$configured_tax_rate,
-                (float)$addons_price
+                0.0
             );
             $total_amount = $financialTotals['net'];
             $taxable_amount = $financialTotals['taxable'];
@@ -834,8 +839,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                     ['account_id' => $discount_account_id, 'type' => 'debit', 'amount' => $total_discount_amount],
                     
                     // --- CREDITS ---
-                    // We earned revenue from the products (including addons).
-                    ['account_id' => $sales_account_id, 'type' => 'credit', 'amount' => round($subtotal_amount + $addons_price, 2)],
+                    // We earned revenue from the products (subtotal_amount already includes addons_price).
+                    ['account_id' => $sales_account_id, 'type' => 'credit', 'amount' => round($subtotal_amount, 2)],
                     // We earned revenue from the shipping charge.
                     ['account_id' => $shipping_account_id, 'type' => 'credit', 'amount' => $shipping_cost],
                 ];
@@ -1662,15 +1667,17 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     async function updateTotals() {
-        let subtotal = 0;
+        let baseSubtotal = 0;
         let totalQuantity = 0;
         const totalInput = document.querySelector('input[name="items[0][total]"]');
         const quantityInput = document.querySelector('input[name="items[0][item_count]"]');
+        const addonsPrice = Math.max(0, Math.min(99999999.99, parseFloat(document.getElementById('addonsPrice')?.value) || 0));
 
         if (totalInput && quantityInput) {
-            subtotal = parseFloat(totalInput.value) || 0;
+            baseSubtotal = parseFloat(totalInput.value) || 0;
             totalQuantity = parseInt(quantityInput.value, 10) || 0;
         }
+        const subtotal = Math.round((baseSubtotal + addonsPrice + Number.EPSILON) * 100) / 100;
 
         const discountInput = document.getElementById('automaticDiscountPercentage');
         const automaticDiscountRow = document.getElementById('automaticDiscountRow');
@@ -1748,9 +1755,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const totalAfterDiscount = subtotal - automaticDiscountAmount - couponDiscountAmount;
         const shippingCost = parseFloat(document.getElementById('shippingCost')?.value) || 0;
-        const addonsPrice = Math.max(0, parseFloat(document.getElementById('addonsPrice')?.value) || 0);
         const taxRate = <?php echo json_encode($configured_tax_rate); ?>;
-        const totals = window.yamanCalculateOrderTotals(subtotal, automaticDiscountAmount + couponDiscountAmount, shippingCost, taxRate, addonsPrice);
+        const totals = window.yamanCalculateOrderTotals(subtotal, automaticDiscountAmount + couponDiscountAmount, shippingCost, taxRate, 0);
         const taxAmount = totals.tax;
         const finalAmount = totals.total;
 

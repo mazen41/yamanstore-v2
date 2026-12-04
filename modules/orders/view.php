@@ -105,7 +105,7 @@ try {
     $isSheinBasketOrder = ($order['shein_exchange_rate_sar_yer'] ?? null) !== null
         || (bool)array_filter($items, static fn($item) => !empty($item['shein_sku']));
     $sheinLineTotals = array_sum(array_map(static fn($item) => (float)($item['total_price'] ?? 0), $items));
-    $sheinSubtotalAdjustment = round((float)$order['subtotal_amount'] - $sheinLineTotals, 2);
+    $sheinSubtotalAdjustment = round((float)$order['subtotal_amount'] - (float)($order['addons_price'] ?? 0) - $sheinLineTotals, 2);
     $sorting_summary = getOrderSortingSummaryFromItems($items);
 
     // Keep legacy order files, but exclude SHEIN product photos already rendered on their lines.
@@ -569,7 +569,7 @@ include '../../includes/header.php';
                         <?php endif; ?>
                         <div class="border-t my-2"></div>
                         <div class="info-row"><span class="info-label">تكلفة الشحن</span><span class="info-value dir-ltr"><?php echo yaman_format_amount((float)$order['shipping_cost'], 2); ?> ريال يمني</span></div>
-                        <?php if ((float)($order['addons_price'] ?? 0) > 0): ?><div class="info-row text-indigo-700"><span class="info-label text-indigo-700">سعر الإضافات</span><span class="info-value dir-ltr">+<?php echo yaman_format_amount((float)$order['addons_price'], 2); ?> ريال يمني</span></div><?php endif; ?>
+                        <?php if ((float)($order['addons_price'] ?? 0) > 0): ?><div class="info-row text-indigo-700"><span class="info-label text-indigo-700">سعر الإضافات (ضمن المجموع)</span><span class="info-value dir-ltr"><?php echo yaman_format_amount((float)$order['addons_price'], 2); ?> ريال يمني</span></div><?php endif; ?>
                         <?php if ((float)($order['tax_amount'] ?? 0) > 0): ?><div class="info-row"><span class="info-label">ضريبة القيمة المضافة</span><span class="info-value dir-ltr"><?php echo yaman_format_amount((float)$order['tax_amount'], 2); ?> ريال يمني</span></div><?php endif; ?>
                         <div class="bg-gray-50 p-3 rounded-lg mt-2 border border-gray-200">
                             <div class="flex justify-between items-center mb-2"><span class="text-gray-700 font-bold text-lg">الإجمالي النهائي</span><span class="text-indigo-600 font-bold text-xl dir-ltr"><?php echo yaman_format_amount((float)$order['final_amount'], 2); ?> ريال يمني</span></div>

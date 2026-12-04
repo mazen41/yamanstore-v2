@@ -300,7 +300,7 @@ $page_title = 'طباعة الطلب #' . htmlspecialchars($order['order_number'
                 <?php endif; ?>
                 <?php if ((float)($order['addons_price'] ?? 0) > 0): ?>
                 <div class="flex justify-between">
-                    <span class="font-semibold text-gray-600">سعر الإضافات:</span>
+                    <span class="font-semibold text-gray-600">سعر الإضافات (ضمن المجموع):</span>
                     <span><?php echo number_format((float)$order['addons_price'], 2, '.', ','); ?> ريال</span>
                 </div>
                 <?php endif; ?>
