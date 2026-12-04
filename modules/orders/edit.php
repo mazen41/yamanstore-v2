@@ -441,11 +441,11 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                 $total_discount_for_journal = yaman_order_edit_journal_discount_total($calculated_discount, $additional_discount, $damaged_total);
             }
 
-            if (!is_finite($shipping_cost) || $shipping_cost < 0 || !is_finite($addons_price) || $addons_price < 0 || !is_finite($additional_discount) || $additional_discount < 0 || $total_amount < -0.009 || $final_amount < -0.009) {
-                throw new Exception('لا يمكن أن تكون تكاليف الشحن أو الإضافات أو الخصم سالبة.');
-            }
             if ($damaged_total - $subtotal_amount > 0.009) {
                 throw new Exception('قيمة التالف أكبر من إجمالي الطلب.');
+            }
+            if (!is_finite($shipping_cost) || $shipping_cost < 0 || !is_finite($addons_price) || $addons_price < 0 || !is_finite($additional_discount) || $additional_discount < 0 || $total_amount < -0.009 || $final_amount < -0.009) {
+                throw new Exception('لا يمكن أن تكون تكاليف الشحن أو الإضافات أو الخصم سالبة.');
             }
             if ($manual_override) {
                 $expectedManualTotal = $subtotal_amount - $damaged_total - $calculated_discount - $additional_discount;
@@ -817,6 +817,25 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
 // ---------------------------------------------------------
 // PREPARE VIEW VARIABLES (used whether GET or failed POST)
 // ---------------------------------------------------------
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $error_message !== '' && is_array($_POST['damaged_items'] ?? null)) {
+    $preservedDamaged = [];
+    foreach ($_POST['damaged_items'] as $dRow) {
+        if (!is_array($dRow)) continue;
+        $preservedDamaged[] = [
+            'id' => max(0, (int)($dRow['id'] ?? 0)),
+            'product_name' => (string)($dRow['name'] ?? ''),
+            'product_link' => (string)($dRow['link'] ?? ''),
+            'price' => is_numeric($dRow['price'] ?? null) ? (float)$dRow['price'] : 0.0,
+            'reason' => (string)($dRow['reason'] ?? 'damaged'),
+            'notes' => (string)($dRow['notes'] ?? ''),
+            'source_item_id' => max(0, (int)($dRow['source_item_id'] ?? 0)),
+            'source_line_total' => is_numeric($dRow['source_line_total'] ?? null) ? (float)$dRow['source_line_total'] : 0.0,
+        ];
+    }
+    if ($preservedDamaged) {
+        $original_damaged_items = $preservedDamaged;
+    }
+}
 $is_coupon_discount = !empty($order['coupon_id']);
 
 $val_subtotal          = floatval($order['subtotal_amount'] ?? 0);

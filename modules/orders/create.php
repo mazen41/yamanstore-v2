@@ -357,6 +357,10 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         $errors[] = 'يرجى اختيار العميل';
     }
 
+    if (!is_finite($shipping_cost) || $shipping_cost < 0) {
+        $errors[] = 'الشحن لا يمكن أن يكون سالباً';
+    }
+
     if ($cart_import && (empty($items) || !is_array($items) || count($items) === 0)) {
         $errors[] = 'يرجى إضافة منتج واحد على الأقل';
     }

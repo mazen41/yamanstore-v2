@@ -36,7 +36,11 @@ $token = $_GET['token'] ?? '';
 $order_id = $_GET['order_id'] ?? 0;
 
 if (empty($token) || empty($order_id)) {
-    die('Invalid access.');
+    http_response_code(401);
+    $errorTitle = 'رابط الدخول غير صالح';
+    $errorHint = 'اطلب من مرسل رابط البوابة إرسال رابط جديد.';
+    require __DIR__ . '/sorting_error_card.php';
+    exit;
 }
 
 // 1. Verify customer
@@ -45,7 +49,11 @@ $stmt->execute([$token]);
 $customer = $stmt->fetch(PDO::FETCH_ASSOC);
 
 if (!$customer) {
-    die('Link expired or invalid.');
+    http_response_code(401);
+    $errorTitle = 'رابط الدخول غير صالح';
+    $errorHint = 'اطلب من مرسل رابط البوابة إرسال رابط جديد.';
+    require __DIR__ . '/sorting_error_card.php';
+    exit;
 }
 
 try {
