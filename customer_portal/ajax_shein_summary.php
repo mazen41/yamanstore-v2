@@ -23,8 +23,6 @@ require_once __DIR__ . '/../includes/csrf.php';
 require_once __DIR__ . '/../includes/shein_cart_session.php';
 require_once __DIR__ . '/portal_helpers.php';
 
-yaman_csrf_require_post();
-
 $raw = (string)file_get_contents('php://input');
 $request = json_decode($raw, true);
 if (!is_array($request)) {
@@ -41,6 +39,11 @@ $custStmt->execute([$portalToken]);
 $customer = $custStmt->fetch(PDO::FETCH_ASSOC);
 if (!$customer) {
     yaman_portal_summary_json(['success' => false, 'message' => 'رابط الدخول غير صالح أو منتهي'], 401);
+}
+
+$csrf = (string)($_SERVER['HTTP_X_CSRF_TOKEN'] ?? $request['csrf_token'] ?? '');
+if ($csrf === '' || !hash_equals(yaman_csrf_token(), $csrf)) {
+    yaman_portal_summary_json(['success' => false, 'message' => 'انتهت صلاحية رمز الأمان؛ حدّث الصفحة'], 403);
 }
 
 $customerId = (int)$customer['id'];
