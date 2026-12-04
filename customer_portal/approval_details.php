@@ -210,17 +210,20 @@ function fmtDate($d) {
                     <p class="text-gray-500 text-sm text-center py-4">لا توجد منتجات مسجلة.</p>
                 <?php else: ?>
                     <?php foreach ($items as $idx => $it): ?>
-                        <?php if ($isSheinApproval && !empty($it['shein_sku'])): ?>
+                        <?php if ($isSheinApproval && !empty($it['shein_sku']) && empty($it['is_manual_line'])): ?>
                             <?= yaman_shein_render_readonly_card($it) ?>
                         <?php else: ?>
                         <div class="pt-4 first:pt-0">
                             <div class="flex items-start justify-between gap-4">
-                                <div class="space-y-2 flex-1">
+                                <div class="flex min-w-0 flex-1 items-start gap-3 space-y-2">
+                                    <?php $manualImagePath = (string)($it['shein_image_url'] ?? ''); $manualImageLocal = str_starts_with(ltrim($manualImagePath, '/'), 'uploads/orders/images/') && !str_contains($manualImagePath, '..'); ?>
+                                    <?php if (!empty($it['is_manual_line']) && $manualImageLocal): ?><img src="/<?= htmlspecialchars(ltrim($manualImagePath, '/'), ENT_QUOTES, 'UTF-8') ?>" alt="" class="h-16 w-16 shrink-0 rounded-lg border object-contain" loading="lazy"><?php endif; ?>
+                                    <div class="min-w-0 flex-1 space-y-2">
                                     <div class="flex items-center gap-2">
                                         <span class="w-6 h-6 rounded-full bg-[#C7A46D]/20 text-[#B8956A] text-xs font-bold flex items-center justify-center">
                                             <?= $idx + 1 ?>
                                         </span>
-                                        <span class="font-bold text-gray-800 text-sm">منتج <?= $idx + 1 ?></span>
+                                        <span class="font-bold text-gray-800 text-sm"><?= htmlspecialchars((string)($it['shein_product_name'] ?? '')) ?: 'منتج ' . ($idx + 1) ?></span>
                                         <span class="text-xs text-gray-500 font-semibold">(الكمية: <?= (int)($it['item_count'] ?? 1) ?>)</span>
                                     </div>
 
@@ -250,6 +253,7 @@ function fmtDate($d) {
                                             <?= nl2br(htmlspecialchars($it['notes'])) ?>
                                         </div>
                         <?php endif; ?>
+                                    </div>
                                 </div>
 
                                 <?php if (!empty($it['total']) && (float)$it['total'] > 0): ?>

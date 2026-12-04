@@ -283,7 +283,7 @@ try {
 
     // --- 8. INSERT ORDER ITEMS ---
     $hasStoredSheinItems = array_reduce($storedApprovalItems, static function (bool $carry, array $row): bool {
-        return $carry || !empty($row['shein_sku']);
+        return $carry || !empty($row['shein_sku']) || !empty($row['is_manual_line']);
     }, false);
     if (!$hasStoredSheinItems) {
         // Manual approval behavior remains unchanged.
@@ -307,6 +307,7 @@ try {
             shein_details, shein_store_name, shein_short_note, unit_price_sar, shein_imported_unit_price_sar, shein_original_unit_price_sar, quantity, unit_price, total_price, notes, product_link, product_status
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'available')
     ");
+    $manual_shein_line_stmt = $db->prepare("\n        INSERT INTO order_items (order_id, product_name, shein_sku, shein_image_url, quantity, unit_price, total_price, notes, product_link, product_status)\n        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'available')\n    ");
 
     foreach ($final_data['items'] as $key => $item_data) {
         $qty = max(1, intval($item_data['item_count'] ?? 1));
@@ -318,7 +319,7 @@ try {
         $item_notes = trim($item_data['notes'] ?? '');
 
         $storedItem = $storedApprovalItems[$key] ?? [];
-        if (!empty($storedItem['shein_sku'])) {
+        if (!empty($storedItem['shein_sku']) && empty($storedItem['is_manual_line'])) {
             $product_name = trim((string)($storedItem['shein_product_name'] ?? '')) ?: 'SHEIN SKU ' . $storedItem['shein_sku'];
             $savedUnitYer = (float)($storedItem['unit_price_yer'] ?? 0);
             $unit_price = $savedUnitYer > 0 && abs(round($savedUnitYer * $qty, 2) - $total) < 0.011
@@ -342,6 +343,29 @@ try {
                 round($total, 2),
                 $item_notes,
                 $prod_link_val
+            ]);
+            $db->prepare("UPDATE order_approval_items SET product_link = ?, item_count = ?, total = ?, notes = ?, additional_link = ? WHERE id = ? AND approval_id = ?")
+                ->execute([$prod_link_val, $qty, round($total, 2), $item_notes, $additional_link_val, $storedItem['id'], $approval_id]);
+            continue;
+        }
+
+        if (!empty($storedItem['is_manual_line'])) {
+            $product_name = trim((string)($storedItem['shein_product_name'] ?? ''));
+            if ($product_name === '') throw new Exception('اسم المنتج اليدوي غير صالح.');
+            $savedUnitYer = (float)($storedItem['unit_price_yer'] ?? 0);
+            $unit_price = $savedUnitYer > 0 && abs(round($savedUnitYer * $qty, 2) - $total) < 0.011
+                ? $savedUnitYer
+                : ($qty > 0 ? round($total / $qty, 2) : 0);
+            $manual_shein_line_stmt->execute([
+                $order_id,
+                mb_substr($product_name, 0, 255, 'UTF-8'),
+                trim((string)($storedItem['shein_sku'] ?? '')) ?: null,
+                $storedItem['shein_image_url'] ?: null,
+                $qty,
+                $unit_price,
+                round($total, 2),
+                $item_notes,
+                $prod_link_val,
             ]);
             $db->prepare("UPDATE order_approval_items SET product_link = ?, item_count = ?, total = ?, notes = ?, additional_link = ? WHERE id = ? AND approval_id = ?")
                 ->execute([$prod_link_val, $qty, round($total, 2), $item_notes, $additional_link_val, $storedItem['id'], $approval_id]);

@@ -508,7 +508,11 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                 $item_name   = $item['name'] ?? '';
                 $item_id     = intval($item['id'] ?? 0);
                 $itemImagePath = null;
-                if (!$isSheinImportedOrder) {
+                $existing_item_for_image = $existing_items_map[$item_id] ?? [];
+                $isImportedSheinLine = $isSheinImportedOrder
+                    && !empty($existing_item_for_image['shein_sku'])
+                    && !empty($existing_item_for_image['unit_price_sar']);
+                if (!$isImportedSheinLine) {
                     $itemImageUpload = yaman_upload_entry_at($_FILES['item_images'] ?? [], (string)$postedIndex);
                     $itemImagePath = $itemImageUpload ? yaman_store_order_upload($itemImageUpload, $order_id, (int)$_SESSION['user_id'], $db, 0, true) : null;
                     if ($itemImagePath !== null) $uploadedFilesToCleanup[] = yaman_order_upload_absolute_path($itemImagePath);
@@ -520,6 +524,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                     $safe_status = ($existing_item['product_status'] === 'scanned') ? 'scanned' : $item_status;
                     // Also preserve shein_sku if form posted empty
                     $safe_sku = (!empty($sku_value)) ? $sku_value : ($existing_item['shein_sku'] ?? null);
+                    $safeImagePath = $itemImagePath ?? ($existing_item['shein_image_url'] ?? null);
                     $unit_price_sar = array_key_exists('_unit_price_sar', $item)
                         ? (float)$item['_unit_price_sar']
                         : ($existing_item['unit_price_sar'] ?? null);
@@ -527,13 +532,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                     $update_stmt = $db->prepare("
                         UPDATE order_items SET
                             product_name = ?, quantity = ?, unit_price = ?, unit_price_sar = ?, total_price = ?,
-                            notes = ?, product_link = ?, product_status = ?, shein_sku = ?, shein_image_url = COALESCE(?, shein_image_url),
+                            notes = ?, product_link = ?, product_status = ?, shein_sku = ?, shein_image_url = ?,
                             updated_at = NOW()
                         WHERE id = ?
                     ");
                     $update_stmt->execute([
                         $item_name, $qty, $unit_price, $unit_price_sar, $total_price,
-                        $item_notes, $item_link, $safe_status, $safe_sku, $itemImagePath,
+                        $item_notes, $item_link, $safe_status, $safe_sku, $safeImagePath,
                         $item_id
                     ]);
                     $processed_ids[] = $item_id;
@@ -922,15 +927,18 @@ include '../../includes/header.php';
                                                     $sheinImageSource = (string)($item['shein_image_url'] ?? '');
                                                     $sheinImageHost = strtolower((string)parse_url($sheinImageSource, PHP_URL_HOST));
                                                     $showRemoteSheinImage = $isSheinImportedOrder && parse_url($sheinImageSource, PHP_URL_SCHEME) === 'https' && in_array($sheinImageHost, ['img.ltwebstatic.com', 'img.shein.com'], true);
-                                                    $showLocalManualImage = !$isSheinImportedOrder && str_starts_with(ltrim($sheinImageSource, '/'), 'uploads/orders/images/') && !str_contains($sheinImageSource, '..');
-                                                    $sheinImageUrl = $showLocalManualImage ? (function_exists('yaman_app_path') ? yaman_app_path('/' . ltrim($sheinImageSource, '/')) : '../../' . ltrim($sheinImageSource, '/')) : $sheinImageSource;
+                                                    $showLocalManualImage = str_starts_with(ltrim($sheinImageSource, '/'), 'uploads/orders/images/') && !str_contains($sheinImageSource, '..');
+                                                    $sheinImageUrl = $showLocalManualImage ? '/' . ltrim($sheinImageSource, '/') : $sheinImageSource;
                                                 ?>
                                                 <?php if ($showRemoteSheinImage || $showLocalManualImage): ?>
                                                     <img src="<?php echo htmlspecialchars($sheinImageUrl, ENT_QUOTES, 'UTF-8'); ?>" alt="صورة <?php echo htmlspecialchars($item['product_name'] ?? '', ENT_QUOTES, 'UTF-8'); ?>" class="h-20 w-20 flex-none rounded-lg border bg-white object-contain" loading="lazy">
                                                 <?php endif; ?>
                                                 <div class="min-w-0 flex-1 space-y-2">
                                                     <input type="text" name="items[<?php echo $index; ?>][name]" value="<?php echo htmlspecialchars($item['product_name'] ?? ''); ?>" class="form-input text-sm" placeholder="اسم المنتج">
-                                                    <?php if (!$isSheinImportedOrder): ?><label class="block text-xs text-gray-500">تغيير صورة المنتج<input type="file" name="item_images[<?php echo $index; ?>]" accept="image/*" class="mt-1 block w-full rounded border p-2"></label><?php endif; ?>
+                                                    <?php if (empty($item['shein_sku']) || empty($item['unit_price_sar'])): ?>
+                                                        <input type="hidden" name="items[<?php echo $index; ?>][existing_image_path]" value="<?php echo htmlspecialchars($sheinImageSource, ENT_QUOTES, 'UTF-8'); ?>">
+                                                        <label class="block text-xs text-gray-500">تغيير صورة المنتج<input type="file" name="item_images[<?php echo $index; ?>]" accept="image/*" class="mt-1 block w-full rounded border p-2"></label>
+                                                    <?php endif; ?>
                                                     <?php if ($isSheinImportedOrder && !empty($item['shein_sku'])): ?>
                                                         <div class="space-y-1 rounded bg-purple-50 p-2 text-xs text-gray-700">
                                                             <div class="flex flex-wrap gap-x-3 gap-y-1">

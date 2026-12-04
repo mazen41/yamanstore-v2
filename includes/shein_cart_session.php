@@ -93,7 +93,7 @@ function yaman_shein_recalculate_items(array $products, float $exchangeRate, arr
         $product['unit_price_yer'] = $priceYer;
         $product['quantity'] = $quantity;
         $product['line_total_yer'] = $lineYer;
-        unset($product['_submitted_index']);
+        if (empty($product['is_manual'])) unset($product['_submitted_index']);
         $items[] = $product;
     }
     return [

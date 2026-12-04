@@ -5,6 +5,7 @@ require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../includes/csrf.php';
 require_once __DIR__ . '/../includes/shein_cart_session.php';
 require_once __DIR__ . '/../includes/order_totals.php';
+require_once __DIR__ . '/../includes/order_upload_helpers.php';
 yaman_csrf_require_post();
 
 // --- 1. Customer Authentication via Token ---
@@ -185,6 +186,7 @@ function getCouponDiscount($db, $coupon_code, $total_amount, $customer_id) {
 $page_title = 'إرسال طلب للموافقة';
 $error_message = '';
 $success_message = '';
+$uploadedManualImages = [];
 
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     $items = $_POST['items'] ?? [];
@@ -226,6 +228,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             }
             $validSheinRows = yaman_shein_filter_valid_order_items($savedTotals['items']);
             foreach ($validSheinRows['items'] as $product) {
+                $isManualLine = !empty($product['is_manual']);
                 $sheinItems[] = [
                     'quantity' => (int)$product['quantity'],
                     'total' => (float)$product['line_total_yer'],
@@ -233,15 +236,17 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                     'unit_price_sar' => (float)$product['unit_price_sar'],
                     'imported_unit_price_sar' => (float)$product['imported_unit_price_sar'],
                     'original_unit_price_sar' => (float)($product['original_unit_price_sar'] ?? $product['imported_unit_price_sar']),
-                    'goods_sn' => (string)$product['goods_sn'],
+                    'goods_sn' => (string)($product['goods_sn'] ?? ''),
                     'name' => (string)$product['title'],
-                    'image_url' => (string)($product['image_url'] ?? ''),
+                    'image_url' => $isManualLine ? '' : (string)($product['image_url'] ?? ''),
                     'color' => (string)($product['color'] ?? ''),
                     'size' => (string)($product['size'] ?? ''),
                     'attributes' => (string)($product['attributes'] ?? ''),
                     'seller_name' => (string)($product['seller_name'] ?? ''),
                     'short_note' => (string)($product['short_note'] ?? ''),
                     'product_url' => (string)$product['product_url'],
+                    'is_manual' => $isManualLine,
+                    'submitted_index' => (string)($product['_submitted_index'] ?? ''),
                 ];
             }
             if ($validSheinRows['errors']) $errors = array_merge($errors, $validSheinRows['errors']);
@@ -405,10 +410,17 @@ $final_amount = $portalTotals['final_total'];
                     INSERT INTO order_approval_items (
                         approval_id, product_link, additional_link, shein_sku, shein_product_name,
                         shein_image_url, shein_color, shein_size, shein_details, shein_store_name, shein_short_note,
-                        unit_price_sar, shein_imported_unit_price_sar, shein_original_unit_price_sar, unit_price_yer, item_count, total, notes
-                    ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '')
+                        unit_price_sar, shein_imported_unit_price_sar, shein_original_unit_price_sar, unit_price_yer, item_count, total, notes, is_manual_line
+                    ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?)
                 ");
                 foreach ($sheinItems as $item) {
+                    if ($item['is_manual']) {
+                        $uploadedImage = yaman_upload_entry_at($_FILES['item_images'] ?? [], $item['submitted_index']);
+                        if ($uploadedImage) {
+                            $item['image_url'] = yaman_store_order_upload($uploadedImage, (int)$approval_id, (int)$customer_id, $db, 0, true) ?? '';
+                            if ($item['image_url'] !== '') $uploadedManualImages[] = yaman_order_upload_absolute_path($item['image_url']);
+                        }
+                    }
                     $item_stmt->execute([
                         $approval_id,
                         $item['product_url'],
@@ -426,6 +438,7 @@ $final_amount = $portalTotals['final_total'];
                         $item['unit_price_yer'],
                         $item['quantity'],
                         $item['total'],
+                        $item['is_manual'] ? 1 : 0,
                     ]);
                 }
             } else {
@@ -549,6 +562,9 @@ $final_amount = $portalTotals['final_total'];
             if ($db->inTransaction()) {
                 $db->rollBack();
             }
+            foreach ($uploadedManualImages as $uploadedPath) {
+                if ($uploadedPath && is_file($uploadedPath)) @unlink($uploadedPath);
+            }
             $error_message = 'حدث خطأ: ' . $e->getMessage();
         }
     }
@@ -598,7 +614,7 @@ $final_amount = $portalTotals['final_total'];
                 <!-- Order Items Section -->
                 <div class="p-6 border border-gray-200 rounded-lg">
                     <h3 class="text-lg font-bold text-gray-800 mb-4"><i class="fas fa-shopping-basket mr-2 text-blue-500"></i>تفاصيل الطلب</h3>
-                    <?php $sheinImportEndpoint = '../modules/orders/ajax/fetch_shein_cart.php'; $sheinManualFieldsSelector = '#portalManualFields'; $sheinOrderLinkSelector = '#portalProductLink'; include __DIR__ . '/../includes/shein_cart_import_form.php'; ?>
+                    <?php $sheinImportEndpoint = '../modules/orders/ajax/fetch_shein_cart.php'; $sheinManualFieldsSelector = '#portalManualFields'; $sheinOrderLinkSelector = '#portalProductLink'; $sheinAllowManualRows = true; include __DIR__ . '/../includes/shein_cart_import_form.php'; ?>
                     <div id="itemsContainer">
                         <div id="portalManualFields" class="space-y-4 item-row">
                             <div>
