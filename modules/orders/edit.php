@@ -250,13 +250,11 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
             $error_message = 'عدد القطع لا يمكن أن يكون أقل من عدد القطع المجلوبة من SHEIN (' . $fetchedPiecesCount . ').';
         } elseif ($postedTotalPieces > $currentPiecesCount) {
             $extraPieces = $postedTotalPieces - $currentPiecesCount;
-            if ($genericManualIdx !== null) {
-                $posted_items[$genericManualIdx]['quantity'] = max(1, (int)$posted_items[$genericManualIdx]['quantity']) + $extraPieces;
-            } else {
+            for ($ep = 0; $ep < $extraPieces; $ep++) {
                 $posted_items[] = [
                     'id' => 0,
                     'name' => 'قطع يدوية',
-                    'quantity' => $extraPieces,
+                    'quantity' => 1,
                     'unit_price' => '0.00',
                     'total' => '0.00',
                     'sku' => '',
@@ -851,6 +849,28 @@ $is_coupon_discount = !empty($order['coupon_id']);
 $val_subtotal          = floatval($order['subtotal_amount'] ?? 0);
 $editSheinLineSum = array_sum(array_map(static fn($item) => (float)($item['total_price'] ?? 0), $original_items));
 $editSheinAdjustment = round($val_subtotal - floatval($order['addons_price'] ?? 0) - $editSheinLineSum, 2);
+
+// Split any multi-quantity generated "قطع يدوية" row into separate qty=1 rows for editing without changing total.
+$display_items = [];
+foreach ($original_items as $origRow) {
+    $qty = max(1, (int)($origRow['quantity'] ?? 1));
+    if (trim((string)($origRow['product_name'] ?? '')) === 'قطع يدوية' && empty($origRow['shein_sku']) && $qty > 1) {
+        $rowTotal = round((float)($origRow['total_price'] ?? 0), 2);
+        $perUnit = floor(($rowTotal / $qty) * 100) / 100;
+        $remainder = round($rowTotal - ($perUnit * $qty), 2);
+        for ($s = 0; $s < $qty; $s++) {
+            $splitRow = $origRow;
+            if ($s > 0) $splitRow['id'] = 0;
+            $splitTotal = $s === 0 ? round($perUnit + $remainder, 2) : $perUnit;
+            $splitRow['quantity'] = 1;
+            $splitRow['unit_price'] = $splitTotal;
+            $splitRow['total_price'] = $splitTotal;
+            $display_items[] = $splitRow;
+        }
+    } else {
+        $display_items[] = $origRow;
+    }
+}
 $val_damaged           = 0;
 foreach ($original_damaged_items as $d) { $val_damaged += floatval($d['price']); }
 $val_primary_discount  = floatval($order['discount_amount'] ?? 0);
@@ -970,7 +990,7 @@ include '../../includes/header.php';
                                     </tr>
                                 </thead>
                                 <tbody id="items-container">
-                                    <?php foreach ($original_items as $index => $item): ?>
+                                    <?php foreach ($display_items as $index => $item): ?>
                                     <tr class="item-row border-b last:border-0" data-original-total="<?php echo number_format((float)($item['total_price'] ?? 0), 2, '.', ''); ?>" data-original-sar="<?php echo number_format((float)($item['shein_original_unit_price_sar'] ?? 0), 2, '.', ''); ?>">
                                         <?php if ($isSheinImportedOrder && !empty($item['shein_sku'])): ?>
                                         <?php
@@ -1310,7 +1330,7 @@ include '../../includes/header.php';
 
 <script src="../../assets/js/shein_cart_import.js"></script>
 <script>
-let itemIndex        = <?php echo count($original_items); ?>;
+let itemIndex        = <?php echo count($display_items); ?>;
 let modificationIndex = <?php echo count($original_damaged_items); ?>;
 let manualOverrideActive = false;
 let savedSummaryValues = null;

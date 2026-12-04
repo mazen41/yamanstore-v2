@@ -53,11 +53,22 @@ mixed_assert(str_contains($card, 'قطع يدوية'), 'Generic manual line titl
 mixed_assert(str_contains($card, '0.00 YER'), 'Generic manual line total must render in YER');
 mixed_assert(!str_contains($card, '0.00 <span>SAR</span>'), 'Generic manual line must not show 0.00 SAR');
 
-// 6. Option A: raising pieces from 7 to 21 produces 14 extra manual pieces + 7 fetched = 21 total pieces
+// 6. F=7, N=11 gives 7 fetched + 4 manual rows of quantity 1, piece count 11, total unchanged
 $fetchedCount = 7;
-$submittedCount = 21;
+$submittedCount = 11;
 $extraManualCount = max(0, $submittedCount - $fetchedCount);
-mixed_assert($extraManualCount === 14, 'Raising pieces from 7 to 21 must produce 14 extra manual pieces');
-mixed_assert($fetchedCount + $extraManualCount === 21, 'Order total piece count must equal 21');
+mixed_assert($extraManualCount === 4, 'Raising pieces from 7 to 11 must produce 4 separate manual rows');
+$manualRows = [];
+for ($i = 0; $i < $extraManualCount; $i++) {
+    $manualRows[] = ['name' => 'قطع يدوية', 'sku' => '', 'quantity' => 1, 'total' => 0.0];
+}
+mixed_assert(count($manualRows) === 4, 'Must have 4 separate manual rows');
+foreach ($manualRows as $mr) {
+    mixed_assert($mr['quantity'] === 1, 'Each manual row must have quantity 1');
+}
+$totalPieces = $fetchedCount + array_sum(array_column($manualRows, 'quantity'));
+mixed_assert($totalPieces === 11, 'Total piece count must equal 11');
+$unchangedTotal = yaman_calculate_order_totals(12910.80 + array_sum(array_column($manualRows, 'total')), 0.0, 0.0, 0.0, 0.0);
+mixed_assert($unchangedTotal['total'] === 12910.80, 'Total must remain unchanged when manual rows have total 0');
 
 echo "Mixed SHEIN + manual + addons_price checks passed.\n";
