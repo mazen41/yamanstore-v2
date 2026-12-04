@@ -1662,6 +1662,16 @@ function updateAllTotals() {
         .reduce((sum, input) => sum + (parseInt(input.value, 10) || 0), 0);
     const piecesInput = document.getElementById('edit_total_pieces_input');
     if (piecesInput) piecesInput.value = String(livePieceCount);
+    // Minimum = pieces of SHEIN/SKU rows still in the list (never the originally fetched count)
+    if (piecesInput) {
+        let liveFetchedPieces = 0;
+        document.querySelectorAll('#items-container .item-row').forEach(row => {
+            const hasSku = Array.from(row.querySelectorAll('input[name$="[sku]"], input[name$="[shein_sku]"]'))
+                .some(input => input.value.trim() !== '');
+            if (hasSku) liveFetchedPieces += Math.max(1, parseInt(row.querySelector('.item-quantity')?.value, 10) || 1);
+        });
+        piecesInput.min = String(Math.max(1, liveFetchedPieces));
+    }
     updateItemsBadge();
     const lineSum = Array.from(document.querySelectorAll('#items-container .item-row .item-total'))
         .reduce((sum, input) => sum + (parseFloat(input.value) || 0), 0);

@@ -152,10 +152,7 @@ try {
     
     $allowed_payment_methods = ['cash', 'transfer', 'customer_card'];
     if (!in_array($final_data['payment_method'], $allowed_payment_methods, true)) {
-        $final_data['payment_method'] = 'cash';
-    }
-    if ($final_data['paid_amount'] > 0.009 && !in_array($final_data['payment_method'], $allowed_payment_methods, true)) {
-        throw new Exception('طريقة الدفع المحددة غير مدعومة.');
+        throw new Exception('يرجى اختيار طريقة الدفع قبل اعتماد الطلب.');
     }
 
     // --- NEW: Payment Method Server-Side Validation ---

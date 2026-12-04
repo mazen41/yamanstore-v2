@@ -811,6 +811,13 @@ include '../../includes/header.php';
     }
 
     function confirmAndSubmitApproval() {
+        const paymentSelectAtSubmit = document.getElementById('payment_method');
+        if (!paymentSelectAtSubmit || !paymentSelectAtSubmit.value) {
+            alert('يرجى اختيار طريقة الدفع قبل الموافقة.');
+            paymentSelectAtSubmit?.focus();
+            return;
+        }
+
         const form = document.getElementById('approvalForm');
         
         // Remove existing injected whatsapp inputs if any
