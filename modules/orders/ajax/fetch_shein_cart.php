@@ -41,77 +41,19 @@ if (!is_string($csrf) || !hash_equals(yaman_csrf_token(), $csrf)) {
     exit();
 }
 $url = trim((string)($request['url'] ?? ''));
-$parts = parse_url($url);
-if (!$parts || strtolower($parts['scheme'] ?? '') !== 'https' || !in_array(strtolower($parts['host'] ?? ''), ['onelink.shein.com', 'm.shein.com', 'ar.shein.com'], true)) {
+if (!yaman_shein_is_valid_url($url)) {
     http_response_code(422);
     echo json_encode(['success' => false, 'message' => 'أدخل رابط سلة SHEIN صالحًا'], JSON_UNESCAPED_UNICODE);
     exit();
 }
 
 try {
-    $rateStmt = $db->prepare("SELECT setting_value FROM system_settings WHERE setting_key = 'exchange_rate_sar_yer' LIMIT 1");
-    $rateStmt->execute();
-    $exchangeRate = (float)$rateStmt->fetchColumn();
-    if (!is_finite($exchangeRate) || $exchangeRate <= 0) {
-        throw new RuntimeException('سعر صرف الريال السعودي إلى اليمني غير مضبوط في إعدادات النظام');
-    }
-
-    $python = getenv('YAMAN_PYTHON_BIN') ?: 'python';
-    $script = realpath(__DIR__ . '/../../../tools/shein_cart_extract.py');
-    if (!$script || !is_file($script)) throw new RuntimeException('ملف مستخرج سلة SHEIN غير موجود');
-
-    $descriptor = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
-    $process = proc_open([$python, $script], $descriptor, $pipes, dirname(__DIR__, 3));
-    if (!is_resource($process)) throw new RuntimeException('تعذر تشغيل Python');
-    fwrite($pipes[0], json_encode(['url' => $url], JSON_UNESCAPED_SLASHES));
-    fclose($pipes[0]);
-    stream_set_blocking($pipes[1], false);
-    stream_set_blocking($pipes[2], false);
-    $stdout = '';
-    $stderr = '';
-    $deadline = microtime(true) + 60;
-    $childExitCode = null;
-    do {
-        $stdout .= stream_get_contents($pipes[1]);
-        $stderr .= stream_get_contents($pipes[2]);
-        $processStatus = proc_get_status($process);
-        if (!$processStatus['running']) {
-            $childExitCode = (int)$processStatus['exitcode'];
-            break;
-        }
-        if (microtime(true) >= $deadline) {
-            proc_terminate($process);
-            fclose($pipes[1]);
-            fclose($pipes[2]);
-            proc_close($process);
-            throw new RuntimeException('انتهت مهلة جلب سلة SHEIN بعد 60 ثانية؛ حاول مرة أخرى');
-        }
-        usleep(100000);
-    } while (true);
-    $stdout .= stream_get_contents($pipes[1]);
-    $stderr .= stream_get_contents($pipes[2]);
-    fclose($pipes[1]);
-    fclose($pipes[2]);
-    $closedExitCode = proc_close($process);
-    $exitCode = is_int($childExitCode) && $childExitCode >= 0 ? $childExitCode : $closedExitCode;
-    $result = json_decode($stdout, true);
-    if ($exitCode !== 0 || !is_array($result)) {
-        error_log('SHEIN cart Python extraction failed: ' . substr((string)$stderr, 0, 1000));
-        throw new RuntimeException('تعذر تشغيل مستخرج سلة SHEIN؛ تأكد من تثبيت Playwright وChromium في Python الخاص بالخادم');
-    }
+    $result = yaman_shein_fetch_and_convert_cart($db, $url);
     if (empty($result['success'])) {
         http_response_code(422);
         echo json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         exit();
     }
-
-    $result['exchange_rate_sar_yer'] = $exchangeRate;
-    $result['share_url'] = $url;
-    $totals = yaman_shein_recalculate_items($result['items'], $exchangeRate);
-    $result['items'] = $totals['items'];
-    $result['item_count'] = $totals['item_count'];
-    $result['cart_total_sar'] = $totals['cart_total_sar'];
-    $result['cart_total_yer'] = $totals['cart_total_yer'];
 
     // Keep the authoritative scrape in the session. The order POST uses this
     // server copy instead of trusting client-edited prices or product IDs.

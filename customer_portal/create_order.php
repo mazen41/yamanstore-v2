@@ -6,6 +6,7 @@ require_once __DIR__ . '/../includes/csrf.php';
 require_once __DIR__ . '/../includes/shein_cart_session.php';
 require_once __DIR__ . '/../includes/order_totals.php';
 require_once __DIR__ . '/../includes/order_upload_helpers.php';
+require_once __DIR__ . '/portal_helpers.php';
 yaman_csrf_require_post();
 
 // --- 1. Customer Authentication via Token ---
@@ -72,66 +73,7 @@ if (strlen($clean_phone) < 10 && !empty($clean_phone) && substr($clean_phone, 0,
 $whatsapp_number = $clean_phone; 
 
 $order_success_data = $_SESSION['order_success_data'] ?? null;
-unset($_SESSION['order_success_data']); 
-
-// --- Function to get tiered discount ---
-function getTieredCustomerDiscount($db, $customer_type_id, $amount, $currency = 'YER') {
-    $discount_percentage = 0;
-    $tier_info = 'لا يوجد خصم';
-
-    if (empty($customer_type_id) || $amount <= 0) {
-        return ['discount_percentage' => 0, 'tier_info' => $tier_info];
-    }
-
-    $typeStmt = $db->prepare("SELECT is_active FROM customer_types WHERE id = ?");
-    $typeStmt->execute([$customer_type_id]);
-    $type = $typeStmt->fetch(PDO::FETCH_ASSOC);
-
-    if (!$type || (isset($type['is_active']) && (int)$type['is_active'] === 0)) {
-        return ['discount_percentage' => 0, 'tier_info' => 'نوع العميل غير نشط'];
-    }
-
-    $stmt = $db->prepare("
-        SELECT min_amount, max_amount, discount_percentage
-        FROM customer_type_discount_tiers
-        WHERE customer_type_id = ?
-        ORDER BY min_amount ASC
-    ");
-    $stmt->execute([$customer_type_id]);
-    $tiers = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    
-    if (empty($tiers)) {
-        return ['discount_percentage' => 0, 'tier_info' => 'لا توجد مستويات خصم لهذا النوع'];
-    }
-
-    $applicable_tier = null;
-    usort($tiers, function($a, $b) {
-        return floatval($b['min_amount']) - floatval($a['min_amount']);
-    });
-    
-    foreach ($tiers as $tier) {
-        $min = floatval($tier['min_amount']);
-        $max = $tier['max_amount'];
-        
-        if ($amount >= $min) {
-            if ($max === null || $max === '' || floatval($max) == 0 || $amount <= floatval($max)) {
-                $applicable_tier = $tier;
-                break;
-            }
-        }
-    }
-
-    if ($applicable_tier) {
-        $discount_percentage = floatval($applicable_tier['discount_percentage']);
-        $min_display = number_format(round($applicable_tier['min_amount']), 0);
-        $max_val_display = $applicable_tier['max_amount'];
-        $max_display = ($max_val_display !== null && $max_val_display !== '' && floatval($max_val_display) > 0) ? number_format(round($max_val_display), 0) : 'غير محدود';
-        
-        $tier_info = "خصم {$discount_percentage}% (الطلب بين {$min_display} و {$max_display} {$currency})";
-    }
-
-    return ['discount_percentage' => $discount_percentage, 'tier_info' => $tier_info];
-}
+unset($_SESSION['order_success_data']);
 
 // --- Function to get coupon discount ---
 function getCouponDiscount($db, $coupon_code, $total_amount, $customer_id) {
@@ -294,6 +236,19 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             ]];
             $customer_currency = 'YER';
         }
+    }
+
+    $portalSheinSummary = $_SESSION['portal_shein_summaries'][$customer_id] ?? null;
+    $usedAuthoritativeSummary = false;
+    $submittedPortalLink = trim((string)($items[0]['product_link'] ?? ''));
+    if (is_array($portalSheinSummary)
+        && $submittedPortalLink !== ''
+        && hash_equals((string)($portalSheinSummary['url'] ?? ''), $submittedPortalLink)
+        && (time() - (int)($portalSheinSummary['created_at'] ?? 0)) <= 3600
+    ) {
+        $items[0]['item_count'] = (int)$portalSheinSummary['item_count'];
+        $items[0]['total'] = (float)$portalSheinSummary['subtotal_yer'];
+        $usedAuthoritativeSummary = true;
     }
 
     $clean_items = array_filter($items, function($item) {
@@ -486,6 +441,7 @@ $final_amount = $portalTotals['final_total'];
             $notif_stmt->execute([$customer_id, $approval_id, $notification_message]);
 
             $db->commit();
+            unset($_SESSION['portal_shein_summaries'][$customer_id]);
             if ($cartImportToken !== '') unset($_SESSION['shein_cart_imports'][$cartImportToken]);
             
             // ========================================================
@@ -646,7 +602,24 @@ $oldPortalNotes = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['notes
                         <div id="portalManualFields" class="space-y-4 item-row">
                             <div>
                                 <label class="block text-sm font-medium text-gray-700 mb-1">رابط سلة SHEIN *</label>
-                                <input type="url" id="portalProductLink" name="items[0][product_link]" value="<?php echo htmlspecialchars($oldPortalProductLink, ENT_QUOTES, 'UTF-8'); ?>" class="w-full p-2 border border-gray-300 rounded-md" placeholder="https://onelink.shein.com/..." required>
+                                <div class="flex gap-2">
+                                    <input type="url" id="portalProductLink" name="items[0][product_link]" value="<?php echo htmlspecialchars($oldPortalProductLink, ENT_QUOTES, 'UTF-8'); ?>" class="flex-1 p-2 border border-gray-300 rounded-md" placeholder="https://onelink.shein.com/..." required dir="ltr">
+                                    <button type="button" id="fetchPortalSheinBtn" class="shrink-0 rounded-lg bg-purple-600 px-4 py-2 text-sm font-semibold text-white hover:bg-purple-700 transition">جلب السلة</button>
+                                </div>
+                                <div id="portalSheinErrorBar" class="hidden mt-2 rounded-lg bg-red-100 border border-red-300 p-3 text-sm font-semibold text-red-800" role="alert"></div>
+                                <div id="portalSheinUnconfirmedWarning" class="hidden mt-2 rounded-lg bg-amber-100 border border-amber-300 p-3 text-sm font-semibold text-amber-900" role="status">
+                                    تنبيه: لم يتم تأكيد الإجمالي من السلة؛ يمكنك متابعة الإرسال بالرابط مع إدخال القيم يدوياً أو إعادة الجلب.
+                                </div>
+                                <div id="portalSheinSummary" class="hidden mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-sm">
+                                    <div class="flex items-center justify-between rounded-lg bg-white px-3 py-2">
+                                        <span class="font-semibold text-gray-600">عدد القطع</span>
+                                        <strong id="portalSummaryPieces" class="text-base font-bold text-gray-900">0</strong>
+                                    </div>
+                                    <div class="flex items-center justify-between rounded-lg bg-white px-3 py-2">
+                                        <span class="font-semibold text-gray-600">إجمالي الطلب (YER)</span>
+                                        <strong id="portalSummaryTotalYer" class="text-base font-bold text-indigo-700" dir="ltr">0</strong>
+                                    </div>
+                                </div>
                             </div>
                             
                             <div>
@@ -1109,6 +1082,98 @@ $oldPortalNotes = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['notes
 
     document.addEventListener('DOMContentLoaded', () => {
         const portalLink = document.getElementById('portalProductLink');
+        const fetchBtn = document.getElementById('fetchPortalSheinBtn');
+        const errorBar = document.getElementById('portalSheinErrorBar');
+        const unconfirmedWarn = document.getElementById('portalSheinUnconfirmedWarning');
+        const summaryBox = document.getElementById('portalSheinSummary');
+        const summaryPieces = document.getElementById('portalSummaryPieces');
+        const summaryTotalYer = document.getElementById('portalSummaryTotalYer');
+        const qtyInput = document.querySelector('input[name="items[0][item_count]"]');
+        const totalInput = document.querySelector('input[name="items[0][total]"]');
+        const formEl = portalLink?.closest('form');
+        const portalToken = <?php echo json_encode($token, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+        const csrfToken = <?php echo json_encode(yaman_csrf_token(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+
+        let sheinFetchState = 'idle'; // idle | loading | fetched | failed
+        let fetchedUrl = '';
+        let autoFetchTimer = null;
+
+        function isSheinUrl(val) {
+            try {
+                const u = new URL(String(val || '').trim());
+                const host = u.hostname.toLowerCase();
+                return u.protocol === 'https:' && (host === 'shein.com' || host.endsWith('.shein.com'));
+            } catch (_) {
+                return false;
+            }
+        }
+
+        function showSheinError(msg) {
+            if (!errorBar) return;
+            if (!msg) {
+                errorBar.textContent = '';
+                errorBar.classList.add('hidden');
+            } else {
+                errorBar.textContent = msg;
+                errorBar.classList.remove('hidden');
+            }
+        }
+
+        function clearFetchedSummary() {
+            sheinFetchState = 'idle';
+            fetchedUrl = '';
+            summaryBox?.classList.add('hidden');
+            unconfirmedWarn?.classList.add('hidden');
+            showSheinError('');
+        }
+
+        async function runPortalSheinFetch() {
+            const url = (portalLink?.value || '').trim();
+            if (!isSheinUrl(url)) {
+                showSheinError('أدخل رابط سلة SHEIN صالحًا (مثل https://onelink.shein.com/...).');
+                summaryBox?.classList.add('hidden');
+                sheinFetchState = 'failed';
+                unconfirmedWarn?.classList.remove('hidden');
+                return;
+            }
+            if (!fetchBtn) return;
+            sheinFetchState = 'loading';
+            fetchBtn.disabled = true;
+            fetchBtn.textContent = 'جاري الجلب…';
+            showSheinError('');
+            unconfirmedWarn?.classList.add('hidden');
+            try {
+                const resp = await fetch('ajax_shein_summary.php?token=' + encodeURIComponent(portalToken), {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+                    body: JSON.stringify({ url, portal_token: portalToken })
+                });
+                const data = await resp.json();
+                if (!resp.ok || !data.success) {
+                    throw new Error(data.message || 'تعذر جلب بيانات السلة');
+                }
+                fetchedUrl = url;
+                sheinFetchState = 'fetched';
+                if (summaryPieces) summaryPieces.textContent = String(data.item_count);
+                if (summaryTotalYer) summaryTotalYer.textContent = Number(data.order_total_yer || 0).toLocaleString('en-US', { maximumFractionDigits: 2 });
+                summaryBox?.classList.remove('hidden');
+                if (qtyInput) qtyInput.value = String(data.item_count);
+                if (totalInput) totalInput.value = String(data.order_total_yer);
+                if (typeof updateTotals === 'function') updateTotals();
+            } catch (err) {
+                sheinFetchState = 'failed';
+                fetchedUrl = '';
+                summaryBox?.classList.add('hidden');
+                showSheinError(err.message || 'تعذر جلب بيانات السلة');
+                unconfirmedWarn?.classList.remove('hidden');
+            } finally {
+                fetchBtn.disabled = false;
+                fetchBtn.textContent = 'جلب السلة';
+            }
+        }
+
+        fetchBtn?.addEventListener('click', runPortalSheinFetch);
+
         if (portalLink) {
             portalLink.addEventListener('invalid', () => {
                 portalLink.setCustomValidity('');
@@ -1118,8 +1183,28 @@ $oldPortalNotes = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['notes
                     portalLink.setCustomValidity('أدخل رابط سلة SHEIN صالحًا (مثل https://onelink.shein.com/...).');
                 }
             });
-            portalLink.addEventListener('input', () => portalLink.setCustomValidity(''));
+            portalLink.addEventListener('input', () => {
+                portalLink.setCustomValidity('');
+                const current = portalLink.value.trim();
+                if (current !== fetchedUrl) {
+                    clearFetchedSummary();
+                }
+                clearTimeout(autoFetchTimer);
+                if (isSheinUrl(current) && current !== fetchedUrl) {
+                    autoFetchTimer = setTimeout(runPortalSheinFetch, 600);
+                }
+            });
         }
+
+        formEl?.addEventListener('submit', e => {
+            const current = (portalLink?.value || '').trim();
+            if (isSheinUrl(current) && sheinFetchState === 'idle') {
+                e.preventDefault();
+                showSheinError('يرجى الضغط على "جلب السلة" قبل إرسال الطلب.');
+                fetchBtn?.focus();
+            }
+        });
+
         if (typeof updateTotals === 'function') updateTotals();
     });
 </script>
