@@ -37,6 +37,11 @@
 
     function showMessage(text, type) {
         if (/HTTP غير متاح/i.test(String(text || ''))) text = 'الرابط غير صالح أو منتهي';
+        if (!String(text || '').trim()) {
+            message.textContent = '';
+            message.className = 'hidden';
+            return;
+        }
         message.textContent = text;
         message.className = `rounded-lg p-3 text-sm ${type === 'error' ? 'bg-red-100 text-red-800' : 'bg-green-100 text-green-800'}`;
     }

@@ -1856,6 +1856,22 @@ include '../../includes/header.php';
         input.files = event.dataTransfer.files;
         previewImages(input);
     });
+
+    document.getElementById('orderForm')?.addEventListener('submit', event => {
+        const hasToken = !!(document.getElementById('sheinCartImportToken')?.value || '').trim();
+        const liveSheinLines = document.querySelectorAll('#sheinProductGroups [data-shein-index], #sheinProductGroups [data-shein-manual-index]').length;
+        const manualTotalVal = parseFloat(document.querySelector('input[name="items[0][total]"]')?.value || '0') || 0;
+        const addonsVal = parseFloat(document.getElementById('addonsPrice')?.value || '0') || 0;
+        if (hasToken && liveSheinLines === 0) {
+            if (!window.confirm('لا توجد سطور منتجات في هذا الطلب. هل تريد المتابعة وحفظ الطلب؟')) {
+                event.preventDefault();
+            }
+        } else if (!hasToken && manualTotalVal <= 0 && addonsVal <= 0) {
+            if (!window.confirm('إجمالي المنتجات صفر ولا توجد سطور مجلوبة. هل تريد حفظ الطلب؟')) {
+                event.preventDefault();
+            }
+        }
+    });
 </script>
 
 <script>

@@ -1531,6 +1531,14 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
         if (manualOverrideActive) syncHiddenManualFields();
+        const itemRowCount = document.querySelectorAll('#items-container .item-row').length;
+        const isFlatOrder = !!document.querySelector('input[name="flat_item_count"]');
+        if (itemRowCount === 0 && !isFlatOrder) {
+            if (!window.confirm('هل تريد حفظ الطلب بدون أي سطور منتجات؟')) {
+                event.preventDefault();
+                return;
+            }
+        }
     });
 });
 
