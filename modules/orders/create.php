@@ -1773,6 +1773,19 @@ document.addEventListener('DOMContentLoaded', () => {
         if (event.detail) {
             sheinImportedQuantity = Number(event.detail.item_count) || 0;
             sheinImportedTotalYer = Number(event.detail.cart_total_yer) || 0;
+            // Keep only manual rows the user actually filled in; auto-created empty rows
+            // and a quantity typed without any manual money/row data are discarded so the
+            // fetched cart overwrites them instead of being added on top.
+            const keptManualRows = manualExtraRows.filter(row => !isManualExtraRowEmpty(row));
+            if (keptManualRows.length === 0 && manualTotal <= 0) {
+                manualExtraRows = [];
+                manualQuantity = 0;
+                manualTotal = 0;
+                manualQtyTouched = false;
+            } else {
+                manualExtraRows = keptManualRows;
+                manualQuantity = keptManualRows.length;
+            }
             if (quantityInput) {
                 quantityInput.min = String(Math.max(1, sheinImportedQuantity));
                 quantityInput.dataset.preserveTotal = '1';

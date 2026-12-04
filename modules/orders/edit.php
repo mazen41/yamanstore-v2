@@ -1657,6 +1657,12 @@ function updateAllTotals() {
     const addonsDelta = addonsPrice - DB_ADDONS_PRICE;
     const subtotal = Math.round((DB_SUBTOTAL + subtotalDelta + addonsDelta) * 100) / 100;
     document.getElementById('subtotal_input').value = subtotal.toFixed(2);
+    // Live piece count = sum of current line quantities (removed lines are no longer in the DOM)
+    const livePieceCount = Array.from(document.querySelectorAll('#items-container .item-quantity'))
+        .reduce((sum, input) => sum + (parseInt(input.value, 10) || 0), 0);
+    const piecesInput = document.getElementById('edit_total_pieces_input');
+    if (piecesInput) piecesInput.value = String(livePieceCount);
+    updateItemsBadge();
     const lineSum = Array.from(document.querySelectorAll('#items-container .item-row .item-total'))
         .reduce((sum, input) => sum + (parseFloat(input.value) || 0), 0);
     const sheinAdjustment = document.getElementById('shein_adjustment_preview');
@@ -1744,9 +1750,20 @@ function removeItem(button) {
     if (!row) return;
     const name = row.querySelector('input[name$="[name]"], textarea[name$="[name]"]')?.value.trim() || '';
     const total = Number(row.querySelector('.item-total')?.value || 0);
+    const sku = row.querySelector('input[name$="[sku]"]')?.value.trim() || '';
     const sourceId = Number(row.querySelector('input[name$="[id]"]')?.value || 0);
     const original = Number(row.dataset.originalTotal || 0);
-    if (name !== '' && total > 0) addModificationRow({name, amount: total, sourceId, sourceTotal: total, sourceOriginal: original});
+    const isShein = !!row.querySelector('.shein-cart-card');
+    const hasCustomName = name !== '' && name !== 'قطع يدوية';
+    // Auto-created empty manual row: removed silently, never recorded as damaged
+    const isEmptyManual = !isShein && sku === '' && total === 0 && (name === '' || name === 'قطع يدوية');
+    if (isEmptyManual) {
+        const piecesInput = document.getElementById('edit_total_pieces_input');
+        const qty = Math.max(0, parseInt(row.querySelector('.item-quantity')?.value, 10) || 0);
+        if (piecesInput) piecesInput.value = String(Math.max(0, (parseInt(piecesInput.value, 10) || 0) - qty));
+    } else if (isShein || hasCustomName || sku !== '' || total > 0) {
+        addModificationRow({name, amount: total, sourceId, sourceTotal: total, sourceOriginal: original});
+    }
     row.remove();
     updateItemsBadge();
     updateAllTotals();

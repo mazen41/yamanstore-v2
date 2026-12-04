@@ -306,6 +306,9 @@
         const manualCard = remove.closest('[data-shein-manual-index]');
         if (manualCard) manualRows.splice(Number(manualCard.dataset.sheinManualIndex), 1);
         if (importedCart) syncRequestedLineCount();
+        // Keep the requested line count in step with live rows (imported cards + manual rows)
+        const liveImportedCount = importedCart ? importedCart.items.filter(item => !item._removed).length : 0;
+        requestedLineCount.value = String(liveImportedCount + manualRows.length);
         renderRows();
     });
     rows.addEventListener('input', event => {
