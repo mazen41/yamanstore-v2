@@ -1778,8 +1778,9 @@ document.addEventListener('DOMContentLoaded', () => {
             const showPendingManual = sheinImportedQuantity !== null && (manualQuantity > 0 || manualTotal > 0);
             pendingManualBox.classList.toggle('hidden', !showPendingManual);
             if (showPendingManual) {
+                const displayManualTotal = manualTotal > 0 ? manualTotal : addonsPrice;
                 document.getElementById('pendingManualQty').textContent = String(manualQuantity > 0 ? manualQuantity : 1);
-                document.getElementById('pendingManualTotal').textContent = money(manualTotal);
+                document.getElementById('pendingManualTotal').textContent = money(displayManualTotal);
             }
         }
     }
