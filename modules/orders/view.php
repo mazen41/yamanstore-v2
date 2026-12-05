@@ -66,12 +66,10 @@ try {
         SELECT o.*,
                c.name as customer_name, c.customer_code, c.mobile_number, c.whatsapp_number,
                c.email, c.city_name, c.address, u.username as creator_name,
-               dc.name as delegate_client_name,
                COALESCE(o.flat_item_count, (SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = o.id), 0) as total_quantity
         FROM customer_orders o
         LEFT JOIN customers c ON o.customer_id = c.id
         LEFT JOIN users u ON o.created_by = u.id
-        LEFT JOIN delegate_customers dc ON o.delegate_customer_id = dc.id
         WHERE o.id = ?
     ");
     $stmt->execute([$order_id]);
@@ -598,13 +596,6 @@ include '../../includes/header.php';
                             <div class="w-16 h-16 bg-blue-100 text-blue-600 rounded-full flex items-center justify-center mx-auto text-2xl mb-2"><i class="fas fa-user"></i></div>
                             <h4 class="font-bold text-gray-800"><?php echo htmlspecialchars($order['customer_name']); ?></h4>
                             <span class="text-xs bg-gray-100 text-gray-600 px-2 py-1 rounded-full mt-1 inline-block"><?php echo htmlspecialchars($order['customer_code']); ?></span>
-                            <?php if (!empty($order['delegate_client_name'])): ?>
-                                <div class="mt-2">
-                                    <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
-                                        <i class="fas fa-user-tag ml-1"></i> عميل المندوب: <?php echo htmlspecialchars($order['delegate_client_name']); ?>
-                                    </span>
-                                </div>
-                            <?php endif; ?>
                         </div>
                         <div class="info-row"><span class="info-label"><i class="fas fa-mobile-alt ml-2"></i>الجوال</span><a href="tel:<?php echo htmlspecialchars($order['mobile_number']); ?>" class="info-value hover:text-blue-600 dir-ltr text-right"><?php echo htmlspecialchars($order['mobile_number'] ?: '-'); ?></a></div>
                         <div class="info-row"><span class="info-label"><i class="fab fa-whatsapp ml-2 text-green-500"></i>واتساب</span><a href="https://wa.me/<?php echo htmlspecialchars($order['whatsapp_number']); ?>" target="_blank" class="info-value hover:text-green-600 dir-ltr text-right"><?php echo htmlspecialchars($order['whatsapp_number'] ?: '-'); ?></a></div>

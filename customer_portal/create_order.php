@@ -6,7 +6,6 @@ require_once __DIR__ . '/../includes/csrf.php';
 require_once __DIR__ . '/../includes/shein_cart_session.php';
 require_once __DIR__ . '/../includes/order_totals.php';
 require_once __DIR__ . '/../includes/order_upload_helpers.php';
-require_once __DIR__ . '/../includes/delegate_clients_helpers.php';
 require_once __DIR__ . '/portal_helpers.php';
 yaman_csrf_require_post();
 
@@ -44,22 +43,6 @@ $customer_type_id_for_discount = $customer['customer_type_id_from_table'] ?? nul
 $customer_type_name = htmlspecialchars($customer['customer_type_name'] ?? '');
 
 $allow_no_deposit = $customer['allow_no_deposit_orders'] ?? 0;
-$isDelegate = !empty($customer['is_sorting_delegate']);
-$delegateActiveClients = $isDelegate ? yaman_delegate_list_clients($db, (int)$customer_id, '', true) : [];
-$selectedDelegateClientValue = '';
-if ($isDelegate) {
-    if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-        $selectedDelegateClientValue = trim((string)($_POST['delegate_customer_id'] ?? ''));
-    } elseif (!empty($_GET['client_id'])) {
-        $prefillClientId = (int)$_GET['client_id'];
-        foreach ($delegateActiveClients as $dcRow) {
-            if ((int)$dcRow['id'] === $prefillClientId) {
-                $selectedDelegateClientValue = (string)$prefillClientId;
-                break;
-            }
-        }
-    }
-}
 $exchange_rate_sar_yer_for_ui = 0.0;
 try {
     $exchangeRateStmt = $db->query("SELECT setting_value FROM system_settings WHERE setting_key = 'exchange_rate_sar_yer' LIMIT 1");
@@ -374,33 +357,16 @@ $final_amount = $portalTotals['final_total'];
                 }
             }
 
-            $selectedDelegateClientId = null;
-            if ($isDelegate) {
-                $postedClientChoice = trim((string)($_POST['delegate_customer_id'] ?? ''));
-                if ($postedClientChoice === '') {
-                    throw new Exception('يرجى اختيار العميل أو طلب ذاتي.');
-                }
-                if ($postedClientChoice !== 'self') {
-                    $chosenClientId = (int)$postedClientChoice;
-                    $chosenClient = $chosenClientId > 0 ? yaman_delegate_get_client($db, (int)$customer_id, $chosenClientId) : null;
-                    if (!$chosenClient || (int)($chosenClient['is_active'] ?? 0) !== 1) {
-                        throw new Exception('العميل المحدد غير صالح أو غير مصرح به.');
-                    }
-                    $selectedDelegateClientId = $chosenClientId;
-                }
-            }
-
             $stmt = $db->prepare("
                 INSERT INTO order_approvals (
-                    customer_id, delegate_customer_id, customer_name, subtotal_amount, notes, 
+                    customer_id, customer_name, subtotal_amount, notes, 
                     coupon_code, coupon_discount_amount, paid_amount, payment_proof_path, currency, status,
                     automatic_discount_percentage, automatic_discount_amount, total_after_discounts, shein_exchange_rate_sar_yer,
                     shein_app_checkout_total_sar, shein_app_checkout_total_yer, shein_account_discount_sar, shein_account_discount_yer
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)
             ");
             $stmt->execute([
                 $customer_id,
-                $selectedDelegateClientId,
                 $customer['name'],
                 $subtotal_amount,
                 $notes,
@@ -656,23 +622,6 @@ $oldPortalNotes = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['notes
                     <h3 class="text-lg font-bold text-gray-800 mb-4"><i class="fas fa-shopping-basket mr-2 text-blue-500"></i>تفاصيل الطلب</h3>
                     <div id="itemsContainer">
                         <div id="portalManualFields" class="space-y-4 item-row">
-                            <?php if ($isDelegate): ?>
-                            <div>
-                                <div class="flex items-center justify-between mb-1">
-                                    <label for="delegateClientSelect" class="block text-sm font-medium text-gray-700">العميل *</label>
-                                    <a href="delegate_clients.php?token=<?php echo rawurlencode($token); ?>" class="text-xs font-semibold text-indigo-600 hover:underline">إدارة عملائي</a>
-                                </div>
-                                <select id="delegateClientSelect" name="delegate_customer_id" required class="w-full p-2 border border-gray-300 rounded-md bg-white">
-                                    <option value="">-- اختر العميل --</option>
-                                    <option value="self" <?php echo $selectedDelegateClientValue === 'self' ? 'selected' : ''; ?>>طلب ذاتي</option>
-                                    <?php foreach ($delegateActiveClients as $dcOption): ?>
-                                        <option value="<?php echo (int)$dcOption['id']; ?>" <?php echo $selectedDelegateClientValue === (string)(int)$dcOption['id'] ? 'selected' : ''; ?>>
-                                            <?php echo htmlspecialchars((string)$dcOption['name'] . (!empty($dcOption['phone']) ? ' (' . $dcOption['phone'] . ')' : ''), ENT_QUOTES, 'UTF-8'); ?>
-                                        </option>
-                                    <?php endforeach; ?>
-                                </select>
-                            </div>
-                            <?php endif; ?>
                             <div>
                                 <label class="block text-sm font-medium text-gray-700 mb-1">رابط سلة SHEIN *</label>
                                 <div class="flex gap-2">

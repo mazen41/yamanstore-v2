@@ -66,10 +66,8 @@ try {
     // 2. Fetch Main Order Details
     $stmt = $db->prepare("
         SELECT o.*,
-               dc.name as delegate_client_name,
                COALESCE(o.flat_item_count, (SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = o.id), 0) as total_quantity
         FROM customer_orders o
-        LEFT JOIN delegate_customers dc ON o.delegate_customer_id = dc.id
         WHERE o.id = ? AND o.customer_id = ?
     ");
     $stmt->execute([$order_id, $customer['id']]);
@@ -264,11 +262,6 @@ $remaining_amount = $final_amount - $paid_amount;
                             <div class="bg-orange-50/50 p-3 rounded-lg border border-orange-100">
                                 <span class="text-xs text-gray-500 block mb-1">رقم الطلب</span>
                                 <span class="font-bold text-[#B8956A] text-lg">#<?php echo htmlspecialchars($order['order_number'] ?? ''); ?></span>
-                                <?php if (!empty($order['delegate_client_name'])): ?>
-                                    <span class="inline-flex items-center mt-1 px-2 py-0.5 rounded text-[11px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
-                                        <i class="fas fa-user-tag ml-1"></i> <?php echo htmlspecialchars($order['delegate_client_name']); ?>
-                                    </span>
-                                <?php endif; ?>
                             </div>
                             <div class="bg-gray-50 p-3 rounded-lg border border-gray-100">
                                 <span class="text-xs text-gray-500 block mb-1">تاريخ الإنشاء</span>

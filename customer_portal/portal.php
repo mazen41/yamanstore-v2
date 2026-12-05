@@ -111,7 +111,6 @@ try {
     // Main customer orders (طلباتي): keep simple legacy query — no coupon CASE, no order_approvals flags.
     $query = "SELECT 
                 co.*,
-                dc.name AS delegate_client_name,
                 COALESCE(NULLIF(co.status, ''), 'new') AS display_status_key,
                 COALESCE(NULLIF(cos.status_name_ar, ''), NULLIF(co.status, ''), 'جديد') AS display_status_label,
                 COALESCE(co.flat_item_count, (SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = co.id), 0) AS total_quantity,
@@ -121,7 +120,6 @@ try {
                 (SELECT COALESCE(SUM(odi.price), 0) FROM order_damaged_items odi WHERE odi.order_id = co.id) AS damaged_amount
             FROM customer_orders co
             LEFT JOIN customer_order_statuses cos ON co.status = cos.status_key
-            LEFT JOIN delegate_customers dc ON co.delegate_customer_id = dc.id
             WHERE co.customer_id = ? 
             AND co.status NOT IN ('cancelled', 'rejected')
             ORDER BY co.created_at DESC";
@@ -190,12 +188,10 @@ if ($customer['enable_create_self_order'] === 'active') {
                     oa.paid_amount,
                     oa.total_after_discounts,
                     oa.notes,
-                    dc.name AS delegate_client_name,
                     COALESCE((SELECT SUM(oai.item_count) FROM order_approval_items oai WHERE oai.approval_id = oa.id), 0) AS total_quantity,
                     (SELECT TRIM(oai.product_link) FROM order_approval_items oai WHERE oai.approval_id = oa.id AND TRIM(COALESCE(oai.product_link,'')) <> '' ORDER BY oai.id ASC LIMIT 1) AS display_order_link,
                     (SELECT TRIM(oai.additional_link) FROM order_approval_items oai WHERE oai.approval_id = oa.id AND TRIM(COALESCE(oai.additional_link,'')) <> '' ORDER BY oai.id ASC LIMIT 1) AS display_additional_link
                 FROM order_approvals oa
-                LEFT JOIN delegate_customers dc ON oa.delegate_customer_id = dc.id
                 WHERE oa.customer_id = ?
                 ORDER BY oa.created_at DESC";
 
@@ -241,7 +237,6 @@ if ($customer['enable_create_self_order'] === 'active') {
                 'final_amount' => $final_amount,
                 'paid_amount' => $paid_amount,
                 'notes' => $approval['notes'],
-                'delegate_client_name' => $approval['delegate_client_name'] ?? null,
                 'is_self_order' => 1,
                 'is_pending_self_order' => ($raw_status === 'pending') ? 1 : 0,
             ];
@@ -400,7 +395,6 @@ if (is_array($orders)) {
                     </a>
                 <?php endif; ?>
                 <?php if (!empty($customer['is_sorting_delegate'])): ?>
-                    <a href="delegate_clients.php?token=<?php echo htmlspecialchars($token, ENT_QUOTES, 'UTF-8'); ?>" class="inline-flex items-center px-3 py-1.5 text-sm font-semibold rounded-full text-white bg-emerald-600 hover:bg-emerald-700 transition-colors whitespace-nowrap"><i class="fas fa-users ml-1"></i><span>عملائي</span></a>
                     <a href="sorting_portal.php?token=<?php echo htmlspecialchars($token, ENT_QUOTES, 'UTF-8'); ?>" class="inline-flex items-center px-3 py-1.5 text-sm font-semibold rounded-full text-white bg-indigo-600 hover:bg-indigo-700 transition-colors whitespace-nowrap"><i class="fas fa-barcode ml-1"></i><span>فرز عملائي</span></a>
                 <?php endif; ?>
                 <img src="../assets/images/yamman_logo.png" alt="Yamman Logo" class="h-9 md:h-12 w-auto object-contain nav-logo" style="border-radius: 8px;">
@@ -425,7 +419,6 @@ if (is_array($orders)) {
                     </a>
                 <?php endif; ?>
                 <?php if (!empty($customer['is_sorting_delegate'])): ?>
-                    <a href="delegate_clients.php?token=<?php echo htmlspecialchars($token, ENT_QUOTES, 'UTF-8'); ?>" class="block w-full text-center py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 font-bold text-white" onclick="document.getElementById('portalNavDrawer').classList.remove('is-open')"><i class="fas fa-users ml-2"></i> عملائي</a>
                     <a href="sorting_portal.php?token=<?php echo htmlspecialchars($token, ENT_QUOTES, 'UTF-8'); ?>" class="block w-full text-center py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 font-bold text-white" onclick="document.getElementById('portalNavDrawer').classList.remove('is-open')"><i class="fas fa-barcode ml-2"></i> فرز عملائي</a>
                 <?php endif; ?>
                 <?php if ($customer['enable_create_self_order'] === 'active'): ?>
@@ -675,11 +668,6 @@ if (is_array($orders)) {
                                         <?php if (!empty($order['is_self_order'])): ?>
                                             <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-purple-100 text-purple-700 border border-purple-200" title="طلب ذاتي (من نظام المراجعة)">
                                                 <i class="fas fa-user-edit ml-1"></i> ذاتي
-                                            </span>
-                                        <?php endif; ?>
-                                        <?php if (!empty($order['delegate_client_name'])): ?>
-                                            <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200" title="عميل المندوب">
-                                                <i class="fas fa-user-tag ml-1"></i> <?php echo htmlspecialchars($order['delegate_client_name']); ?>
                                             </span>
                                         <?php endif; ?>
                                     </div>

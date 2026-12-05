@@ -35,11 +35,10 @@ if (!$approval_id) {
 
 // --- Fetch Approval Details ---
 $app_stmt = $db->prepare("
-    SELECT oa.*, c.name as customer_name_from_customer_table, c.customer_code, c.mobile_number as customer_mobile_number, c.whatsapp_number as customer_whatsapp_number, ct.name as customer_type_name_from_db, c.customer_type_id as customer_type_id_for_discount, dc.name as delegate_client_name
+    SELECT oa.*, c.name as customer_name_from_customer_table, c.customer_code, c.mobile_number as customer_mobile_number, c.whatsapp_number as customer_whatsapp_number, ct.name as customer_type_name_from_db, c.customer_type_id as customer_type_id_for_discount
     FROM order_approvals oa
     LEFT JOIN customers c ON oa.customer_id = c.id
     LEFT JOIN customer_types ct ON c.customer_type_id = ct.id
-    LEFT JOIN delegate_customers dc ON oa.delegate_customer_id = dc.id
     WHERE oa.id = ?
 ");
 $app_stmt->execute([$approval_id]);
@@ -201,9 +200,6 @@ include '../../includes/header.php';
                             <h3 class="text-lg font-bold text-gray-800 mb-4 border-b pb-2"><i class="fas fa-user-circle mr-2 text-primary-gold"></i> بيانات العميل</h3>
                             <div class="space-y-3 text-sm">
                                 <div class="flex justify-between p-2 bg-gray-50 rounded"><span>الاسم:</span><span class="font-bold"><?php echo htmlspecialchars($customer_name); ?></span></div>
-                                <?php if (!empty($approval['delegate_client_name'])): ?>
-                                <div class="flex justify-between p-2 bg-indigo-50 rounded border border-indigo-100"><span>عميل المندوب:</span><span class="font-bold text-indigo-700"><?php echo htmlspecialchars($approval['delegate_client_name']); ?></span></div>
-                                <?php endif; ?>
                                 <div class="flex justify-between p-2 bg-gray-50 rounded"><span>الكود:</span><span class="font-mono"><?php echo htmlspecialchars($customer_code); ?></span></div>
                                 <div class="flex justify-between p-2 bg-gray-50 rounded"><span>التصنيف:</span><span class="font-semibold text-purple-600"><?php echo htmlspecialchars($customer_type_name); ?></span></div>
                             </div>
