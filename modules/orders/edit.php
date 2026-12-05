@@ -71,7 +71,7 @@ try {
             coup.max_discount_amount as coupon_max_discount_amount
         FROM customer_orders o
         LEFT JOIN customers c ON o.customer_id = c.id
-        LEFT JOIN coupons coup ON o.coupon_id = coup.id
+        LEFT JOIN coupons coup ON (o.coupon_id = coup.id OR (o.coupon_id IS NULL AND o.coupon_code IS NOT NULL AND o.coupon_code <> '' AND o.coupon_code = coup.coupon_code))
         WHERE o.id = ?
     ";
     $stmt = $db->prepare($query);
@@ -391,6 +391,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                 $total_amount = floatval($order['total_amount']);
                 $final_amount = floatval($order['final_amount']);
                 $tax_amount = (float)($order['tax_amount'] ?? 0);
+                $final_coupon_discount_amount = floatval($order['coupon_discount_amount'] ?? 0);
                 $total_discount_for_journal = $calculated_discount + $additional_discount;
             } else {
                 // Recalculate discount and final totals when manual override or financial changes (shipping, additional discount, damaged items)
@@ -402,7 +403,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                 $discount_percentage_for_calculation = floatval($order['automatic_discount_percentage']);
                 $coupon_details = [];
 
-                if (!empty($order['coupon_id']) && !empty($order['coupon_discount_type'])) {
+                if ((!empty($order['coupon_id']) || !empty($order['coupon_code'])) && !empty($order['coupon_discount_type'])) {
                     $coupon_details = [
                         'type'       => $order['coupon_discount_type'],
                         'value'      => floatval($order['coupon_discount_value']),
@@ -412,6 +413,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                     $discount_percentage_for_calculation = 0;
                 }
 
+                $final_coupon_discount_amount = floatval($order['coupon_discount_amount'] ?? 0);
                 if ($coupon_details) {
                     if ($coupon_details['type'] === 'percentage') {
                         $calculated_discount = $net_value_for_discount * ($coupon_details['value'] / 100);
@@ -422,6 +424,12 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                         $calculated_discount = min($coupon_details['value'], $net_value_for_discount);
                     }
                     $final_automatic_discount_amount = 0;
+                    $final_coupon_discount_amount = round(max(0, $calculated_discount), 2);
+                } elseif (floatval($order['coupon_discount_amount'] ?? 0) > 0) {
+                    $calculated_discount = min(floatval($order['coupon_discount_amount']), max(0, $net_value_for_discount));
+                    $final_automatic_discount_amount = 0;
+                    $discount_percentage_for_calculation = 0;
+                    $final_coupon_discount_amount = round(max(0, $calculated_discount), 2);
                 } elseif ($discount_percentage_for_calculation > 0) {
                     $calculated_discount             = $net_value_for_discount * ($discount_percentage_for_calculation / 100);
                     $final_automatic_discount_amount = $calculated_discount;
@@ -497,7 +505,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
             $update_stmt = $db->prepare("
                 UPDATE customer_orders SET
                     subtotal_amount = ?, automatic_discount_percentage = ?,
-                    automatic_discount_amount = ?, discount_amount = ?,
+                    automatic_discount_amount = ?, coupon_discount_amount = ?, discount_amount = ?,
                     total_amount = ?, tax_amount = ?, final_amount = ?, shipping_cost = ?, addons_price = ?,
                     additional_discount = ?, notes = ?, status = ?,
                     order_link = ?, additional_link = ?,
@@ -509,6 +517,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                 $subtotal_amount,
                 $discount_percentage_for_calculation,
                 $final_automatic_discount_amount,
+                $final_coupon_discount_amount,
                 $calculated_discount,
                 $total_amount,
                 $tax_amount,
@@ -844,7 +853,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $error_message !== '' && is_array($
         $original_damaged_items = $preservedDamaged;
     }
 }
-$is_coupon_discount = !empty($order['coupon_id']);
+$is_coupon_discount = !empty($order['coupon_id']) || !empty($order['coupon_code']) || floatval($order['coupon_discount_amount'] ?? 0) > 0;
 
 $val_subtotal          = floatval($order['subtotal_amount'] ?? 0);
 $editSheinLineSum = array_sum(array_map(static fn($item) => (float)($item['total_price'] ?? 0), $original_items));
@@ -881,8 +890,8 @@ $val_final             = floatval($order['final_amount'] ?? 0);
 
 // Build the discount badge HTML
 if ($is_coupon_discount) {
-    $coupon_type  = $order['coupon_discount_type'] ?? '';
-    $coupon_val   = floatval($order['coupon_discount_value'] ?? 0);
+    $coupon_type  = !empty($order['coupon_discount_type']) ? $order['coupon_discount_type'] : 'fixed';
+    $coupon_val   = !empty($order['coupon_discount_type']) ? floatval($order['coupon_discount_value'] ?? 0) : floatval($order['coupon_discount_amount'] ?? 0);
     $badge_label  = ($coupon_type === 'percentage') ? number_format($coupon_val, 0) . '%' : number_format($coupon_val, 2) . ' ريال';
     $discount_display_html = '<span class="text-xs bg-amber-100 text-amber-700 border border-amber-300 rounded px-1 py-0.5 mr-1">كوبون ' . $badge_label . '</span>';
 } elseif (floatval($order['automatic_discount_percentage'] ?? 0) > 0) {
@@ -941,7 +950,8 @@ include '../../includes/header.php';
             </div>
         <?php endif; ?>
 
-        <form method="POST" id="editOrderForm" enctype="multipart/form-data">
+        <form method="POST" id="editOrderForm" enctype="multipart/form-data" novalidate>
+            <div id="editValidationBanner" class="hidden mb-4 p-4 rounded-lg border border-red-300 bg-red-50 text-red-800 font-bold text-sm" role="alert">تعذر الحفظ: تحقق من الحقول المظللة</div>
             <?php echo yaman_csrf_field(); ?>
             <input type="hidden" name="order_updated_at" value="<?php echo htmlspecialchars((string)($order['updated_at'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>">
             <?php if (($order['flat_item_count'] ?? null) !== null): ?><div class="mb-5 rounded-xl border border-gray-200 bg-white p-5"><h3 class="mb-3 text-lg font-bold">بيانات الطلب</h3><label class="block text-sm font-semibold">عدد القطع<input type="number" name="flat_item_count" value="<?php echo (int)$order['flat_item_count']; ?>" min="1" step="1" class="form-input mt-1"></label><div class="mt-2 text-sm text-gray-600">الإجمالي الحالي: <?php echo number_format((float)$order['subtotal_amount'], 2, '.', ','); ?> ريال</div></div><?php endif; ?>
@@ -1139,7 +1149,7 @@ include '../../includes/header.php';
                                                 </select>
                                             </td>
                                             <td class="p-2" data-label="القيمة المخصومة">
-                                                <input type="number" name="damaged_items[<?php echo $index; ?>][price]" value="<?php echo number_format(floatval($item['price']), 2, '.', ''); ?>" step="0.01" min="0.01" class="form-input text-center dir-ltr damaged-price text-sm" required>
+                                                <input type="number" name="damaged_items[<?php echo $index; ?>][price]" value="<?php echo number_format(floatval($item['price']), 2, '.', ''); ?>" step="0.01" min="0" class="form-input text-center dir-ltr damaged-price text-sm" required>
                                             </td>
                                             <td class="p-2" data-label="ملاحظة"><input type="text" name="damaged_items[<?php echo $index; ?>][notes]" value="<?php echo htmlspecialchars((string)($item['notes'] ?? '')); ?>" class="form-input text-sm" placeholder="ملاحظة اختيارية"></td>
                                             <td class="p-2 text-center" data-label="حذف">
@@ -1579,8 +1589,64 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('additional_discount_input').addEventListener('input', () => { if (!manualOverrideActive) updateAllTotals(); });
     document.getElementById('additional_discount_input').addEventListener('change',() => { if (!manualOverrideActive) updateAllTotals(); });
 
+    function clearEditInlineErrors(scopeEl) {
+        (scopeEl || document).querySelectorAll('[data-edit-field-error]').forEach(el => el.remove());
+        (scopeEl || document).querySelectorAll('.border-red-500').forEach(el => el.classList.remove('border-red-500'));
+    }
+
+    function showEditInlineError(el, msg) {
+        if (!el || !msg) return;
+        el.classList.add('border-red-500');
+        const anchor = (el.parentElement && el.parentElement.classList.contains('flex')) ? el.parentElement : el;
+        const next = anchor.nextElementSibling;
+        if (next && next.matches('[data-edit-field-error]')) {
+            next.textContent = msg;
+        } else {
+            const p = document.createElement('p');
+            p.setAttribute('data-edit-field-error', '1');
+            p.className = 'text-xs font-semibold text-red-600 mt-1';
+            p.textContent = msg;
+            anchor.insertAdjacentElement('afterend', p);
+        }
+    }
+
+    const editForm = document.getElementById('editOrderForm');
+    const editBanner = document.getElementById('editValidationBanner');
+    editForm.addEventListener('input', e => {
+        const el = e.target;
+        if (el && typeof el.setCustomValidity === 'function') el.setCustomValidity('');
+        el?.classList?.remove('border-red-500');
+        const anchor = (el?.parentElement && el.parentElement.classList.contains('flex')) ? el.parentElement : el;
+        if (anchor?.nextElementSibling?.matches?.('[data-edit-field-error]')) {
+            anchor.nextElementSibling.remove();
+        }
+        if (editBanner && !editForm.querySelector(':invalid')) {
+            editBanner.classList.add('hidden');
+        }
+    });
+
     // Sync hidden manual fields on submit so values are never zero
-    document.getElementById('editOrderForm').addEventListener('submit', function(event) {
+    editForm.addEventListener('submit', function(event) {
+        clearEditInlineErrors(editForm);
+        if (editBanner) editBanner.classList.add('hidden');
+
+        if (!editForm.checkValidity()) {
+            event.preventDefault();
+            if (editBanner) {
+                editBanner.textContent = 'تعذر الحفظ: تحقق من الحقول المظللة';
+                editBanner.classList.remove('hidden');
+            }
+            const invalids = Array.from(editForm.querySelectorAll(':invalid'));
+            invalids.forEach(el => {
+                showEditInlineError(el, el.validationMessage || 'يرجى التحقق من هذا الحقل.');
+            });
+            if (invalids[0]) {
+                invalids[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
+                setTimeout(() => invalids[0].focus({ preventScroll: true }), 0);
+            }
+            return;
+        }
+
         const invalidPrice = [...document.querySelectorAll('.price-edited-flag')].find(flag => {
             if (flag.value !== '1') return false;
             const input = flag.closest('.item-row')?.querySelector('.item-unit-price');
@@ -1588,7 +1654,15 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         if (invalidPrice) {
             const priceInput = invalidPrice.closest('.item-row')?.querySelector('.item-unit-price');
-            if (priceInput) { priceInput.setCustomValidity('أدخل سعراً رقمياً غير سالب.'); priceInput.reportValidity(); }
+            if (priceInput) {
+                priceInput.setCustomValidity('أدخل سعراً رقمياً غير سالب.');
+                showEditInlineError(priceInput, 'أدخل سعراً رقمياً غير سالب.');
+                if (editBanner) {
+                    editBanner.textContent = 'تعذر الحفظ: تحقق من الحقول المظللة';
+                    editBanner.classList.remove('hidden');
+                }
+                priceInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
             event.preventDefault();
             return;
         }
@@ -1607,8 +1681,8 @@ document.addEventListener('DOMContentLoaded', () => {
     modTableBody?.addEventListener('invalid', event => {
         if (!event.target.classList?.contains('damaged-price')) return;
         event.target.setCustomValidity('');
-        if (event.target.validity.rangeUnderflow || event.target.validity.valueMissing || event.target.validity.badInput) {
-            event.target.setCustomValidity('قيمة المنتج التالف يجب أن تكون أكبر من صفر.');
+        if (event.target.validity.valueMissing || event.target.validity.badInput) {
+            event.target.setCustomValidity('يرجى إدخال قيمة المنتج التالف.');
         }
     }, true);
     modTableBody?.addEventListener('input', event => {
@@ -1627,8 +1701,8 @@ const EDIT_IS_SHEIN         = <?php echo $isSheinImportedOrder ? 'true' : 'false
 const EDIT_SHEIN_APP_TOTAL_YER = <?php echo ($order['shein_app_checkout_total_yer'] ?? null) !== null ? json_encode((float)$order['shein_app_checkout_total_yer']) : 'null'; ?>;
 const DB_PRIMARY_DISCOUNT   = <?php echo number_format($val_primary_discount, 2, '.', ''); ?>;
 const DISCOUNT_IS_COUPON    = <?php echo $is_coupon_discount ? 'true' : 'false'; ?>;
-const DISCOUNT_TYPE         = '<?php echo htmlspecialchars($order['coupon_discount_type'] ?? 'automatic'); ?>';
-const DISCOUNT_VALUE        = <?php echo floatval($is_coupon_discount ? $order['coupon_discount_value'] : $order['automatic_discount_percentage']); ?>;
+const DISCOUNT_TYPE         = '<?php echo htmlspecialchars($is_coupon_discount ? (!empty($order['coupon_discount_type']) ? $order['coupon_discount_type'] : 'fixed') : 'automatic'); ?>';
+const DISCOUNT_VALUE        = <?php echo floatval($is_coupon_discount ? (!empty($order['coupon_discount_type']) ? $order['coupon_discount_value'] : ($order['coupon_discount_amount'] ?? 0)) : $order['automatic_discount_percentage']); ?>;
 const DISCOUNT_MAX          = <?php echo floatval($order['coupon_max_discount_amount'] ?? 0); ?>;
 
 function updateAllTotals() {
@@ -1767,11 +1841,11 @@ function removeItem(button) {
     const hasCustomName = name !== '' && name !== 'قطع يدوية';
     // Auto-created empty manual row: removed silently, never recorded as damaged
     const isEmptyManual = !isShein && sku === '' && total === 0 && (name === '' || name === 'قطع يدوية');
-    if (isEmptyManual) {
+    if (isEmptyManual || total <= 0) {
         const piecesInput = document.getElementById('edit_total_pieces_input');
         const qty = Math.max(0, parseInt(row.querySelector('.item-quantity')?.value, 10) || 0);
         if (piecesInput) piecesInput.value = String(Math.max(0, (parseInt(piecesInput.value, 10) || 0) - qty));
-    } else if (isShein || hasCustomName || sku !== '' || total > 0) {
+    } else if (total > 0) {
         addModificationRow({name, amount: total, sourceId, sourceTotal: total, sourceOriginal: original});
     }
     row.remove();
@@ -1797,7 +1871,7 @@ function addModificationRow(source = null) {
                 ${source ? '<option value="damaged">تالف</option><option value="expired">منتهي</option>' : '<option value="damaged">تالف</option><option value="expired">منتهي</option><option value="defective">مفقود</option>'}
             </select>
         </td>
-        <td class="p-2" data-label="القيمة المخصومة"><input type="number" name="damaged_items[${modificationIndex}][price]" value="${Number(source?.amount || 0).toFixed(2)}" step="0.01" min="0.01" class="form-input text-center dir-ltr damaged-price text-sm" required></td>
+        <td class="p-2" data-label="القيمة المخصومة"><input type="number" name="damaged_items[${modificationIndex}][price]" value="${Number(source?.amount || 0).toFixed(2)}" step="0.01" min="0" class="form-input text-center dir-ltr damaged-price text-sm" required></td>
         <td class="p-2" data-label="ملاحظة"><input type="text" name="damaged_items[${modificationIndex}][notes]" class="form-input text-sm" placeholder="ملاحظة اختيارية"></td>
         <td class="p-2 text-center" data-label="حذف"><button type="button" class="btn-delete-row" onclick="removeModificationRow(this)" title="حذف">&#10005;</button></td>
     `;

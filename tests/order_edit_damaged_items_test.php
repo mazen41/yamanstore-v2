@@ -68,4 +68,10 @@ try {
 }
 damaged_test_assert($invalidReasonRejected, 'Unsupported damaged-line reasons are rejected before insert.');
 
+$skippedZero = yaman_normalize_order_edit_damaged_items([
+    ['name' => 'zero line', 'price' => 0, 'reason' => 'damaged'],
+    ['name' => 'valid line', 'price' => 25, 'reason' => 'damaged'],
+]);
+damaged_test_assert(count($skippedZero) === 1 && $skippedZero[0]['price'] === 25.00, 'Damaged rows with price <= 0 are skipped cleanly.');
+
 echo "Damaged/expired order-edit regression checks passed.\n";
