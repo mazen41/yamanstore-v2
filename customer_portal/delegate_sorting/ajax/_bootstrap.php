@@ -15,7 +15,7 @@ if (session_status() !== PHP_SESSION_ACTIVE) {
 
 set_exception_handler(static function (Throwable $e): void {
     error_log('[delegate_sorting_ajax] ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
-    ds_json(['success' => false, 'message' => 'حدث خطأ غير متوقع في الخادم'], 500);
+    ds_json(['success' => false, 'message' => 'تعذر تنفيذ الطلب بسبب خطأ في الخادم؛ لم تُحفظ أي تغييرات. حاول مرة أخرى، وأبلغ الدعم إن تكرر.'], 500);
 });
 
 function ds_ajax_begin(PDO $db): array
