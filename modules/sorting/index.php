@@ -532,7 +532,7 @@ function filterPurchaseGroups() {
 
 async function doSortPurchaseGroup() {
   var groupId = parseInt(state.purchaseGroupId || '0', 10);
-  if (!groupId) { showMsg('اختر مجموعة شراء أولاً ثم اضغط Sort', 'warning'); return; }
+  if (!groupId) { showMsg('اختر مجموعة شراء أولاً ثم اضغط فرز', 'warning'); return; }
   if (!confirm('سيتم فرز جميع المنتجات غير المفروزة في هذه المجموعة. هل تريد المتابعة؟')) return;
   try {
     spinner.style.display = 'flex';

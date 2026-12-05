@@ -4,11 +4,11 @@ declare(strict_types=1);
 // Shared page shell for the Delegate Sorting pages. Requires includes/delegate_sorting.php
 // and includes/csrf.php to be loaded first.
 
-function ds_forbidden_and_exit(): never
+function ds_forbidden_and_exit(?string $ownershipHint = null): never
 {
     http_response_code(403);
     $errorTitle = 'غير مصرح';
-    $errorHint = 'هذه الصفحة متاحة لحسابات فرز المندوبين فقط. إذا كنت تعتقد أن هذا خطأ، تواصل مع إدارة يمان.';
+    $errorHint = $ownershipHint ?? 'هذه الصفحة متاحة لحسابات فرز المندوبين فقط. إذا كنت تعتقد أن هذا خطأ، تواصل مع إدارة يمان.';
     require __DIR__ . '/../sorting_error_card.php';
     exit;
 }

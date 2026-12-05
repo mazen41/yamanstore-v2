@@ -924,10 +924,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && trim($oldPortalCoupon) !== '') {
             invalidMsg = 'المبلغ المدفوع لا يمكن أن يكون سالباً.';
         }
 
-        if (invalidMsg || paidMissing) {
+        if (invalidMsg) {
             if (validityErrEl) {
                 validityErrEl.textContent = invalidMsg;
-                validityErrEl.classList.toggle('hidden', !invalidMsg);
+                validityErrEl.classList.remove('hidden');
             }
             if (submitBtn) {
                 submitBtn.disabled = true;
@@ -943,13 +943,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && trim($oldPortalCoupon) !== '') {
             return;
         }
 
+        // Empty paid amount only disables submit; the summary keeps its computed totals.
         if (validityErrEl) {
             validityErrEl.textContent = '';
             validityErrEl.classList.add('hidden');
         }
         if (submitBtn) {
-            submitBtn.disabled = false;
-            submitBtn.classList.remove('opacity-60', 'cursor-not-allowed');
+            submitBtn.disabled = paidMissing;
+            submitBtn.classList.toggle('opacity-60', paidMissing);
+            submitBtn.classList.toggle('cursor-not-allowed', paidMissing);
         }
 
         let subtotal = 0;

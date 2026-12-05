@@ -37,7 +37,16 @@ if (!hasPermission($userId, 'sorting', 'view') && !hasPermission($userId, 'sorti
 }
 
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
-$action = (string)($_REQUEST['action'] ?? '');
+// Action comes from the query string (?action=) or from the JSON body. Both are accepted.
+$rawBody = (string)file_get_contents('php://input');
+$jsonBody = json_decode($rawBody, true);
+if (!is_array($jsonBody)) {
+    $jsonBody = [];
+}
+$action = (string)($_REQUEST['action'] ?? $jsonBody['action'] ?? '');
+if ($action === 'sort_selected') {
+    $action = 'sort';
+}
 
 if ($action === 'search') {
     $sku = trim((string)($_REQUEST['sku'] ?? ''));
@@ -80,8 +89,7 @@ if ($action === 'sort' || $action === 'unsort') {
     if (!is_string($csrf) || !hash_equals(yaman_csrf_token(), $csrf)) {
         delegate_json(['success' => false, 'message' => 'انتهت صلاحية رمز الأمان؛ حدّث الصفحة'], 403);
     }
-    $body = json_decode((string)file_get_contents('php://input'), true);
-    $ids = is_array($body['ids'] ?? null) ? $body['ids'] : [];
+    $ids = is_array($jsonBody['ids'] ?? null) ? $jsonBody['ids'] : [];
     if ($ids === []) {
         delegate_json(['success' => false, 'message' => 'لم تحدد أي منتج'], 422);
     }

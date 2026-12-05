@@ -87,7 +87,40 @@
         }
     }
 
+    // Validates every enabled field of a form and shows Arabic errors.
+    // Returns true when the whole form is valid. Focuses the first invalid field.
+    function validateForm(form) {
+        var fields = form.querySelectorAll('input, select, textarea');
+        var first = null;
+        for (var i = 0; i < fields.length; i++) {
+            var f = fields[i];
+            if (!f.willValidate) continue;
+            if (!f.checkValidity()) {
+                showError(f, messageFor(f));
+                if (!first) first = f;
+            } else {
+                showError(f, '');
+            }
+        }
+        if (first && typeof first.focus === 'function') first.focus();
+        return !first;
+    }
+
+    // Browser tooltips stay off: forms are novalidate and checked here instead.
+    document.addEventListener('submit', function (event) {
+        var form = event.target;
+        if (!form || form.tagName !== 'FORM' || form.hasAttribute('data-ar-skip-validation')) return;
+        if (!validateForm(form)) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+        }
+    }, true);
+
     function bind(root) {
+        var forms = root.querySelectorAll('form');
+        for (var k = 0; k < forms.length; k++) {
+            forms[k].noValidate = true;
+        }
         var fields = root.querySelectorAll('input, select, textarea');
         for (var i = 0; i < fields.length; i++) {
             var f = fields[i];

@@ -16,7 +16,7 @@ try {
     $clientId = (int)($_GET['id'] ?? 0);
     $client = ds_get_client($db, $ownerId, $clientId);
     if ($client === null) {
-        ds_forbidden_and_exit();
+        ds_forbidden_and_exit('هذا العميل ليس ضمن عملائك، ولا يمكن فتحه من حسابك.');
     }
     $ordersStmt = $db->prepare("
         SELECT o.id, o.order_number, o.created_at, o.pieces, o.total_yer,

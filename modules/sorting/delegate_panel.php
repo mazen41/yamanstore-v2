@@ -54,10 +54,10 @@ $dsCsrf = yaman_csrf_token();
   }
 
   function post(action, payload) {
-    return fetch('ajax_delegate.php', {
+    return fetch('ajax_delegate.php?action=' + encodeURIComponent(action), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': CSRF },
-      body: JSON.stringify(Object.assign({ action: action }, payload || {}))
+      body: JSON.stringify({ ids: (payload && payload.ids) || [] })
     }).then(function (r) { return r.json().catch(function () { return { success: false, message: 'تعذر قراءة رد الخادم' }; }); });
   }
 

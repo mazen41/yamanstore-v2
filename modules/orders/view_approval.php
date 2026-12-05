@@ -590,7 +590,8 @@ include '../../includes/header.php';
     
     function updateItemCardNumbers() {
         document.querySelectorAll('#itemsContainer .item-row').forEach((card, index) => {
-            card.querySelector('.item-number span').textContent = index + 1;
+            const numberEl = card.querySelector('.item-number span');
+            if (numberEl) numberEl.textContent = index + 1;
             card.querySelectorAll('[name^="items["]').forEach(input => {
                 input.name = input.name.replace(/items\[\d+\]/, `items[${index}]`);
             });
@@ -783,11 +784,15 @@ include '../../includes/header.php';
             }
         }
 
-        document.getElementById('approveModal').classList.add('show');
+        const approveEl = document.getElementById('approveModal');
+        approveEl.classList.add('show');
+        approveEl.style.display = 'flex';
     }
 
     function closeApproveModal() {
-        document.getElementById('approveModal').classList.remove('show');
+        const approveEl = document.getElementById('approveModal');
+        approveEl.classList.remove('show');
+        approveEl.style.display = 'none';
     }
 
     function confirmAndSubmitApproval() {
@@ -877,6 +882,11 @@ include '../../includes/header.php';
     });
 
     document.addEventListener('DOMContentLoaded', () => {
+        // Move the modals to <body>: inside the approval card a fixed overlay can be clipped or mispositioned.
+        ['approveModal', 'rejectModal'].forEach(id => {
+            const modalEl = document.getElementById(id);
+            if (modalEl && modalEl.parentElement !== document.body) document.body.appendChild(modalEl);
+        });
         updateTotals();
         updateItemCardNumbers();
         togglePaymentMethodFields(); // Initialize payment method fields on load

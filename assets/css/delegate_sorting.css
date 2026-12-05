@@ -152,6 +152,7 @@ body.ds-body {
 
 .ds-lines { display: grid; gap: 10px; margin-top: 12px; }
 .ds-line { display: grid; grid-template-columns: 64px 1fr; gap: 12px; background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 14px; padding: 10px; }
+.ds-line[hidden] { display: none; }
 .ds-line img { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; background: var(--ds-surface-2); }
 .ds-line .title { font-weight: 700; }
 .ds-line .sub { color: var(--ds-muted); font-size: .85rem; }

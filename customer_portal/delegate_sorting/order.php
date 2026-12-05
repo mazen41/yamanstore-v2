@@ -16,7 +16,7 @@ try {
     $orderId = (int)($_GET['id'] ?? 0);
     $order = ds_get_order($db, $ownerId, $orderId);
     if ($order === null) {
-        ds_forbidden_and_exit();
+        ds_forbidden_and_exit('هذا الطلب ليس من طلباتك، ولا يمكن فتحه من حسابك.');
     }
     $itemsStmt = $db->prepare('SELECT * FROM delegate_order_items WHERE delegate_order_id = ? ORDER BY id');
     $itemsStmt->execute([$orderId]);
