@@ -196,6 +196,16 @@
         };
     }
 
+    function averageLuma(data) {
+        var sum = 0;
+        var n = 0;
+        for (var i = 0; i < data.length; i += 16) {
+            sum += data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114;
+            n++;
+        }
+        return n ? (sum / n) : 255;
+    }
+
     function preprocessImageData(data, width, height, invert) {
         var count = width * height;
         var gray = new Uint8Array(count);
@@ -498,7 +508,7 @@
         function runOcrTick() {
             if (!running || ocrBusy || !video || !video.videoWidth || !offCanvas || !rawCanvas) { return; }
             var now = Date.now();
-            if (now - lastOcrAt < 250) { return; }
+            if (now - lastOcrAt < 200) { return; }
             lastOcrAt = now;
             ocrBusy = true;
             var t0 = performance.now();
@@ -506,33 +516,34 @@
             ensureOcrWorker().then(function (worker) {
                 if (!running) { return null; }
                 var crop = guideCropFromVideo(video, guide);
-                // Upscale crop so line height is ~160-200px (text height ~40-60px)
-                var scale = Math.max(1, Math.min(3.5, 180 / Math.max(1, crop.h)));
+                // Keep canvas compact (max 640x160) so mid-range phones run at ~1.5-3 fps instead of 6s/frame
+                var scale = Math.min(640 / Math.max(1, crop.w), 160 / Math.max(1, crop.h));
+                if (crop.h < 60) { scale = Math.min(2.5, 120 / Math.max(1, crop.h)); }
                 rawCanvas.width = Math.max(1, Math.round(crop.w * scale));
                 rawCanvas.height = Math.max(1, Math.round(crop.h * scale));
-                rawCanvas.getContext('2d', { willReadFrequently: true })
-                    .drawImage(video, crop.x, crop.y, crop.w, crop.h, 0, 0, rawCanvas.width, rawCanvas.height);
+                var rctx = rawCanvas.getContext('2d', { willReadFrequently: true });
+                rctx.drawImage(video, crop.x, crop.y, crop.w, crop.h, 0, 0, rawCanvas.width, rawCanvas.height);
 
-                // Try normal (dark text on light) PSM 7, then inverted (white text on dark/pink) PSM 7, then inverted PSM 8
-                return runOcrPass(worker, false, '7').then(function (r1) {
+                // Auto-detect dark/pink screen vs light paper by average luma so we usually need only 1 fast pass
+                var sample = rctx.getImageData(0, 0, rawCanvas.width, rawCanvas.height);
+                var primaryInvert = averageLuma(sample.data) < 135;
+
+                // Pass 1: PSM 6 (handles icons/adjacent text cleanly) with auto-selected polarity
+                return runOcrPass(worker, primaryInvert, '6').then(function (r1) {
                     var txt1 = String((r1 && r1.data && r1.data.text) || '').trim();
                     var conf1 = Math.round((r1 && r1.data && r1.data.confidence) || 0);
                     if (matchAgainstKnownSkus(txt1, getKnownSkus()).status === 'matched') {
                         return { text: txt1, conf: conf1 };
                     }
-                    return runOcrPass(worker, true, '7').then(function (r2) {
+                    // Pass 2: PSM 11 (sparse text) on same polarity if no match yet
+                    return runOcrPass(worker, primaryInvert, '11').then(function (r2) {
                         var txt2 = String((r2 && r2.data && r2.data.text) || '').trim();
                         var conf2 = Math.round((r2 && r2.data && r2.data.confidence) || 0);
                         if (matchAgainstKnownSkus(txt2, getKnownSkus()).status === 'matched') {
                             return { text: txt2, conf: conf2 };
                         }
-                        return runOcrPass(worker, true, '8').then(function (r3) {
-                            var txt3 = String((r3 && r3.data && r3.data.text) || '').trim();
-                            var conf3 = Math.round((r3 && r3.data && r3.data.confidence) || 0);
-                            if (txt3 && (conf3 >= conf2 || !txt2)) { return { text: txt3, conf: conf3 }; }
-                            if (txt2 && (conf2 >= conf1 || !txt1)) { return { text: txt2, conf: conf2 }; }
-                            return { text: txt1, conf: conf1 };
-                        });
+                        if (txt2 && (conf2 >= conf1 || !txt1)) { return { text: txt2, conf: conf2 }; }
+                        return { text: txt1, conf: conf1 };
                     });
                 });
             }).then(function (best) {

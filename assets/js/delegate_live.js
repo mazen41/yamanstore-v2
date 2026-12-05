@@ -338,6 +338,8 @@
                         zoomRange.max = String(caps.zoom.max);
                         zoomRange.step = String(caps.zoom.step || 0.1);
                         zoomRange.value = String(caps.zoom.value);
+                        var zoomValEl = document.getElementById('dsZoomVal');
+                        if (zoomValEl) { zoomValEl.textContent = Number(caps.zoom.value).toFixed(1) + 'x'; }
                         zoomWrap.hidden = false;
                     } else {
                         zoomWrap.hidden = true;
@@ -374,6 +376,8 @@
         }
         if (zoomRange) {
             zoomRange.addEventListener('input', function () {
+                var zoomValEl = document.getElementById('dsZoomVal');
+                if (zoomValEl) { zoomValEl.textContent = Number(zoomRange.value).toFixed(1) + 'x'; }
                 scanner.setZoom(zoomRange.value);
             });
         }

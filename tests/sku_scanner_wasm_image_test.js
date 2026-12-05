@@ -69,7 +69,7 @@ const cases = JSON.parse(execFileSync('python', ['-c', pyScript], { encoding: 'u
     const api = new Tess.TessBaseAPI();
     api.Init(null, 'eng', Tess.OEM_LSTM_ONLY);
     api.SetVariable('tessedit_char_whitelist', 'abcdefghijklmnopqrstuvwxyz0123456789');
-    api.SetPageSegMode(Tess.PSM_SINGLE_LINE);
+    api.SetPageSegMode(Tess.PSM_SINGLE_BLOCK);
 
     const stats = {};
     for (const s of SKUS) stats[s] = { total: 0, hit: 0 };

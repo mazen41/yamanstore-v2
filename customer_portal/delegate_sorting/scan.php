@@ -34,8 +34,8 @@ try {
     </div>
 
     <div id="dsZoomWrap" hidden style="margin-top:10px;display:flex;align-items:center;gap:10px">
-        <label for="dsZoomRange" class="sub" style="white-space:nowrap">التقريب:</label>
-        <input type="range" id="dsZoomRange" min="1" max="4" step="0.1" value="1" style="flex:1;min-height:36px">
+        <label for="dsZoomRange" class="sub" style="white-space:nowrap">التقريب (<span id="dsZoomVal" class="ds-num">1.0x</span>):</label>
+        <input type="range" id="dsZoomRange" dir="ltr" min="1" max="4" step="0.1" value="1" style="flex:1;min-height:36px">
     </div>
 
     <div id="dsCamWrap" hidden class="ds-cam-wrap">
