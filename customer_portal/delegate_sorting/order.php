@@ -37,7 +37,7 @@ try {
     ds_render_fatal_error($e);
 }
 ?>
-<section class="ds-card">
+<section class="ds-card" id="dsOrderHead">
     <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center">
         <div>
             <div class="name ds-num" style="font-weight:800"><?php echo ds_h($order['order_number']); ?></div>
@@ -53,9 +53,9 @@ try {
     </div>
 </section>
 
-<div class="ds-lines">
-<?php foreach ($items as $it): $isSorted = (int)$it['is_sorted'] === 1; ?>
-    <article class="ds-line<?php echo $isSorted ? ' is-sorted' : ''; ?>" data-ds-line="<?php echo $isSorted ? 'sorted' : 'unsorted'; ?>">
+<div class="ds-lines" id="dsOrderLines">
+<?php foreach ($items as $it): $isSorted = (int)$it['is_sorted'] === 1; $lineId = (int)$it['id']; ?>
+    <article class="ds-line<?php echo $isSorted ? ' is-sorted' : ''; ?>" data-ds-line="<?php echo $isSorted ? 'sorted' : 'unsorted'; ?>" data-line-id="<?php echo $lineId; ?>">
         <?php if (!empty($it['image_url'])): ?>
             <img src="<?php echo ds_h($it['image_url']); ?>" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'ds-img-fallback'}))">
         <?php else: ?>
@@ -72,13 +72,20 @@ try {
                     <span class="ds-badge"><i class="fas fa-clock" aria-hidden="true"></i> غير مفروز</span>
                 <?php endif; ?>
             </div>
+            <div style="margin-top:8px">
+                <?php if ($isSorted): ?>
+                    <button class="ds-btn ds-btn-ghost" type="button" data-ds-line-action="unsort" data-line-id="<?php echo $lineId; ?>">إلغاء الفرز</button>
+                <?php else: ?>
+                    <button class="ds-btn ds-btn-primary" type="button" data-ds-line-action="sort" data-line-id="<?php echo $lineId; ?>">فرز المنتج</button>
+                <?php endif; ?>
+            </div>
         </div>
     </article>
 <?php endforeach; ?>
 </div>
 
 <?php if ($sortedLines === 0): ?>
-<div class="ds-card" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+<div class="ds-card" id="dsOrderDelete" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
     <span class="sub">يمكن حذف الطلب قبل بدء فرزه.</span>
     <button class="ds-btn ds-btn-danger" type="button" data-ds-delete-order data-order-id="<?php echo (int)$order['id']; ?>">حذف الطلب</button>
 </div>

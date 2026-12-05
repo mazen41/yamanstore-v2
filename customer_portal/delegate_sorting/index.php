@@ -54,6 +54,7 @@ try {
     </form>
     <a class="ds-btn ds-btn-primary" href="clients.php?<?php echo $tq; ?>&amp;new=1">عميل جديد</a>
     <a class="ds-btn ds-btn-primary" href="order_new.php?<?php echo $tq; ?>">طلب جديد</a>
+    <a class="ds-btn ds-btn-ghost" href="scan.php?<?php echo $tq; ?>">فحص المنتجات</a>
 </div>
 
 <?php if (!$clients): ?>

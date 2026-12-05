@@ -36,7 +36,7 @@ $db->exec('CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, portal_tok
 $db->exec('CREATE TABLE delegate_clients (id INTEGER PRIMARY KEY AUTOINCREMENT, delegate_customer_id INTEGER NOT NULL, name TEXT NOT NULL, phone TEXT NULL, notes TEXT NULL, is_active INTEGER NOT NULL DEFAULT 1, created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE (delegate_customer_id, phone))');
 $db->exec('CREATE TABLE delegate_orders (id INTEGER PRIMARY KEY AUTOINCREMENT, delegate_customer_id INTEGER NOT NULL, delegate_client_id INTEGER NOT NULL, order_number TEXT NOT NULL UNIQUE, shein_link TEXT NOT NULL, extra_link TEXT NULL, pieces INTEGER NOT NULL DEFAULT 0, total_yer REAL NOT NULL DEFAULT 0, exchange_rate REAL NOT NULL DEFAULT 0, created_at TEXT DEFAULT CURRENT_TIMESTAMP)');
 $db->exec('CREATE TABLE delegate_order_items (id INTEGER PRIMARY KEY AUTOINCREMENT, delegate_order_id INTEGER NOT NULL REFERENCES delegate_orders(id) ON DELETE CASCADE, product_name TEXT NOT NULL, sku TEXT NOT NULL DEFAULT \'\', image_url TEXT NULL, variant TEXT NULL, qty INTEGER NOT NULL DEFAULT 1, price_sar REAL NOT NULL DEFAULT 0, price_yer REAL NOT NULL DEFAULT 0, is_sorted INTEGER NOT NULL DEFAULT 0, sorted_at TEXT NULL, sorted_by INTEGER NULL, unsorted_at TEXT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP)');
-$db->exec('CREATE TABLE delegate_sorting_log (id INTEGER PRIMARY KEY AUTOINCREMENT, delegate_order_item_id INTEGER NOT NULL, action TEXT NOT NULL, admin_user_id INTEGER NOT NULL, delegate_customer_id INTEGER NOT NULL, client_id INTEGER NOT NULL, sku TEXT NOT NULL DEFAULT \'\', created_at TEXT DEFAULT CURRENT_TIMESTAMP)');
+$db->exec('CREATE TABLE delegate_sorting_log (id INTEGER PRIMARY KEY AUTOINCREMENT, delegate_order_item_id INTEGER NOT NULL, action TEXT NOT NULL, actor_type TEXT NOT NULL DEFAULT \'admin\', admin_user_id INTEGER NULL, delegate_customer_id INTEGER NOT NULL, client_id INTEGER NOT NULL, sku TEXT NOT NULL DEFAULT \'\', created_at TEXT DEFAULT CURRENT_TIMESTAMP)');
 
 // Two delegates (A=1, B=2) and one normal customer (3).
 $db->exec("INSERT INTO customers (id, name, portal_token, is_active, is_sorting_delegate) VALUES
@@ -100,39 +100,42 @@ check('scope: delegate A cannot delete delegate B order', ds_delete_order($db, 1
 check('scope: delegate B order still exists after forged delete', (int)$db->query('SELECT COUNT(*) FROM delegate_orders WHERE id=' . (int)$orderB1['id'])->fetchColumn() === 1);
 
 // Scanner search finds every line with the SKU across delegates.
-$found = ds_find_lines_by_sku($db, 'SKU-1');
-check('scan: SKU-1 found in both A orders and B order (2 lines each)', count($found) === 6, 'count=' . count($found));
-check('scan: unknown SKU returns nothing', ds_find_lines_by_sku($db, 'NOPE') === []);
+$found = ds_find_owned_lines_by_sku($db, 1, 'SKU-1');
+check('scan: delegate 1 sees only his own SKU-1 lines', count($found) === 4, 'count=' . count($found));
+check('scan: delegate 1 never sees delegate 2 lines', count(array_filter($found, fn($r) => (int)$r['order_id'] === (int)$orderB1['id'])) === 0);
+check('scan: unknown SKU returns nothing', ds_find_owned_lines_by_sku($db, 1, 'NOPE') === []);
 
-// Admin sorting (admin user 9).
+// Delegate sorting (owner id = delegate 1 for his own orders).
 $firstSku1 = array_values(array_filter($found, fn($r) => (int)$r['order_id'] === (int)$orderA1['id'] && $r['sku'] === 'SKU-1'));
 $idA1Sku1 = (int)$firstSku1[0]['id'];
 $idA1Sku2 = (int)$db->query('SELECT id FROM delegate_order_items WHERE delegate_order_id=' . (int)$orderA1['id'] . " AND sku='SKU-2'")->fetchColumn();
-$res = ds_set_items_sorted($db, 9, [$idA1Sku1, $idA1Sku2], true);
+$res = ds_set_items_sorted($db, 1, [$idA1Sku1, $idA1Sku2], true);
 check('sort: two lines sorted', $res['changed'] === 2 && $res['skipped'] === 0, json_encode($res));
-$again = ds_set_items_sorted($db, 9, [$idA1Sku1], true);
+$again = ds_set_items_sorted($db, 1, [$idA1Sku1], true);
 check('sort: sorting an already sorted line is a no-op', $again['changed'] === 0 && $again['skipped'] === 1);
 $logCount = (int)$db->query('SELECT COUNT(*) FROM delegate_sorting_log WHERE action="sort"')->fetchColumn();
 check('sort: exactly one log row per changed line', $logCount === 2, "log=$logCount");
 $log = $db->query('SELECT delegate_customer_id, client_id, sku FROM delegate_sorting_log LIMIT 1')->fetch(PDO::FETCH_ASSOC);
 check('sort: log carries owner, client and sku', (int)$log['delegate_customer_id'] === 1 && (int)$log['client_id'] === $clientA && $log['sku'] === 'SKU-1');
 $sortedBy = (int)$db->query('SELECT sorted_by FROM delegate_order_items WHERE id=' . $idA1Sku1)->fetchColumn();
-check('sort: sorted_by is the admin id', $sortedBy === 9);
+check('sort: delegate sorts record no admin id', $sortedBy === 0);
 
 $clientsA = ds_list_clients($db, 1, '');
 $rowA = array_values(array_filter($clientsA, fn($c) => (int)$c['id'] === $clientA))[0];
 check('counter: client sorted pieces = 3 (SKU-1 line of 2 + SKU-2 line of 1)', (int)$rowA['sorted_pieces'] === 3, 'sorted=' . $rowA['sorted_pieces']);
 check('counter: order state partial', ds_order_state(3, 2) === 'partial');
 
-$unsort = ds_set_items_sorted($db, 9, [$idA1Sku2], false);
+$unsort = ds_set_items_sorted($db, 1, [$idA1Sku2], false);
 check('unsort: one line unsorted and logged', $unsort['changed'] === 1 && (int)$db->query('SELECT COUNT(*) FROM delegate_sorting_log WHERE action="unsort"')->fetchColumn() === 1);
-check('unsort: unsorting an unsorted line is a no-op', ds_set_items_sorted($db, 9, [$idA1Sku2], false)['changed'] === 0);
+check('unsort: unsorting an unsorted line is a no-op', ds_set_items_sorted($db, 1, [$idA1Sku2], false)['changed'] === 0);
 
 // Concurrency guard: two admins try to sort the same line; only one wins.
+// Ownership: delegate 1 cannot sort delegate 2's line; delegate 2 sorts it once, a repeat is skipped.
 $idB = (int)$db->query('SELECT id FROM delegate_order_items WHERE delegate_order_id=' . (int)$orderB1['id'] . " AND sku='SKU-2'")->fetchColumn();
-$first = ds_set_items_sorted($db, 8, [$idB], true);
-$second = ds_set_items_sorted($db, 7, [$idB], true);
-check('concurrency: line sorted once, second admin skipped', $first['changed'] === 1 && $second['changed'] === 0);
+check('ownership: delegate 1 cannot sort delegate 2 line', ds_set_items_sorted($db, 1, [$idB], true)['changed'] === 0);
+$first = ds_set_items_sorted($db, 2, [$idB], true);
+$second = ds_set_items_sorted($db, 2, [$idB], true);
+check('concurrency: line sorted once, repeat skipped', $first['changed'] === 1 && $second['changed'] === 0);
 check('concurrency: one sort log row for that line', (int)$db->query('SELECT COUNT(*) FROM delegate_sorting_log WHERE delegate_order_item_id=' . $idB)->fetchColumn() === 1);
 
 // Deletion rules.

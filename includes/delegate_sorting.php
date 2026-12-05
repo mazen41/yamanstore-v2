@@ -277,7 +277,12 @@ function ds_delete_order(PDO $db, int $ownerId, int $orderId): array
  * @param int[] $itemIds
  * @return array{changed: int, skipped: int}
  */
-function ds_set_items_sorted(PDO $db, int $adminUserId, array $itemIds, bool $sorted): array
+/**
+ * Delegate self-sort: marks the delegate's own order lines sorted or unsorted.
+ * Each line is checked against $ownerId; lines of other delegates are skipped.
+ * Every change is logged in delegate_sorting_log with actor_type 'delegate'.
+ */
+function ds_set_items_sorted(PDO $db, int $ownerId, array $itemIds, bool $sorted): array
 {
     $ids = array_values(array_unique(array_filter(array_map('intval', $itemIds), static fn(int $id) => $id > 0)));
     $changed = 0;
@@ -290,28 +295,28 @@ function ds_set_items_sorted(PDO $db, int $adminUserId, array $itemIds, bool $so
         $db->beginTransaction();
     }
     try {
-        $lookup = $db->prepare('SELECT i.id, i.sku, i.delegate_order_id, o.delegate_customer_id, o.delegate_client_id
+        $lookup = $db->prepare('SELECT i.id, i.sku, o.delegate_customer_id, o.delegate_client_id
                                 FROM delegate_order_items i JOIN delegate_orders o ON o.id = i.delegate_order_id
-                                WHERE i.id = ?');
+                                WHERE i.id = ? AND o.delegate_customer_id = ?');
         foreach ($ids as $id) {
-            $lookup->execute([$id]);
+            $lookup->execute([$id, $ownerId]);
             $row = $lookup->fetch(PDO::FETCH_ASSOC);
             if (!$row) {
                 $skipped++;
                 continue;
             }
             if ($sorted) {
-                $upd = $db->prepare('UPDATE delegate_order_items SET is_sorted = 1, sorted_at = NOW(), sorted_by = ?, unsorted_at = NULL WHERE id = ? AND is_sorted = 0');
+                $upd = $db->prepare('UPDATE delegate_order_items SET is_sorted = 1, sorted_at = NOW(), sorted_by = NULL, unsorted_at = NULL WHERE id = ? AND is_sorted = 0');
             } else {
                 $upd = $db->prepare('UPDATE delegate_order_items SET is_sorted = 0, unsorted_at = NOW() WHERE id = ? AND is_sorted = 1');
             }
-            $upd->execute($sorted ? [$adminUserId, $id] : [$id]);
+            $upd->execute([$id]);
             if ($upd->rowCount() !== 1) {
                 $skipped++;
                 continue;
             }
-            $db->prepare('INSERT INTO delegate_sorting_log (delegate_order_item_id, action, admin_user_id, delegate_customer_id, client_id, sku) VALUES (?, ?, ?, ?, ?, ?)')
-                ->execute([$id, $sorted ? 'sort' : 'unsort', $adminUserId, (int)$row['delegate_customer_id'], (int)$row['delegate_client_id'], (string)$row['sku']]);
+            $db->prepare("INSERT INTO delegate_sorting_log (delegate_order_item_id, action, actor_type, admin_user_id, delegate_customer_id, client_id, sku) VALUES (?, ?, 'delegate', NULL, ?, ?, ?)")
+                ->execute([$id, $sorted ? 'sort' : 'unsort', (int)$row['delegate_customer_id'], (int)$row['delegate_client_id'], (string)$row['sku']]);
             $changed++;
         }
         if ($own) {
@@ -326,24 +331,25 @@ function ds_set_items_sorted(PDO $db, int $adminUserId, array $itemIds, bool $so
     return ['changed' => $changed, 'skipped' => $skipped];
 }
 
-/** Admin scanner search: every delegate line whose SKU matches (exact, case-insensitive). */
-function ds_find_lines_by_sku(PDO $db, string $sku): array
+/**
+ * Delegate scan: every line of THIS delegate (across his clients and orders) whose SKU matches.
+ * Scoped by delegate_customer_id on every join; never returns another delegate's or a system order.
+ */
+function ds_find_owned_lines_by_sku(PDO $db, int $ownerId, string $sku): array
 {
     $sku = trim($sku);
     if ($sku === '') {
         return [];
     }
     $stmt = $db->prepare('
-        SELECT i.id, i.sku, i.product_name, i.image_url, i.variant, i.qty, i.is_sorted, i.sorted_at,
-               o.id AS order_id, o.order_number, o.delegate_customer_id,
-               d.name AS delegate_name, c.id AS client_id, c.name AS client_name
+        SELECT i.id, i.sku, i.product_name, i.qty, i.is_sorted, i.sorted_at,
+               o.id AS order_id, o.order_number, c.id AS client_id, c.name AS client_name
         FROM delegate_order_items i
-        JOIN delegate_orders o ON o.id = i.delegate_order_id
-        JOIN delegate_clients c ON c.id = o.delegate_client_id
-        JOIN customers d ON d.id = o.delegate_customer_id
+        JOIN delegate_orders o ON o.id = i.delegate_order_id AND o.delegate_customer_id = ?
+        JOIN delegate_clients c ON c.id = o.delegate_client_id AND c.delegate_customer_id = ?
         WHERE i.sku = ?
         ORDER BY i.is_sorted ASC, o.id ASC, i.id ASC
     ');
-    $stmt->execute([$sku]);
+    $stmt->execute([$ownerId, $ownerId, $sku]);
     return $stmt->fetchAll(PDO::FETCH_ASSOC);
 }
