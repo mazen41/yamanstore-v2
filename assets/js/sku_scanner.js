@@ -15,9 +15,20 @@
     var SKU_PREFIXES = ['SK', 'SW', 'SB', 'SC', 'SH'];
     var SKU_STRICT_RE = /(?:SK|SW|SB|SC|SH)[0-9]{15,24}/g;
     var SKU_FUZZY_RE = /[A-Z0-9]{2}[A-Z0-9]{14,25}/g;
+    var DIGITS_RUN_RE = /[0-9OIL|SBZGQD]{14,24}/gi;
 
     function normalizeSku(raw) {
         return String(raw || '').replace(/[\s\r\n]+/g, '').trim().toUpperCase();
+    }
+
+    function fixDigits(str) {
+        return String(str || '')
+            .replace(/[OQD]/gi, '0')
+            .replace(/[IL|]/gi, '1')
+            .replace(/Z/gi, '2')
+            .replace(/S/gi, '5')
+            .replace(/G/gi, '6')
+            .replace(/B/gi, '8');
     }
 
     function fixOcrToken(token) {
@@ -27,13 +38,7 @@
         var rawPrefix = clean.slice(0, 2)
             .replace(/^5([KWBCH])/, 'S$1')
             .replace(/^8B/, 'SB');
-        var rawDigits = clean.slice(2)
-            .replace(/[OQD]/g, '0')
-            .replace(/[IL|]/g, '1')
-            .replace(/Z/g, '2')
-            .replace(/S/g, '5')
-            .replace(/G/g, '6')
-            .replace(/B/g, '8');
+        var rawDigits = fixDigits(clean.slice(2));
         if (SKU_PREFIXES.indexOf(rawPrefix) !== -1 && /^\d{15,24}$/.test(rawDigits)) {
             out.push(rawPrefix + rawDigits);
         }
@@ -75,6 +80,21 @@
         return list;
     }
 
+    function extractDigitRuns(text) {
+        var compact = String(text || '').replace(/[\s\r\n]+/g, '').toUpperCase();
+        var matches = compact.match(DIGITS_RUN_RE) || [];
+        var seen = Object.create(null);
+        var runs = [];
+        matches.forEach(function (m) {
+            var d = fixDigits(m).replace(/[^0-9]/g, '');
+            if (d.length >= 14 && d.length <= 24 && !seen[d]) {
+                seen[d] = true;
+                runs.push(d);
+            }
+        });
+        return runs;
+    }
+
     function editDistance(a, b) {
         if (a === b) { return 0; }
         var la = a.length;
@@ -99,9 +119,9 @@
         return prev[lb];
     }
 
-    function matchAgainstKnownSkus(candidates, knownSkus) {
-        var list = Array.isArray(candidates) ? candidates : extractSkuCandidates(candidates);
-        if (!list.length) { return { status: 'none' }; }
+    function matchAgainstKnownSkus(candidatesOrText, knownSkus) {
+        var rawText = typeof candidatesOrText === 'string' ? candidatesOrText : '';
+        var list = Array.isArray(candidatesOrText) ? candidatesOrText : extractSkuCandidates(rawText);
         var known = Array.isArray(knownSkus) ? knownSkus : [];
         var knownSet = Object.create(null);
         for (var i = 0; i < known.length; i++) {
@@ -110,7 +130,7 @@
         for (var c = 0; c < list.length; c++) {
             var cand = normalizeSku(list[c]);
             if (knownSet[cand]) {
-                return { status: 'matched', sku: cand, exact: true, raw: cand };
+                return { status: 'matched', sku: cand, exact: true, raw: cand, matchType: 'exact' };
             }
         }
         var fuzzyMatches = Object.create(null);
@@ -125,11 +145,33 @@
         }
         var matchedKeys = Object.keys(fuzzyMatches);
         if (matchedKeys.length === 1) {
-            return { status: 'matched', sku: matchedKeys[0], exact: false, raw: fuzzyMatches[matchedKeys[0]] };
+            return { status: 'matched', sku: matchedKeys[0], exact: false, raw: fuzzyMatches[matchedKeys[0]], matchType: 'fuzzy1' };
         }
         if (matchedKeys.length > 1) {
             return { status: 'ambiguous', candidate: list[0] };
         }
+
+        // Digits-only match: if a long digit run uniquely matches the digits after the 2-letter prefix of 1 known SKU
+        var digitRuns = extractDigitRuns(rawText || list.join(' '));
+        if (digitRuns.length) {
+            var digitMatches = Object.create(null);
+            for (var r = 0; r < digitRuns.length; r++) {
+                var run = digitRuns[r];
+                for (var k2 = 0; k2 < known.length; k2++) {
+                    var target2 = normalizeSku(known[k2]);
+                    var targetDigits = target2.slice(2);
+                    if (targetDigits === run || (run.length >= 15 && targetDigits.indexOf(run) !== -1)) {
+                        digitMatches[target2] = run;
+                    }
+                }
+            }
+            var digitKeys = Object.keys(digitMatches);
+            if (digitKeys.length === 1) {
+                return { status: 'matched', sku: digitKeys[0], exact: false, raw: digitMatches[digitKeys[0]], matchType: 'digits' };
+            }
+        }
+
+        if (!list.length) { return { status: 'none' }; }
         return { status: 'not_found', candidate: list[0] };
     }
 
@@ -154,61 +196,33 @@
         };
     }
 
-    function otsuThreshold(hist, total) {
-        var sum = 0;
-        for (var i = 0; i < 256; i++) { sum += i * hist[i]; }
-        var sumB = 0, wB = 0, best = -1, threshold = 127;
-        for (var t = 0; t < 256; t++) {
-            wB += hist[t];
-            if (wB === 0) { continue; }
-            var wF = total - wB;
-            if (wF === 0) { break; }
-            sumB += t * hist[t];
-            var mB = sumB / wB;
-            var mF = (sum - sumB) / wF;
-            var between = wB * wF * (mB - mF) * (mB - mF);
-            if (between > best) { best = between; threshold = t; }
-        }
-        return threshold;
-    }
-
-    function preprocessCanvas(canvas, useThreshold) {
-        var ctx = canvas.getContext('2d', { willReadFrequently: true });
-        var w = canvas.width;
-        var h = canvas.height;
-        var imgData = ctx.getImageData(0, 0, w, h);
-        var data = imgData.data;
-        var count = w * h;
+    function preprocessImageData(data, width, height, invert) {
+        var count = width * height;
         var gray = new Uint8Array(count);
         var minG = 255, maxG = 0;
         for (var i = 0, p = 0; i < data.length; i += 4, p++) {
             var g = Math.round(data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114);
+            if (invert) { g = 255 - g; }
             gray[p] = g;
             if (g < minG) { minG = g; }
             if (g > maxG) { maxG = g; }
         }
         var span = Math.max(1, maxG - minG);
-        var hist = new Array(256).fill(0);
-        for (var q = 0; q < count; q++) {
-            var stretched = Math.min(255, Math.max(0, Math.round(((gray[q] - minG) * 255) / span)));
-            gray[q] = stretched;
-            hist[stretched]++;
-        }
-        if (useThreshold) {
-            var t = otsuThreshold(hist, count);
-            var white = 0;
-            for (var r = 0; r < count; r++) {
-                gray[r] = gray[r] > t ? 255 : 0;
-                if (gray[r] === 255) { white++; }
-            }
-            if (white < count / 2) {
-                for (var s = 0; s < count; s++) { gray[s] = 255 - gray[s]; }
-            }
-        }
         for (var j = 0, u = 0; j < data.length; j += 4, u++) {
-            data[j] = data[j + 1] = data[j + 2] = gray[u];
+            var val = Math.min(255, Math.max(0, Math.round(((gray[u] - minG) * 255) / span)));
+            // Gentle contrast curve to sharpen dark text on light background for LSTM
+            val = val < 90 ? Math.max(0, Math.round(val * 0.65)) : (val > 175 ? Math.min(255, Math.round(255 - (255 - val) * 0.5)) : val);
+            data[j] = data[j + 1] = data[j + 2] = val;
             data[j + 3] = 255;
         }
+    }
+
+    function preprocessCanvas(canvas, invert) {
+        var ctx = canvas.getContext('2d', { willReadFrequently: true });
+        var w = canvas.width;
+        var h = canvas.height;
+        var imgData = ctx.getImageData(0, 0, w, h);
+        preprocessImageData(imgData.data, w, h, !!invert);
         ctx.putImageData(imgData, 0, 0);
         return canvas;
     }
@@ -218,13 +232,14 @@
         var vh = videoEl.videoHeight || 0;
         if (!vw || !vh) { return { x: 0, y: 0, w: 0, h: 0 }; }
         if (!guideEl) {
-            return { x: Math.round(vw * 0.08), y: Math.round(vh * 0.3), w: Math.round(vw * 0.84), h: Math.round(vh * 0.4) };
+            return { x: Math.round(vw * 0.08), y: Math.round(vh * 0.34), w: Math.round(vw * 0.84), h: Math.round(vh * 0.32) };
         }
         var vr = videoEl.getBoundingClientRect();
         var gr = guideEl.getBoundingClientRect();
         if (!vr.width || !vr.height || !gr.width || !gr.height) {
-            return { x: Math.round(vw * 0.08), y: Math.round(vh * 0.3), w: Math.round(vw * 0.84), h: Math.round(vh * 0.4) };
+            return { x: Math.round(vw * 0.08), y: Math.round(vh * 0.34), w: Math.round(vw * 0.84), h: Math.round(vh * 0.32) };
         }
+        // Account for object-fit: cover scaling and centering
         var scale = Math.max(vr.width / vw, vr.height / vh);
         var offX = (vw * scale - vr.width) / 2;
         var offY = (vh * scale - vr.height) / 2;
@@ -232,10 +247,10 @@
         var y = (gr.top - vr.top + offY) / scale;
         var w = gr.width / scale;
         var h = gr.height / scale;
-        x = Math.max(0, x - w * 0.05);
-        y = Math.max(0, y - h * 0.05);
-        w = Math.min(vw - x, w * 1.1);
-        h = Math.min(vh - y, h * 1.1);
+        x = Math.max(0, x - w * 0.04);
+        y = Math.max(0, y - h * 0.04);
+        w = Math.min(vw - x, w * 1.08);
+        h = Math.min(vh - y, h * 1.08);
         return { x: Math.round(x), y: Math.round(y), w: Math.max(1, Math.round(w)), h: Math.max(1, Math.round(h)) };
     }
 
@@ -282,6 +297,7 @@
         var video = opts.video;
         var guide = opts.guide;
         var vendorBase = (opts.vendorBase || '../../assets/vendor/scanner').replace(/\/$/, '');
+        var absVendorBase = typeof window !== 'undefined' ? new URL(vendorBase, window.location.href).href.replace(/\/$/, '') : vendorBase;
         var getKnownSkus = opts.getKnownSkus || function () { return []; };
         var onState = opts.onState || function () {};
         var onDetected = opts.onDetected || function () {};
@@ -296,14 +312,36 @@
         var zxingReader = null;
         var ocrWorker = null;
         var ocrInitPromise = null;
+        var workerState = 'idle';
+        var workerError = '';
         var ocrBusy = false;
         var lastOcrAt = 0;
+        var frameCount = 0;
+        var fpsWindowStart = Date.now();
+        var currentFps = 0;
         var barcodeTimer = null;
         var ocrTimer = null;
         var confirmer = createConsecutiveConfirmer(2);
         var cooldownUntil = Object.create(null);
         var lastNotFoundSku = '';
         var offCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+        var rawCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+
+        function emitDebug(extra) {
+            onDebug({
+                workerState: workerState,
+                workerError: workerError,
+                fps: currentFps,
+                knownCount: getKnownSkus().length,
+                raw: extra.raw !== undefined ? extra.raw : '—',
+                conf: extra.conf !== undefined ? extra.conf : null,
+                cands: extra.cands !== undefined ? extra.cands : [],
+                matched: extra.matched !== undefined ? extra.matched : '—',
+                reason: extra.reason !== undefined ? extra.reason : '',
+                ms: extra.ms !== undefined ? extra.ms : 0,
+                source: extra.source || ''
+            });
+        }
 
         function triggerFeedback(sku, meta) {
             var now = Date.now();
@@ -319,25 +357,43 @@
             onDetected(sku, meta);
         }
 
-        function handleDecodedText(rawText, source, ms) {
+        function handleDecodedText(rawText, source, ms, conf) {
             var candidates = extractSkuCandidates(rawText);
-            var match = matchAgainstKnownSkus(candidates, getKnownSkus());
-            onDebug({ raw: String(rawText || '').slice(0, 60), matched: match.sku || match.candidate || '—', ms: ms, source: source });
-
+            var match = matchAgainstKnownSkus(rawText, getKnownSkus());
             if (match.status === 'matched') {
-                var confirmed = confirmer.push(match.sku);
-                if (confirmed) {
-                    triggerFeedback(confirmed, { raw: rawText, source: source, ms: ms, exact: match.exact });
+                if (match.exact) {
+                    confirmer.reset();
+                    emitDebug({ raw: rawText, conf: conf, cands: candidates, matched: match.sku, reason: 'exact-1f', ms: ms, source: source });
+                    triggerFeedback(match.sku, { raw: rawText, source: source, ms: ms, exact: true });
+                    return true;
                 }
-            } else if (match.status === 'not_found') {
+                var confirmed = confirmer.push(match.sku);
+                emitDebug({
+                    raw: rawText, conf: conf, cands: candidates, matched: match.sku,
+                    reason: confirmed ? ('confirmed-' + match.matchType) : ('1/2-' + match.matchType),
+                    ms: ms, source: source
+                });
+                if (confirmed) {
+                    triggerFeedback(confirmed, { raw: rawText, source: source, ms: ms, exact: false });
+                    return true;
+                }
+                return false;
+            }
+            if (match.status === 'not_found') {
                 confirmer.reset();
+                emitDebug({ raw: rawText, conf: conf, cands: candidates, matched: '—', reason: 'not_found:' + match.candidate, ms: ms, source: source });
                 if (match.candidate && match.candidate !== lastNotFoundSku) {
                     lastNotFoundSku = match.candidate;
                     onNotFound(match.candidate, { source: source, ms: ms });
                 }
+            } else if (match.status === 'ambiguous') {
+                confirmer.reset();
+                emitDebug({ raw: rawText, conf: conf, cands: candidates, matched: '—', reason: 'ambiguous', ms: ms, source: source });
             } else {
                 confirmer.reset();
+                emitDebug({ raw: rawText, conf: conf, cands: candidates, matched: '—', reason: 'no_sku_pattern', ms: ms, source: source });
             }
+            return false;
         }
 
         function initBarcodeEngine() {
@@ -359,7 +415,7 @@
         }
 
         function initZxingFallback() {
-            return loadScriptOnce(vendorBase + '/zxing.min.js', 'ZXing').then(function (ZXing) {
+            return loadScriptOnce(absVendorBase + '/zxing.min.js', 'ZXing').then(function (ZXing) {
                 if (ZXing && ZXing.BrowserMultiFormatReader) {
                     zxingReader = new ZXing.BrowserMultiFormatReader();
                     return 'zxing';
@@ -371,23 +427,36 @@
         function ensureOcrWorker() {
             if (ocrWorker) { return Promise.resolve(ocrWorker); }
             if (ocrInitPromise) { return ocrInitPromise; }
-            ocrInitPromise = loadScriptOnce(vendorBase + '/tesseract.min.js', 'Tesseract').then(function (Tesseract) {
+            workerState = 'loading';
+            workerError = '';
+            emitDebug({ reason: 'loading_tesseract' });
+            ocrInitPromise = loadScriptOnce(absVendorBase + '/tesseract.min.js', 'Tesseract').then(function (Tesseract) {
                 if (!Tesseract || typeof Tesseract.createWorker !== 'function') {
                     throw new Error('Tesseract unavailable');
                 }
                 return Tesseract.createWorker('eng', 1, {
-                    workerPath: vendorBase + '/worker.min.js',
-                    corePath: vendorBase + '/tesseract-core-lstm.wasm.js',
-                    langPath: vendorBase
+                    workerBlobURL: false,
+                    workerPath: absVendorBase + '/worker.min.js',
+                    corePath: absVendorBase + '/tesseract-core-lstm.wasm.js',
+                    langPath: absVendorBase
                 });
             }).then(function (worker) {
                 return worker.setParameters({
-                    tessedit_char_whitelist: 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',
-                    tessedit_pageseg_mode: '6'
+                    tessedit_char_whitelist: 'abcdefghijklmnopqrstuvwxyz0123456789',
+                    tessedit_pageseg_mode: '7'
                 }).then(function () {
                     ocrWorker = worker;
+                    workerState = 'ready';
+                    workerError = '';
+                    emitDebug({ reason: 'worker_ready' });
                     return worker;
                 });
+            }).catch(function (err) {
+                workerState = 'error';
+                workerError = String((err && err.message) || err || 'init failed');
+                ocrInitPromise = null;
+                emitDebug({ reason: 'worker_err:' + workerError });
+                throw err;
             });
             return ocrInitPromise;
         }
@@ -398,7 +467,7 @@
             if (barcodeDetector) {
                 barcodeDetector.detect(video).then(function (codes) {
                     if (codes && codes.length && codes[0].rawValue) {
-                        handleDecodedText(codes[0].rawValue, 'barcode', Math.round(performance.now() - t0));
+                        handleDecodedText(codes[0].rawValue, 'barcode', Math.round(performance.now() - t0), 100);
                     }
                 }).catch(function () {});
             } else if (zxingReader && offCanvas) {
@@ -410,36 +479,75 @@
                     offCanvas.getContext('2d', { willReadFrequently: true }).drawImage(video, 0, 0, offCanvas.width, offCanvas.height);
                     var res = zxingReader.decodeFromCanvas ? zxingReader.decodeFromCanvas(offCanvas) : null;
                     if (res && res.getText) {
-                        handleDecodedText(res.getText(), 'zxing', Math.round(performance.now() - t0));
+                        handleDecodedText(res.getText(), 'zxing', Math.round(performance.now() - t0), 100);
                     }
                 } catch (_) {}
             }
         }
 
+        function runOcrPass(worker, invert, psm) {
+            offCanvas.width = rawCanvas.width;
+            offCanvas.height = rawCanvas.height;
+            offCanvas.getContext('2d', { willReadFrequently: true }).drawImage(rawCanvas, 0, 0);
+            preprocessCanvas(offCanvas, invert);
+            return worker.setParameters({ tessedit_pageseg_mode: psm }).then(function () {
+                return worker.recognize(offCanvas);
+            });
+        }
+
         function runOcrTick() {
-            if (!running || ocrBusy || !video || !video.videoWidth || !offCanvas) { return; }
+            if (!running || ocrBusy || !video || !video.videoWidth || !offCanvas || !rawCanvas) { return; }
             var now = Date.now();
-            if (now - lastOcrAt < 280) { return; }
+            if (now - lastOcrAt < 250) { return; }
             lastOcrAt = now;
             ocrBusy = true;
             var t0 = performance.now();
+
             ensureOcrWorker().then(function (worker) {
                 if (!running) { return null; }
                 var crop = guideCropFromVideo(video, guide);
-                var scale = Math.min(3.5, 160 / Math.max(1, crop.h));
-                offCanvas.width = Math.max(1, Math.round(crop.w * scale));
-                offCanvas.height = Math.max(1, Math.round(crop.h * scale));
-                offCanvas.getContext('2d', { willReadFrequently: true })
-                    .drawImage(video, crop.x, crop.y, crop.w, crop.h, 0, 0, offCanvas.width, offCanvas.height);
-                preprocessCanvas(offCanvas, true);
-                return worker.recognize(offCanvas);
-            }).then(function (result) {
-                if (!running || !result || !result.data) { return; }
+                // Upscale crop so line height is ~160-200px (text height ~40-60px)
+                var scale = Math.max(1, Math.min(3.5, 180 / Math.max(1, crop.h)));
+                rawCanvas.width = Math.max(1, Math.round(crop.w * scale));
+                rawCanvas.height = Math.max(1, Math.round(crop.h * scale));
+                rawCanvas.getContext('2d', { willReadFrequently: true })
+                    .drawImage(video, crop.x, crop.y, crop.w, crop.h, 0, 0, rawCanvas.width, rawCanvas.height);
+
+                // Try normal (dark text on light) PSM 7, then inverted (white text on dark/pink) PSM 7, then inverted PSM 8
+                return runOcrPass(worker, false, '7').then(function (r1) {
+                    var txt1 = String((r1 && r1.data && r1.data.text) || '').trim();
+                    var conf1 = Math.round((r1 && r1.data && r1.data.confidence) || 0);
+                    if (matchAgainstKnownSkus(txt1, getKnownSkus()).status === 'matched') {
+                        return { text: txt1, conf: conf1 };
+                    }
+                    return runOcrPass(worker, true, '7').then(function (r2) {
+                        var txt2 = String((r2 && r2.data && r2.data.text) || '').trim();
+                        var conf2 = Math.round((r2 && r2.data && r2.data.confidence) || 0);
+                        if (matchAgainstKnownSkus(txt2, getKnownSkus()).status === 'matched') {
+                            return { text: txt2, conf: conf2 };
+                        }
+                        return runOcrPass(worker, true, '8').then(function (r3) {
+                            var txt3 = String((r3 && r3.data && r3.data.text) || '').trim();
+                            var conf3 = Math.round((r3 && r3.data && r3.data.confidence) || 0);
+                            if (txt3 && (conf3 >= conf2 || !txt2)) { return { text: txt3, conf: conf3 }; }
+                            if (txt2 && (conf2 >= conf1 || !txt1)) { return { text: txt2, conf: conf2 }; }
+                            return { text: txt1, conf: conf1 };
+                        });
+                    });
+                });
+            }).then(function (best) {
+                if (!running || !best) { return; }
+                frameCount++;
+                var elapsedWin = (Date.now() - fpsWindowStart) / 1000;
+                if (elapsedWin >= 1) {
+                    currentFps = Number((frameCount / elapsedWin).toFixed(1));
+                    frameCount = 0;
+                    fpsWindowStart = Date.now();
+                }
                 var ms = Math.round(performance.now() - t0);
-                var txt = String(result.data.text || '').trim();
-                handleDecodedText(txt, 'ocr', ms);
+                handleDecodedText(best.text, 'ocr', ms, best.conf);
             }).catch(function (err) {
-                onDebug({ raw: 'ocr-err', matched: '—', ms: Math.round(performance.now() - t0), source: String(err && err.message || err) });
+                emitDebug({ raw: 'ocr-err', reason: String((err && err.message) || err), ms: Math.round(performance.now() - t0), source: 'ocr' });
             }).finally(function () {
                 ocrBusy = false;
             });
@@ -466,14 +574,25 @@
                 return video.play();
             }).then(function () {
                 running = true;
+                frameCount = 0;
+                fpsWindowStart = Date.now();
                 if (track && typeof track.getCapabilities === 'function') {
                     var caps = track.getCapabilities() || {};
+                    var adv = [];
                     if (Array.isArray(caps.focusMode) && caps.focusMode.indexOf('continuous') !== -1) {
-                        track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(function () {});
+                        adv.push({ focusMode: 'continuous' });
+                    }
+                    var initZoom = null;
+                    if (caps.zoom) {
+                        initZoom = Math.max(caps.zoom.min, Math.min(caps.zoom.max, 1));
+                        adv.push({ zoom: initZoom });
+                    }
+                    if (adv.length) {
+                        track.applyConstraints({ advanced: adv }).catch(function () {});
                     }
                     onCapabilities({
                         torch: !!caps.torch,
-                        zoom: caps.zoom ? { min: caps.zoom.min, max: caps.zoom.max, step: caps.zoom.step || 0.1, value: (track.getSettings && track.getSettings().zoom) || caps.zoom.min } : null,
+                        zoom: caps.zoom ? { min: caps.zoom.min, max: caps.zoom.max, step: caps.zoom.step || 0.1, value: initZoom } : null,
                         tapToFocus: Array.isArray(caps.focusMode) && caps.focusMode.indexOf('single-shot') !== -1
                     });
                 }
@@ -484,7 +603,7 @@
                 if (!running) { return; }
                 onState('scanning', 'الكاميرا تعمل — وجّه الكاميرا نحو الباركود أو نص SKU');
                 barcodeTimer = setInterval(runBarcodeTick, 180);
-                ocrTimer = setInterval(runOcrTick, 320);
+                ocrTimer = setInterval(runOcrTick, 260);
                 ensureOcrWorker().catch(function () {});
             }).catch(function (err) {
                 stop();
@@ -533,9 +652,11 @@
     return {
         normalizeSku: normalizeSku,
         extractSkuCandidates: extractSkuCandidates,
+        extractDigitRuns: extractDigitRuns,
         editDistance: editDistance,
         matchAgainstKnownSkus: matchAgainstKnownSkus,
         createConsecutiveConfirmer: createConsecutiveConfirmer,
+        preprocessImageData: preprocessImageData,
         preprocessCanvas: preprocessCanvas,
         createScanner: createScanner
     };

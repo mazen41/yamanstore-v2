@@ -122,6 +122,7 @@ const sandbox = {
     window: windowObj,
     document,
     navigator: {},
+    URL,
     URLSearchParams,
     FormData: function () {},
     console: { log: () => {}, warn: () => {}, error: () => {} },

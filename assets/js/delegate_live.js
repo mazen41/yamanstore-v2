@@ -86,12 +86,27 @@
 
     function updateDebug(info) {
         if (!scanDebugEl) { return; }
+        if (info.workerState !== undefined) {
+            var wTxt = info.workerState + (info.workerError ? '(' + info.workerError + ')' : '');
+            var candsTxt = Array.isArray(info.cands) && info.cands.length ? info.cands.join(',') : '—';
+            var confTxt = info.conf !== null && info.conf !== undefined ? info.conf + '%' : '—';
+            scanDebugEl.textContent = 'worker:' + wTxt
+                + ' | skus:' + info.knownCount
+                + ' | fps:' + info.fps
+                + ' | ms:' + info.ms
+                + ' | conf:' + confTxt
+                + ' | raw:"' + String(info.raw || '—').replace(/\s+/g, ' ').slice(0, 40) + '"'
+                + ' | cands:' + candsTxt
+                + ' | match:' + (info.matched || '—')
+                + (info.reason ? ' (' + info.reason + ')' : '');
+            return;
+        }
         var raw = info.raw !== undefined ? info.raw : '—';
         var sku = info.sku !== undefined ? info.sku : (info.matched !== undefined ? info.matched : '—');
         var ms = info.ms !== undefined ? info.ms + ' ms' : '—';
         var st = info.status !== undefined ? ' | status=' + info.status : '';
         var cnt = info.count !== undefined ? ' | results=' + info.count : '';
-        scanDebugEl.textContent = 'raw: ' + raw + ' | sku: ' + sku + ' | ' + ms + st + cnt;
+        scanDebugEl.textContent = 'skus:' + knownSkus.length + ' | raw: ' + raw + ' | sku: ' + sku + ' | ' + ms + st + cnt;
     }
 
     function bumpSessionSorted(delta) {
@@ -103,6 +118,7 @@
         return DS.postJson('ajax/list_skus.php', {}).then(function (res) {
             if (res && res.success && Array.isArray(res.skus)) {
                 knownSkus = res.skus;
+                updateDebug({ raw: 'init', sku: '—', ms: 0 });
             }
             return knownSkus;
         });
