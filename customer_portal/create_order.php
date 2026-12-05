@@ -3,9 +3,7 @@ session_start();
 
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../includes/csrf.php';
-require_once __DIR__ . '/../includes/shein_cart_session.php';
 require_once __DIR__ . '/../includes/order_totals.php';
-require_once __DIR__ . '/../includes/order_upload_helpers.php';
 require_once __DIR__ . '/portal_helpers.php';
 yaman_csrf_require_post();
 
@@ -143,159 +141,60 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     $notes = trim($_POST['notes'] ?? '');
     
     $coupon_code = strtoupper(trim($_POST['coupon_code'] ?? ''));
-    $paid_amount = floatval($_POST['paid_amount'] ?? 0);
+    $rawPaidStr = trim((string)($_POST['paid_amount'] ?? ''));
+    $paid_amount = 0;
     $errors = [];
-    // SHEIN basket fetch is admin-only now (approval page); the customer portal never imports products.
-    $cartImportToken = '';
-    $cartImportEntry = $cartImportToken !== '' ? yaman_shein_get_import($cartImportToken, 'portal', (int)$customer_id) : null;
-    $cartImport = is_array($cartImportEntry['cart'] ?? null) ? $cartImportEntry['cart'] : null;
-    $isSheinImport = $cartImportToken !== '';
-    $sheinItems = [];
-    $sheinExchangeRate = null;
-    $sheinAppTotalSar = null;
-    $sheinAppTotalYer = null;
-    $sheinAccountDiscountSar = null;
-    $sheinAccountDiscountYer = null;
-    $requestedSheinLineCount = max(0, (int)($_POST['shein_requested_line_count'] ?? 0));
 
-    if ($isSheinImport) {
-        if (!$cartImport) {
-            $errors[] = 'بيانات استيراد سلة SHEIN انتهت أو لا تخص رابط العميل الحالي؛ أعد جلب السلة.';
-        } else {
-            $sheinExchangeRate = (float)($cartImport['exchange_rate_sar_yer'] ?? 0);
-            try {
-                $submittedSheinRows = is_array($_POST['shein_items'] ?? null) ? $_POST['shein_items'] : [];
-                $importRows = yaman_shein_append_manual_rows(
-                    is_array($cartImport['items'] ?? null) ? $cartImport['items'] : [],
-                    $submittedSheinRows,
-                    $sheinExchangeRate
-                );
-                $savedTotals = yaman_shein_recalculate_items($importRows, $sheinExchangeRate, $submittedSheinRows);
-                $requestedSheinLineCount = max(count($savedTotals['items']), $requestedSheinLineCount);
-                $savedTotals['items'] = yaman_shein_expand_order_lines($savedTotals['items'], $requestedSheinLineCount);
-            } catch (InvalidArgumentException $e) {
-                $errors[] = 'تعذر التحقق من كميات أو أسعار سلة SHEIN؛ أعد مراجعة السطور.';
-                $savedTotals = ['items' => [], 'item_count' => 0, 'cart_total_sar' => 0, 'cart_total_yer' => 0];
-            }
-            $validSheinRows = yaman_shein_filter_valid_order_items($savedTotals['items']);
-            foreach ($validSheinRows['items'] as $product) {
-                $isManualLine = !empty($product['is_manual']);
-                $sheinItems[] = [
-                    'quantity' => (int)$product['quantity'],
-                    'total' => (float)$product['line_total_yer'],
-                    'unit_price_yer' => (float)$product['unit_price_yer'],
-                    'unit_price_sar' => (float)$product['unit_price_sar'],
-                    'imported_unit_price_sar' => (float)$product['imported_unit_price_sar'],
-                    'original_unit_price_sar' => (float)($product['original_unit_price_sar'] ?? $product['imported_unit_price_sar']),
-                    'goods_sn' => (string)($product['goods_sn'] ?? ''),
-                    'name' => (string)$product['title'],
-                    'image_url' => $isManualLine ? '' : (string)($product['image_url'] ?? ''),
-                    'color' => (string)($product['color'] ?? ''),
-                    'size' => (string)($product['size'] ?? ''),
-                    'attributes' => (string)($product['attributes'] ?? ''),
-                    'seller_name' => (string)($product['seller_name'] ?? ''),
-                    'short_note' => (string)($product['short_note'] ?? ''),
-                    'product_url' => (string)$product['product_url'],
-                    'is_manual' => $isManualLine,
-                    'submitted_index' => (string)($product['_submitted_index'] ?? ''),
-                ];
-            }
-            if ($validSheinRows['errors']) $errors = array_merge($errors, $validSheinRows['errors']);
-            if ($sheinExchangeRate <= 0 || (int)$savedTotals['item_count'] < 1) {
-                $errors[] = 'تعذر التحقق من سعر الصرف أو محتوى سلة SHEIN.';
-            }
-            $cartImport['items'] = $savedTotals['items'];
-            $cartImport['cart_total_sar'] = $savedTotals['cart_total_sar'];
-            $cartImport['cart_total_yer'] = $savedTotals['cart_total_yer'];
-            $editedAppCurrency = ($_POST['shein_app_checkout_total_edited_currency'] ?? 'sar') === 'yer' ? 'yer' : 'sar';
-            $rawAppTotal = trim((string)($_POST[$editedAppCurrency === 'yer' ? 'shein_app_checkout_total_yer' : 'shein_app_checkout_total_sar'] ?? ''));
-            $manualAppTotal = (($_POST['shein_app_checkout_total_mode'] ?? 'auto') === 'manual' && $rawAppTotal !== '');
-            if ($rawAppTotal !== '') {
-                if (!is_numeric($rawAppTotal) || !is_finite((float)$rawAppTotal) || (float)$rawAppTotal < 0) {
-                    $errors[] = 'إجمالي تطبيق SHEIN يجب أن يكون مبلغًا صحيحًا غير سالب.';
-                }
-            }
-            $appAdjustment = yaman_shein_checkout_total_pair(
-                (float)$savedTotals['cart_total_sar'],
-                (float)$savedTotals['cart_total_yer'],
-                $manualAppTotal ? (float)$rawAppTotal : null,
-                $editedAppCurrency === 'yer' ? 'YER' : 'SAR',
-                $sheinExchangeRate,
-                !$manualAppTotal
-            );
-            $sheinAppTotalSar = $appAdjustment['app_total_sar'];
-            $sheinAppTotalYer = $appAdjustment['app_total_yer'];
-            $sheinAccountDiscountSar = $appAdjustment['account_discount_sar'];
-            $sheinAccountDiscountYer = $appAdjustment['account_discount_yer'];
-            $effectiveSheinTotalYer = $appAdjustment['effective_total_yer'];
-            $items = [[
-                'product_link' => (string)($cartImport['share_url'] ?? ''),
-                'item_count' => (int)$savedTotals['item_count'],
-                'total' => $effectiveSheinTotalYer,
-                'notes' => '',
-            ]];
-            $customer_currency = 'YER';
-        }
+    $firstItem = is_array($items) && isset($items[0]) && is_array($items[0]) ? $items[0] : [];
+    $pDescOrLink = trim((string)($firstItem['product_link'] ?? ''));
+    $pAdditionalLink = trim((string)($firstItem['additional_link'] ?? ''));
+    $rawCountStr = trim((string)($firstItem['item_count'] ?? ''));
+    $rawTotalStr = trim((string)($firstItem['total'] ?? ''));
+
+    if ($pDescOrLink === '') {
+        $errors[] = 'يرجى إدخال وصف المنتج أو الرابط.';
     }
 
-    $portalSheinSummary = $_SESSION['portal_shein_summaries'][$customer_id] ?? null;
-    $usedAuthoritativeSummary = false;
-    $submittedPortalLink = trim((string)($items[0]['product_link'] ?? ''));
-    if (is_array($portalSheinSummary)
-        && $submittedPortalLink !== ''
-        && hash_equals((string)($portalSheinSummary['url'] ?? ''), $submittedPortalLink)
-        && (time() - (int)($portalSheinSummary['created_at'] ?? 0)) <= 3600
-    ) {
-        $items[0]['item_count'] = (int)$portalSheinSummary['item_count'];
-        $items[0]['total'] = (float)$portalSheinSummary['subtotal_yer'];
-        $usedAuthoritativeSummary = true;
-    }
-
-    $clean_items = array_filter($items, function($item) {
-        // Ensure that at least one of product_link or additional_link exists and item_count > 0, and total > 0
-        return ((floatval($item['total'] ?? 0) > 0) || !empty(trim($item['product_link'] ?? '')) || !empty(trim($item['additional_link'] ?? ''))) && (intval($item['item_count'] ?? 0) > 0);
-    });
-    $items = $clean_items;
-
-    if (empty($items)) {
-        $errors[] = 'يرجى إضافة منتج واحد على الأقل (الرابط إلزامي، السعر إلزامي، وإجمالي القطع إلزامي ويجب أن يكون أكبر من صفر).';
+    $itemCountInt = 0;
+    if ($rawCountStr === '' || !preg_match('/^\d+$/', $rawCountStr) || (int)$rawCountStr < 1 || (int)$rawCountStr > 500) {
+        $errors[] = 'إجمالي القطع يجب أن يكون رقماً صحيحاً بين 1 و 500.';
     } else {
-        foreach ($items as $index => $item) {
-            $pLink = trim((string)($item['product_link'] ?? ''));
-            if (empty($pLink) && empty(trim($item['additional_link'] ?? ''))) {
-                 $errors[] = 'المنتج ' . ($index + 1) . ': رابط المنتج أو رابط إضافي إلزامي.';
-            } elseif ($pLink !== '') {
-                $pParts = parse_url($pLink);
-                $pScheme = strtolower((string)($pParts['scheme'] ?? ''));
-                $pHost = strtolower((string)($pParts['host'] ?? ''));
-                $validSheinHost = in_array($pHost, ['onelink.shein.com', 'm.shein.com', 'ar.shein.com', 'shein.com'], true)
-                    || str_ends_with($pHost, '.shein.com');
-                if ($pScheme !== 'https' || !$validSheinHost) {
-                    $errors[] = 'أدخل رابط سلة SHEIN صالحًا (مثل https://onelink.shein.com/...).';
-                }
-            }
-            if (intval($item['item_count'] ?? 0) <= 0 || intval($item['item_count'] ?? 0) > 500) {
-                $errors[] = 'المنتج ' . ($index + 1) . ': إجمالي القطع يجب أن يكون بين 1 و 500.';
-            }
-             if (floatval($item['total'] ?? 0) <= 0) {
-                $errors[] = 'المنتج ' . ($index + 1) . ': الإجمالي إلزامي ويجب أن يكون أكبر من صفر.';
-            }
+        $itemCountInt = (int)$rawCountStr;
+    }
+
+    $itemTotalInt = 0;
+    if ($rawTotalStr === '' || !preg_match('/^\d+$/', $rawTotalStr) || (int)$rawTotalStr <= 0) {
+        $errors[] = 'الإجمالي بالريال اليمني يجب أن يكون رقماً صحيحاً بدون كسور عشرية وأكبر من صفر.';
+    } else {
+        $itemTotalInt = (int)$rawTotalStr;
+    }
+
+    $items = [[
+        'product_link' => $pDescOrLink,
+        'additional_link' => $pAdditionalLink,
+        'item_count' => $itemCountInt,
+        'total' => $itemTotalInt,
+        'notes' => '',
+    ]];
+
+    if ($rawPaidStr !== '') {
+        if (!preg_match('/^\d+$/', $rawPaidStr)) {
+            $errors[] = 'المبلغ المدفوع يجب أن يكون رقماً صحيحاً بدون كسور عشرية.';
+        } else {
+            $paid_amount = (int)$rawPaidStr;
         }
     }
-    
+
     if (!$allow_no_deposit) {
         if (empty($_FILES['payment_proof']['name'])) {
             $errors[] = 'يرجى إرفاق إثبات الدفع.';
         }
-        if ($paid_amount <= 0) {
+        if ($rawPaidStr === '' || $paid_amount <= 0) {
             $errors[] = 'يرجى إدخال المبلغ المدفوع.';
         }
     }
 
-    $subtotal_amount = 0;
-    foreach ($items as $item) {
-        $subtotal_amount += floatval($item['total'] ?? 0);
-    }
+    $subtotal_amount = (float)$itemTotalInt;
     
     $discount_result = getTieredCustomerDiscount($db, $customer_type_id_for_discount, $subtotal_amount, $customer_currency);
     $calculated_automatic_discount_percentage = $discount_result['discount_percentage'];
@@ -321,18 +220,18 @@ $portalTotals = yaman_portal_order_total_and_deposit(
 $total_after_discounts = $portalTotals['final_total'];
 $final_amount = $portalTotals['final_total'];
     
+    $finalCents = (int)round($portalTotals['final_total'] * 100);
+    $paidCents = (int)round($paid_amount * 100);
     if (!$allow_no_deposit) {
         // Exact comparison in integer minor units (no rounding of the total or the 25% minimum).
-        $finalCents = (int)round($portalTotals['final_total'] * 100);
-        $paidCents = (int)round($paid_amount * 100);
         $minimumCentsTimesFour = $finalCents; // paid >= final / 4  <=>  paid * 4 >= final
         if ($paidCents * 4 < $minimumCentsTimesFour) {
             $minimumDisplay = number_format($portalTotals['final_total'] / 4, 2, '.', ',');
             $errors[] = 'المبلغ المدفوع يجب أن يكون على الأقل ربع قيمة الطلب (' . $minimumDisplay . ' ' . $customer_currency . ').';
         }
-        if ($paidCents > $finalCents) {
-            $errors[] = 'المبلغ المدفوع لا يمكن أن يتجاوز قيمة الطلب (' . number_format($portalTotals['final_total'], 2, '.', ',') . ' ' . $customer_currency . ').';
-        }
+    }
+    if ($paidCents > $finalCents) {
+        $errors[] = 'المبلغ المدفوع لا يمكن أن يتجاوز قيمة الطلب (' . number_format($portalTotals['final_total'], 2, '.', ',') . ' ' . $customer_currency . ').';
     }
 
     if (!empty($errors)) {
@@ -342,7 +241,7 @@ $final_amount = $portalTotals['final_total'];
             $db->beginTransaction();
 
             $payment_proof_path = null;
-            if (!$allow_no_deposit && isset($_FILES['payment_proof']) && $_FILES['payment_proof']['error'] === UPLOAD_ERR_OK) {
+            if (isset($_FILES['payment_proof']) && $_FILES['payment_proof']['error'] === UPLOAD_ERR_OK) {
                 $upload_dir = '../uploads/payment_proofs/';
                 if (!is_dir($upload_dir)) {
                     mkdir($upload_dir, 0755, true);
@@ -352,6 +251,7 @@ $final_amount = $portalTotals['final_total'];
                 
                 if (move_uploaded_file($_FILES['payment_proof']['tmp_name'], $upload_dir . $new_filename)) {
                     $payment_proof_path = 'uploads/payment_proofs/' . $new_filename;
+                    $uploadedManualImages[] = $upload_dir . $new_filename;
                 } else {
                     throw new Exception('فشل رفع ملف إثبات الدفع.');
                 }
@@ -361,9 +261,8 @@ $final_amount = $portalTotals['final_total'];
                 INSERT INTO order_approvals (
                     customer_id, customer_name, subtotal_amount, notes, 
                     coupon_code, coupon_discount_amount, paid_amount, payment_proof_path, currency, status,
-                    automatic_discount_percentage, automatic_discount_amount, total_after_discounts, shein_exchange_rate_sar_yer,
-                    shein_app_checkout_total_sar, shein_app_checkout_total_yer, shein_account_discount_sar, shein_account_discount_yer
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)
+                    automatic_discount_percentage, automatic_discount_amount, total_after_discounts
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)
             ");
             $stmt->execute([
                 $customer_id,
@@ -377,65 +276,63 @@ $final_amount = $portalTotals['final_total'];
                 $customer_currency,
                 $calculated_automatic_discount_percentage, 
                 $calculated_automatic_discount_amount, 
-                $total_after_discounts,
-                $isSheinImport ? $sheinExchangeRate : null,
-                $isSheinImport ? $sheinAppTotalSar : null,
-                $isSheinImport ? $sheinAppTotalYer : null,
-                $isSheinImport ? $sheinAccountDiscountSar : null,
-                $isSheinImport ? $sheinAccountDiscountYer : null
+                $total_after_discounts
             ]);
-            $approval_id = $db->lastInsertId();
+            $approval_id = (int)$db->lastInsertId();
+            if ($approval_id <= 0) {
+                throw new Exception('تعذر حفظ طلب الموافقة في قاعدة البيانات.');
+            }
 
-            if ($isSheinImport) {
-                $item_stmt = $db->prepare("
-                    INSERT INTO order_approval_items (
-                        approval_id, product_link, additional_link, shein_sku, shein_product_name,
-                        shein_image_url, shein_color, shein_size, shein_details, shein_store_name, shein_short_note,
-                        unit_price_sar, shein_imported_unit_price_sar, shein_original_unit_price_sar, unit_price_yer, item_count, total, notes, is_manual_line
-                    ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?)
-                ");
-                foreach ($sheinItems as $item) {
-                    if ($item['is_manual']) {
-                        $uploadedImage = yaman_upload_entry_at($_FILES['item_images'] ?? [], $item['submitted_index']);
-                        if ($uploadedImage) {
-                            $item['image_url'] = yaman_store_order_upload($uploadedImage, (int)$approval_id, (int)$customer_id, $db, 0, true) ?? '';
-                            if ($item['image_url'] !== '') $uploadedManualImages[] = yaman_order_upload_absolute_path($item['image_url']);
-                        }
-                    }
-                    $item_stmt->execute([
-                        $approval_id,
-                        $item['product_url'],
-                        $item['goods_sn'],
-                        mb_substr($item['name'], 0, 255, 'UTF-8'),
-                        $item['image_url'] !== '' ? $item['image_url'] : null,
-                        $item['color'] !== '' ? mb_substr($item['color'], 0, 255, 'UTF-8') : null,
-                        $item['size'] !== '' ? mb_substr($item['size'], 0, 255, 'UTF-8') : null,
-                        $item['attributes'] !== '' ? mb_substr($item['attributes'], 0, 500, 'UTF-8') : null,
-                        $item['seller_name'] !== '' ? mb_substr($item['seller_name'], 0, 255, 'UTF-8') : null,
-                        $item['short_note'] !== '' ? mb_substr($item['short_note'], 0, 255, 'UTF-8') : null,
-                        $item['unit_price_sar'],
-                        $item['imported_unit_price_sar'],
-                        $item['original_unit_price_sar'],
-                        $item['unit_price_yer'],
-                        $item['quantity'],
-                        $item['total'],
-                        $item['is_manual'] ? 1 : 0,
-                    ]);
+            $item_stmt = $db->prepare("
+                INSERT INTO order_approval_items (approval_id, product_link, additional_link, item_count, total, notes)
+                VALUES (?, ?, ?, ?, ?, ?)
+            ");
+            foreach ($items as $item) {
+                $item_stmt->execute([
+                    $approval_id,
+                    trim($item['product_link'] ?? ''),
+                    trim($item['additional_link'] ?? ''),
+                    intval($item['item_count'] ?? 0),
+                    floatval($item['total'] ?? 0),
+                    trim($item['notes'] ?? '')
+                ]);
+            }
+
+            if (isset($_FILES['order_approval_images']) && is_array($_FILES['order_approval_images']['name'])) {
+                $uploaded_image_count = count(array_filter($_FILES['order_approval_images']['name']));
+                if ($uploaded_image_count > 50) {
+                    throw new Exception('يمكن رفع 50 صورة كحد أقصى.');
                 }
-            } else {
-                $item_stmt = $db->prepare("
-                    INSERT INTO order_approval_items (approval_id, product_link, additional_link, item_count, total, notes)
+                $upload_dir_approval_images = '../uploads/order_approval_images/';
+                if (!is_dir($upload_dir_approval_images)) {
+                    mkdir($upload_dir_approval_images, 0755, true);
+                }
+                $image_insert_stmt = $db->prepare("
+                    INSERT INTO order_approvals_images (approval_id, image_path, image_name, image_type, image_size, display_order) 
                     VALUES (?, ?, ?, ?, ?, ?)
                 ");
-                foreach ($items as $item) {
-                    $item_stmt->execute([
-                        $approval_id,
-                        trim($item['product_link'] ?? ''),
-                        trim($item['additional_link'] ?? ''),
-                        intval($item['item_count'] ?? 0),
-                        floatval($item['total'] ?? 0),
-                        trim($item['notes'] ?? '')
-                    ]);
+                foreach ($_FILES['order_approval_images']['name'] as $key => $filename) {
+                    if ($_FILES['order_approval_images']['error'][$key] === UPLOAD_ERR_OK) {
+                        $file_tmp = $_FILES['order_approval_images']['tmp_name'][$key];
+                        $file_type = $_FILES['order_approval_images']['type'][$key];
+                        $file_size = $_FILES['order_approval_images']['size'][$key];
+                        $file_ext = pathinfo($filename, PATHINFO_EXTENSION);
+                        $new_filename = 'approval_' . $approval_id . '_' . $customer_id . '_' . time() . '_' . $key . '.' . $file_ext;
+                        $dest = $upload_dir_approval_images . $new_filename;
+                        if (move_uploaded_file($file_tmp, $dest)) {
+                            $uploadedManualImages[] = $dest;
+                            $image_insert_stmt->execute([
+                                $approval_id,
+                                'uploads/order_approval_images/' . $new_filename,
+                                $filename,
+                                $file_type,
+                                $file_size,
+                                $key
+                            ]);
+                        } else {
+                            throw new Exception('فشل رفع إحدى الصور التوضيحية.');
+                        }
+                    }
                 }
             }
 
@@ -448,8 +345,7 @@ $final_amount = $portalTotals['final_total'];
             $notif_stmt->execute([$customer_id, $approval_id, $notification_message]);
 
             $db->commit();
-            unset($_SESSION['portal_shein_summaries'][$customer_id]);
-            if ($cartImportToken !== '') unset($_SESSION['shein_cart_imports'][$cartImportToken]);
+            $uploadedManualImages = [];
             
             // ========================================================
             // جلب البيانات الإضافية للقالب الذكي للواتساب
@@ -561,7 +457,6 @@ $final_amount = $portalTotals['final_total'];
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
-    <link rel="stylesheet" href="../assets/css/shein-cart-cards.css">
     <style>
         body { font-family: 'Cairo', sans-serif; }
         .coupon-input-success { border-color: #10B981; }
@@ -591,21 +486,6 @@ $oldPortalProductLink = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST[
 $oldPortalAdditionalLink = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['items'][0]['additional_link'] ?? '') : '';
 $oldPortalItemCount = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['items'][0]['item_count'] ?? '') : '';
 $oldPortalItemTotal = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['items'][0]['total'] ?? '') : '';
-// After a validation reload, restore the fetched SHEIN summary (still held in session) so the form keeps its fetched state.
-$restoredPortalSummary = null;
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $sumSess = $_SESSION['portal_shein_summaries'][$customer_id] ?? null;
-    $postedSumLink = trim((string)($_POST['items'][0]['product_link'] ?? ''));
-    if (is_array($sumSess) && $postedSumLink !== ''
-        && hash_equals((string)($sumSess['url'] ?? ''), $postedSumLink)
-        && (time() - (int)($sumSess['created_at'] ?? 0)) <= 3600) {
-        $restoredPortalSummary = [
-            'url' => (string)$sumSess['url'],
-            'item_count' => (int)$sumSess['item_count'],
-            'order_total_yer' => (float)$sumSess['order_total_yer'],
-        ];
-    }
-}
 $oldPortalCoupon = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['coupon_code'] ?? '') : '';
 $oldPortalPaid = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['paid_amount'] ?? '') : '';
 $oldPortalNotes = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['notes'] ?? '') : '';
@@ -620,64 +500,55 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && trim($oldPortalCoupon) !== '') {
     }
 }
 ?>
-            <form method="POST" enctype="multipart/form-data" class="p-6 sm:p-8 space-y-8">
+            <form method="POST" id="portalOrderForm" enctype="multipart/form-data" class="p-6 sm:p-8 space-y-8" novalidate>
                 <?php echo yaman_csrf_field(); ?>
+                <div id="portalFormErrorBanner" class="hidden rounded-lg border border-red-300 bg-red-50 p-4 text-sm font-bold text-red-800" role="alert"></div>
                 <!-- Hidden inputs -->
                 <input type="hidden" name="automatic_discount_amount" id="automaticDiscountAmountHidden" value="0">
                 <input type="hidden" name="automatic_discount_percentage" id="automaticDiscountPercentageHidden" value="0">
                 <input type="hidden" name="coupon_discount_amount" id="couponDiscountAmountHidden" value="0">
                 
                 <!-- Order Items Section -->
-                <div class="p-6 border border-gray-200 rounded-lg">
+                <div class="p-6 border border-gray-200 rounded-lg space-y-5">
                     <h3 class="text-lg font-bold text-gray-800 mb-4"><i class="fas fa-shopping-basket mr-2 text-blue-500"></i>تفاصيل الطلب</h3>
                     <div id="itemsContainer">
                         <div id="portalManualFields" class="space-y-4 item-row">
                             <div>
-                                <label class="block text-sm font-medium text-gray-700 mb-1">رابط سلة SHEIN *</label>
-                                <div class="flex gap-2">
-                                    <input type="url" id="portalProductLink" name="items[0][product_link]" value="<?php echo htmlspecialchars($oldPortalProductLink, ENT_QUOTES, 'UTF-8'); ?>" class="flex-1 p-2 border border-gray-300 rounded-md" placeholder="https://onelink.shein.com/..." required dir="ltr">
-                                    <button type="button" id="fetchPortalSheinBtn" class="shrink-0 rounded-lg bg-purple-600 px-4 py-2 text-sm font-semibold text-white hover:bg-purple-700 transition">جلب السلة</button>
-                                </div>
-                                <div id="portalSheinErrorBar" class="hidden mt-2 rounded-lg bg-red-100 border border-red-300 p-3 text-sm font-semibold text-red-800" role="alert"></div>
-                                <div id="portalSheinUnconfirmedWarning" class="hidden mt-2 rounded-lg bg-amber-100 border border-amber-300 p-3 text-sm font-semibold text-amber-900" role="status">
-                                    تنبيه: لم يتم تأكيد الإجمالي من السلة؛ يمكنك متابعة الإرسال بالرابط مع إدخال القيم يدوياً أو إعادة الجلب.
-                                </div>
-                                <div id="portalSheinSummary" class="hidden mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-sm">
-                                    <div class="flex items-center justify-between rounded-lg bg-white px-3 py-2">
-                                        <span class="font-semibold text-gray-600">عدد القطع</span>
-                                        <strong id="portalSummaryPieces" class="text-base font-bold text-gray-900">0</strong>
-                                    </div>
-                                    <div class="flex items-center justify-between rounded-lg bg-white px-3 py-2">
-                                        <span class="font-semibold text-gray-600">إجمالي الطلب (YER)</span>
-                                        <strong id="portalSummaryTotalYer" class="text-base font-bold text-indigo-700" dir="ltr">0</strong>
-                                    </div>
-                                </div>
+                                <label for="portalProductLink" class="block text-sm font-medium text-gray-700 mb-1">وصف المنتج أو الرابط *</label>
+                                <input type="text" id="portalProductLink" name="items[0][product_link]" value="<?php echo htmlspecialchars($oldPortalProductLink, ENT_QUOTES, 'UTF-8'); ?>" class="w-full p-2 border border-gray-300 rounded-md" placeholder="أدخل وصف المنتج أو رابط المنتج" required>
                             </div>
                             
                             <div>
-                                <label class="block text-sm font-medium text-gray-700 mb-1">رابط إضافي للمنتج (اختياري)</label>
-                                <input type="text" name="items[0][additional_link]" value="<?php echo htmlspecialchars($oldPortalAdditionalLink, ENT_QUOTES, 'UTF-8'); ?>" class="w-full p-2 border border-gray-300 rounded-md" placeholder="رابط آخر للمنتج">
+                                <label for="portalAdditionalLink" class="block text-sm font-medium text-gray-700 mb-1">رابط إضافي (اختياري)</label>
+                                <input type="text" id="portalAdditionalLink" name="items[0][additional_link]" value="<?php echo htmlspecialchars($oldPortalAdditionalLink, ENT_QUOTES, 'UTF-8'); ?>" class="w-full p-2 border border-gray-300 rounded-md" placeholder="رابط آخر للمنتج">
                             </div>
 
                             <div class="manual-order-item grid grid-cols-1 sm:grid-cols-2 gap-4 rounded-lg border border-gray-200 p-3">
                                 <div>
-                                    <label class="block text-sm font-medium text-gray-700 mb-1">إجمالي القطع *</label>
+                                    <label for="portalItemCount" class="block text-sm font-medium text-gray-700 mb-1">إجمالي القطع *</label>
                                     <div class="flex items-center gap-2">
                                         <button type="button" data-quantity-step="-1" class="rounded border px-3 py-2" aria-label="تقليل الكمية">−</button>
-                                        <input type="number" name="items[0][item_count]" value="<?php echo htmlspecialchars($oldPortalItemCount, ENT_QUOTES, 'UTF-8'); ?>" min="1" max="500" class="w-full p-2 border border-gray-300 rounded-md item-quantity text-center" oninput="updateTotals()" required>
+                                        <input type="number" id="portalItemCount" name="items[0][item_count]" value="<?php echo htmlspecialchars($oldPortalItemCount, ENT_QUOTES, 'UTF-8'); ?>" min="1" max="500" step="1" inputmode="numeric" class="w-full p-2 border border-gray-300 rounded-md item-quantity text-center" oninput="updateTotals()" required>
                                         <button type="button" data-quantity-step="1" class="rounded border px-3 py-2" aria-label="زيادة الكمية">+</button>
                                     </div>
                                     <p class="mt-1 text-xs text-gray-500">سعر القطعة المحسوب: <span data-unit-price-preview>0.00</span> <?php echo htmlspecialchars($customer_currency); ?></p>
                                 </div>
                                 <div>
-                                    <label class="block text-sm font-medium text-gray-700 mb-1">الإجمالي <?php echo htmlspecialchars($customer_currency); ?> *</label>
-                                    <input type="number" name="items[0][total]" value="<?php echo htmlspecialchars($oldPortalItemTotal, ENT_QUOTES, 'UTF-8'); ?>" min="0" step="0.01" class="w-full p-2 border border-gray-300 rounded-md item-total-input" oninput="updateTotals()" required>
+                                    <label for="portalItemTotal" class="block text-sm font-medium text-gray-700 mb-1">الإجمالي (<?php echo htmlspecialchars($customer_currency); ?>) *</label>
+                                    <input type="number" id="portalItemTotal" name="items[0][total]" value="<?php echo htmlspecialchars($oldPortalItemTotal, ENT_QUOTES, 'UTF-8'); ?>" min="1" step="1" inputmode="numeric" class="w-full p-2 border border-gray-300 rounded-md item-total-input" oninput="updateTotals()" required>
+                                    <p class="mt-1 text-xs text-gray-500">أدخل المبلغ بالريال اليمني بأرقام صحيحة فقط (بدون كسور عشرية).</p>
                                 </div>
                             </div>
                         </div>
                     </div>
-                    
-                    <!-- تم حذف زر "إضافة منتج آخر" هنا -->
+
+                    <div class="pt-4 border-t border-gray-200">
+                        <label for="order_approval_images" class="block text-sm font-medium text-gray-700 mb-1"><i class="fas fa-images mr-2 text-indigo-500"></i>صور توضيحية للطلب (اختياري)</label>
+                        <p class="text-xs text-gray-500 mb-2">يمكنك رفع عدة صور توضيحية للمنتج أو الطلب.</p>
+                        <input type="file" id="order_approval_images" name="order_approval_images[]" multiple accept="image/*" data-max-files="50" class="w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100" onchange="previewImages(this)">
+                        <div id="imagePreviewContainer" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4 mt-4 hidden"></div>
+                    </div>
+                </div>
 
                 <!-- Financial & Notes Section -->
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
@@ -696,27 +567,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && trim($oldPortalCoupon) !== '') {
                                 <p id="couponMessage" class="mt-1 text-sm text-gray-600"></p>
                             </div>
 
-                            <?php if (!$allow_no_deposit): ?>
-                                <div>
-                                    <label for="paid_amount" class="block text-sm font-medium text-gray-700 mb-1">المبلغ المدفوع *</label>
-                                    <input type="number" id="paid_amount" name="paid_amount" value="<?php echo htmlspecialchars($oldPortalPaid, ENT_QUOTES, 'UTF-8'); ?>" min="0" step="0.01" class="w-full p-2 border border-gray-300 rounded-md" required oninput="updateTotals()">
-                                    <p class="text-xs text-gray-500 mt-1">يجب أن يكون ربع الإجمالي على الأقل: <strong id="requiredPayment">0</strong> <?php echo htmlspecialchars($customer_currency); ?></p>
-                                    <p class="text-xs text-red-500 mt-1">سعر الصرف الحالي: 1 SAR = <?php echo number_format($exchange_rate_sar_yer_for_ui, 2, '.', ','); ?> YER.</p>
-                                </div>
-
-                                <div>
-                                    <label for="payment_proof" class="block text-sm font-medium text-gray-700 mb-1">إرفاق إثبات الدفع *</label>
-                                    <input type="file" id="payment_proof" name="payment_proof" class="w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100" required onchange="previewPaymentProof(this)">
-                                    <div id="paymentProofPreview" class="mt-4 hidden"></div>
-                <?php if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($error_message)): ?>
-                <p class="mt-2 text-sm font-semibold text-amber-700">يرجى إعادة إرفاق إثبات الدفع فقط؛ بقية البيانات محفوظة كما هي.</p>
-                <?php endif; ?>
-                                </div>
-                            <?php else: ?>
-                                <div class="p-4 bg-green-50 text-green-700 border border-green-200 rounded-lg">
-                                    <i class="fas fa-check-circle mr-2"></i> مسموح لك برفع الطلب بدون دفع مسبق (عربون).
+                            <?php if ($allow_no_deposit): ?>
+                                <div class="p-3 bg-green-50 text-green-700 border border-green-200 rounded-lg text-sm">
+                                    <i class="fas fa-check-circle ml-1"></i> مسموح لك برفع الطلب بدون دفع مسبق (عربون)؛ يمكنك ترك المبلغ المدفوع 0 وإثبات الدفع اختياري.
                                 </div>
                             <?php endif; ?>
+
+                            <div>
+                                <label for="paid_amount" class="block text-sm font-medium text-gray-700 mb-1">المبلغ المدفوع <?php echo $allow_no_deposit ? '(اختياري)' : '*'; ?></label>
+                                <input type="number" id="paid_amount" name="paid_amount" value="<?php echo htmlspecialchars($oldPortalPaid !== '' ? $oldPortalPaid : ($allow_no_deposit ? '0' : ''), ENT_QUOTES, 'UTF-8'); ?>" min="0" step="1" inputmode="numeric" class="w-full p-2 border border-gray-300 rounded-md" <?php echo $allow_no_deposit ? '' : 'required'; ?> oninput="updateTotals()">
+                                <?php if (!$allow_no_deposit): ?>
+                                    <p class="text-xs text-gray-500 mt-1">يجب أن يكون ربع الإجمالي على الأقل (أرقام صحيحة فقط): <strong id="requiredPayment">0</strong> <?php echo htmlspecialchars($customer_currency); ?></p>
+                                <?php else: ?>
+                                    <p class="text-xs text-gray-500 mt-1">لا يوجد حد أدنى للمبلغ المدفوع (أرقام صحيحة فقط، ويمكن تركه 0).</p>
+                                <?php endif; ?>
+                            </div>
+
+                            <div>
+                                <label for="payment_proof" class="block text-sm font-medium text-gray-700 mb-1">إثبات الدفع <?php echo $allow_no_deposit ? '(اختياري)' : '*'; ?></label>
+                                <input type="file" id="payment_proof" name="payment_proof" class="w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100" <?php echo $allow_no_deposit ? '' : 'required'; ?> onchange="previewPaymentProof(this)">
+                                <div id="paymentProofPreview" class="mt-4 hidden"></div>
+                                <?php if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($error_message)): ?>
+                                <p class="mt-2 text-sm font-semibold text-amber-700">يرجى إعادة إرفاق إثبات الدفع فقط؛ بقية البيانات محفوظة كما هي.</p>
+                                <?php endif; ?>
+                            </div>
 
                             <div>
                                 <label for="notes" class="block text-sm font-medium text-gray-700 mb-1">ملاحظات إضافية</label>
@@ -769,6 +643,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && trim($oldPortalCoupon) !== '') {
                                         <span>المتبقي</span>
                                         <span class="whitespace-nowrap" dir="ltr"><span id="remainingDisplay">0</span> <?php echo htmlspecialchars($customer_currency); ?></span>
                                     </div>
+                                    <p class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-2.5">
+                                        ملاحظة: المبلغ بالريال السعودي يُضرب في 140 للتحويل إلى الريال اليمني<?php echo $exchange_rate_sar_yer_for_ui > 0 ? ' (سعر الصرف الحالي: 1 SAR = ' . number_format($exchange_rate_sar_yer_for_ui, 2, '.', ',') . ' YER)' : ''; ?>.
+                                    </p>
                                     <div id="portalFormValidityError" class="hidden rounded-lg border border-red-300 bg-red-50 p-2.5 text-xs font-semibold text-red-700" role="alert"></div>
                                 </div>
                             </div>
@@ -907,31 +784,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && trim($oldPortalCoupon) !== '') {
         const totalEl = document.querySelector('.item-total-input');
         const paidEl = document.getElementById('paid_amount');
         const validityErrEl = document.getElementById('portalFormValidityError');
-        const submitBtn = document.getElementById('submitOrderBtn');
 
-        const rawQty = qtyEl && qtyEl.value.trim() !== '' ? Number(qtyEl.value) : 1;
-        const rawTotal = totalEl && totalEl.value.trim() !== '' ? Number(totalEl.value) : 0;
-        const rawPaid = paidEl && paidEl.value.trim() !== '' ? Number(paidEl.value) : 0;
+        const qtyStr = qtyEl ? qtyEl.value.trim() : '';
+        const totalStr = totalEl ? totalEl.value.trim() : '';
+        const paidStr = paidEl ? paidEl.value.trim() : '';
+        const rawQty = qtyStr !== '' ? Number(qtyStr) : 1;
+        const rawTotal = totalStr !== '' ? Number(totalStr) : 0;
+        const rawPaid = paidStr !== '' ? Number(paidStr) : 0;
         let invalidMsg = '';
-        let paidMissing = false;
-        if (qtyEl && qtyEl.value.trim() !== '' && (!Number.isFinite(rawQty) || rawQty < 1 || rawQty > 500 || Math.floor(rawQty) !== rawQty)) {
-            invalidMsg = 'عدد القطع يجب أن يكون رقماً صحيحاً بين 1 و 500.';
-        } else if (totalEl && totalEl.value.trim() !== '' && (!Number.isFinite(rawTotal) || rawTotal < 0)) {
-            invalidMsg = 'الإجمالي لا يمكن أن يكون سالباً.';
-        } else if (paidEl && paidEl.value.trim() === '') {
-            paidMissing = true;
-        } else if (paidEl && (!Number.isFinite(rawPaid) || rawPaid < 0)) {
-            invalidMsg = 'المبلغ المدفوع لا يمكن أن يكون سالباً.';
+        if (qtyStr !== '' && (!/^\d+$/.test(qtyStr) || rawQty < 1 || rawQty > 500)) {
+            invalidMsg = 'إجمالي القطع يجب أن يكون رقماً صحيحاً بين 1 و 500.';
+        } else if (totalStr !== '' && (!/^\d+$/.test(totalStr) || rawTotal <= 0)) {
+            invalidMsg = 'الإجمالي يجب أن يكون رقماً صحيحاً بدون كسور عشرية وأكبر من صفر.';
+        } else if (paidStr !== '' && !/^\d+$/.test(paidStr)) {
+            invalidMsg = 'المبلغ المدفوع يجب أن يكون رقماً صحيحاً بدون كسور عشرية.';
         }
 
         if (invalidMsg) {
             if (validityErrEl) {
                 validityErrEl.textContent = invalidMsg;
                 validityErrEl.classList.remove('hidden');
-            }
-            if (submitBtn) {
-                submitBtn.disabled = true;
-                submitBtn.classList.add('opacity-60', 'cursor-not-allowed');
             }
             document.getElementById('subtotalDisplay').textContent = '0.00';
             document.getElementById('automaticDiscountDisplay').textContent = '0.00';
@@ -943,15 +815,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && trim($oldPortalCoupon) !== '') {
             return;
         }
 
-        // Empty paid amount only disables submit; the summary keeps its computed totals.
         if (validityErrEl) {
             validityErrEl.textContent = '';
             validityErrEl.classList.add('hidden');
-        }
-        if (submitBtn) {
-            submitBtn.disabled = paidMissing;
-            submitBtn.classList.toggle('opacity-60', paidMissing);
-            submitBtn.classList.toggle('cursor-not-allowed', paidMissing);
         }
 
         let subtotal = 0;
@@ -1011,26 +877,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && trim($oldPortalCoupon) !== '') {
         
         let paidVal = 0;
         let requiredPayment = 0;
-
-        if (!allowNoDeposit) {
-            const paidAmountInput = document.getElementById('paid_amount');
-            if (paidAmountInput) {
-                paidVal = parseFloat(paidAmountInput.value) || 0;
+        const paidAmountInput = document.getElementById('paid_amount');
+        if (paidAmountInput) {
+            paidVal = Math.max(0, parseInt(paidAmountInput.value, 10) || 0);
+            if (!allowNoDeposit) {
                 requiredPayment = window.yamanCalculateMinimumDeposit(finalAmount);
-                
                 if (paidVal < requiredPayment && paidVal > 0) {
                     paidAmountInput.classList.remove('border-gray-300', 'border-green-500');
-                    paidAmountInput.classList.add('border-red-500'); 
+                    paidAmountInput.classList.add('border-red-500');
                 } else if (paidVal >= requiredPayment && paidVal > 0) {
                     paidAmountInput.classList.remove('border-gray-300', 'border-red-500');
-                    paidAmountInput.classList.add('border-green-500'); 
+                    paidAmountInput.classList.add('border-green-500');
                 } else {
-                     paidAmountInput.classList.remove('border-red-500', 'border-green-500');
-                     paidAmountInput.classList.add('border-gray-300'); 
+                    paidAmountInput.classList.remove('border-red-500', 'border-green-500');
+                    paidAmountInput.classList.add('border-gray-300');
                 }
-                
                 const reqEl = document.getElementById('requiredPayment');
-                if(reqEl) reqEl.textContent = fmt(requiredPayment);
+                if (reqEl) reqEl.textContent = fmt(requiredPayment);
             }
         }
 
@@ -1095,16 +958,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && trim($oldPortalCoupon) !== '') {
         
         updateTotals(); 
 
-        const orderForm = document.querySelector('form[method="POST"]');
+        const orderForm = document.getElementById('portalOrderForm');
         if (orderForm) {
-            orderForm.addEventListener('submit', function() {
-                const submitBtn = document.getElementById('submitOrderBtn');
-                if (submitBtn) {
-                    submitBtn.disabled = true;
-                    submitBtn.classList.add('opacity-60', 'cursor-not-allowed');
-                    submitBtn.innerHTML = '<i class="fas fa-spinner fa-spin ml-2"></i> جاري رفع الصور وإرسال الطلب...';
-                }
-            });
+            // Submit validation is handled in the unified handler below.
         }
 
         if (orderSuccessData && orderSuccessData.success) {
@@ -1190,150 +1046,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && trim($oldPortalCoupon) !== '') {
     }
 
     document.addEventListener('DOMContentLoaded', () => {
-        const portalLink = document.getElementById('portalProductLink');
-        const fetchBtn = document.getElementById('fetchPortalSheinBtn');
-        const errorBar = document.getElementById('portalSheinErrorBar');
-        const unconfirmedWarn = document.getElementById('portalSheinUnconfirmedWarning');
-        const summaryBox = document.getElementById('portalSheinSummary');
-        const summaryPieces = document.getElementById('portalSummaryPieces');
-        const summaryTotalYer = document.getElementById('portalSummaryTotalYer');
-        const qtyInput = document.querySelector('input[name="items[0][item_count]"]');
-        const totalInput = document.querySelector('input[name="items[0][total]"]');
-        const formEl = portalLink?.closest('form');
-        const portalToken = <?php echo json_encode($token, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
-        const csrfToken = <?php echo json_encode(yaman_csrf_token(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
-
-        let sheinFetchState = 'idle'; // idle | loading | fetched | failed
-        let fetchedUrl = '';
-        let autoFetchTimer = null;
-
-        function isSheinUrl(val) {
-            try {
-                const u = new URL(String(val || '').trim());
-                const host = u.hostname.toLowerCase();
-                return u.protocol === 'https:' && (host === 'shein.com' || host.endsWith('.shein.com'));
-            } catch (_) {
-                return false;
-            }
-        }
-
-        function showSheinError(msg) {
-            if (!errorBar) return;
-            if (!msg) {
-                errorBar.textContent = '';
-                errorBar.classList.add('hidden');
-            } else {
-                errorBar.textContent = msg;
-                errorBar.classList.remove('hidden');
-            }
-        }
-
-        function clearFetchedSummary() {
-            sheinFetchState = 'idle';
-            fetchedUrl = '';
-            summaryBox?.classList.add('hidden');
-            unconfirmedWarn?.classList.add('hidden');
-            showSheinError('');
-        }
-
-        async function runPortalSheinFetch() {
-            const url = (portalLink?.value || '').trim();
-            if (!isSheinUrl(url)) {
-                showSheinError('أدخل رابط سلة SHEIN صالحًا (مثل https://onelink.shein.com/...).');
-                summaryBox?.classList.add('hidden');
-                sheinFetchState = 'failed';
-                unconfirmedWarn?.classList.remove('hidden');
-                return;
-            }
-            if (!fetchBtn) return;
-            sheinFetchState = 'loading';
-            fetchBtn.disabled = true;
-            fetchBtn.textContent = 'جاري الجلب…';
-            showSheinError('');
-            unconfirmedWarn?.classList.add('hidden');
-            try {
-                const resp = await fetch('ajax_shein_summary.php?token=' + encodeURIComponent(portalToken), {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
-                    body: JSON.stringify({ url, portal_token: portalToken })
-                });
-                const data = await resp.json();
-                if (!resp.ok || !data.success) {
-                    throw new Error(data.message || 'تعذر جلب بيانات السلة');
-                }
-                fetchedUrl = url;
-                sheinFetchState = 'fetched';
-                if (summaryPieces) summaryPieces.textContent = String(data.item_count);
-                if (summaryTotalYer) summaryTotalYer.textContent = fmt(data.order_total_yer);
-                summaryBox?.classList.remove('hidden');
-                if (qtyInput) qtyInput.value = String(data.item_count);
-                if (totalInput) totalInput.value = Number(data.order_total_yer || 0).toFixed(2);
-                qtyInput?.dispatchEvent(new Event('input', { bubbles: true }));
-                if (typeof updateTotals === 'function') updateTotals();
-            } catch (err) {
-                sheinFetchState = 'failed';
-                fetchedUrl = '';
-                summaryBox?.classList.add('hidden');
-                showSheinError(err.message || 'تعذر جلب بيانات السلة');
-                unconfirmedWarn?.classList.remove('hidden');
-            } finally {
-                fetchBtn.disabled = false;
-                fetchBtn.textContent = 'جلب السلة';
-            }
-        }
-
-        fetchBtn?.addEventListener('click', runPortalSheinFetch);
-
-        const fieldLabels = {
-            'items[0][product_link]': 'رابط سلة SHEIN',
-            'items[0][item_count]': 'إجمالي القطع',
-            'items[0][total]': 'الإجمالي',
-            'paid_amount': 'المبلغ المدفوع',
-            'payment_proof': 'إثبات الدفع',
-        };
-        const fieldCustomMessages = {
-            'items[0][product_link]': {
-                missing: 'يرجى إدخال رابط سلة SHEIN.',
-                typeMismatch: 'أدخل رابط سلة SHEIN صالحًا (مثل https://onelink.shein.com/...).'
-            },
-            'items[0][item_count]': {
-                over: 'الحد الأقصى لعدد القطع هو 500 قطعة.'
-            },
-            'payment_proof': {
-                missing: 'يرجى إرفاق ملف إيصال الدفع.'
-            }
-        };
-
-        function getFieldLabel(el) {
-            if (!el) return 'هذا الحقل';
-            if (el.name && fieldLabels[el.name]) return fieldLabels[el.name];
-            if (el.id && fieldLabels[el.id]) return fieldLabels[el.id];
-            const container = el.closest('div');
-            const labelEl = container ? container.querySelector('label') : null;
-            return labelEl ? labelEl.textContent.replace('*', '').trim() : 'هذا الحقل';
-        }
-
-        function applyArabicValidity(el) {
-            if (!el || typeof el.setCustomValidity !== 'function') return;
-            el.setCustomValidity('');
-            const label = getFieldLabel(el);
-            const msgs = (el.name && fieldCustomMessages[el.name]) || (el.id && fieldCustomMessages[el.id]) || {};
-            if (el.validity.valueMissing) {
-                if (el.tagName === 'SELECT') {
-                    el.setCustomValidity(msgs.missing || 'يرجى اختيار عنصر من القائمة.');
-                } else {
-                    el.setCustomValidity(msgs.missing || `يرجى ملء حقل ${label}.`);
-                }
-            } else if (el.validity.typeMismatch) {
-                el.setCustomValidity(msgs.typeMismatch || `يرجى إدخال قيمة صالحة في حقل ${label}.`);
-            } else if (el.validity.rangeUnderflow) {
-                el.setCustomValidity(msgs.under || `قيمة ${label} يجب أن تكون أكبر من أو تساوي ${el.min}.`);
-            } else if (el.validity.rangeOverflow) {
-                el.setCustomValidity(msgs.over || `قيمة ${label} يجب أن تكون أقل من أو تساوي ${el.max}.`);
-            } else if (el.validity.badInput || el.validity.stepMismatch || el.validity.patternMismatch || el.validity.tooShort || el.validity.tooLong) {
-                el.setCustomValidity(`يرجى إدخال قيمة صالحة في حقل ${label}.`);
-            }
-        }
+        const formEl = document.getElementById('portalOrderForm');
+        const bannerEl = document.getElementById('portalFormErrorBanner');
+        const descInput = document.getElementById('portalProductLink');
+        const qtyInput = document.getElementById('portalItemCount');
+        const totalInput = document.getElementById('portalItemTotal');
+        const paidInput = document.getElementById('paid_amount');
+        const proofInput = document.getElementById('payment_proof');
 
         function setFieldInlineError(el, msg) {
             if (!el) return;
@@ -1358,69 +1077,96 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && trim($oldPortalCoupon) !== '') {
             }
         }
 
-        if (portalLink) {
-            portalLink.addEventListener('input', () => {
-                portalLink.setCustomValidity('');
-                setFieldInlineError(portalLink, '');
-                const current = portalLink.value.trim();
-                if (current !== fetchedUrl) {
-                    clearFetchedSummary();
-                }
-                clearTimeout(autoFetchTimer);
-                if (isSheinUrl(current) && current !== fetchedUrl) {
-                    autoFetchTimer = setTimeout(runPortalSheinFetch, 600);
-                }
-            });
+        function clearAllErrors() {
+            [descInput, qtyInput, totalInput, paidInput, proofInput].forEach(el => setFieldInlineError(el, ''));
+            if (bannerEl) {
+                bannerEl.textContent = '';
+                bannerEl.classList.add('hidden');
+            }
+            const validityErrEl = document.getElementById('portalFormValidityError');
+            if (validityErrEl) {
+                validityErrEl.textContent = '';
+                validityErrEl.classList.add('hidden');
+            }
         }
 
         formEl?.querySelectorAll('input, select, textarea').forEach(el => {
             if (el.type === 'hidden') return;
-            const clearFieldError = () => {
-                el.setCustomValidity('');
+            const onEdit = () => {
                 setFieldInlineError(el, '');
-                const validityErrEl = document.getElementById('portalFormValidityError');
-                if (validityErrEl && !formEl.querySelector(':invalid')) {
-                    validityErrEl.textContent = '';
-                    validityErrEl.classList.add('hidden');
-                }
+                if (bannerEl) bannerEl.classList.add('hidden');
             };
-            el.addEventListener('input', clearFieldError);
-            el.addEventListener('change', clearFieldError);
+            el.addEventListener('input', onEdit);
+            el.addEventListener('change', onEdit);
         });
 
-        formEl?.addEventListener('invalid', e => {
-            const el = e.target;
-            applyArabicValidity(el);
-            const msg = el.validationMessage || 'يرجى التحقق من الحقول المطلوبة.';
-            setFieldInlineError(el, msg);
-            const firstInvalid = formEl.querySelector(':invalid');
-            if (el === firstInvalid) {
+        formEl?.addEventListener('submit', e => {
+            clearAllErrors();
+            const failures = [];
+
+            const descVal = (descInput?.value || '').trim();
+            if (!descVal) {
+                failures.push({ el: descInput, msg: 'يرجى إدخال وصف المنتج أو الرابط.' });
+            }
+
+            const qtyStr = (qtyInput?.value || '').trim();
+            const qtyNum = Number(qtyStr);
+            if (!qtyStr || !/^\d+$/.test(qtyStr) || qtyNum < 1 || qtyNum > 500) {
+                failures.push({ el: qtyInput, msg: 'إجمالي القطع يجب أن يكون رقماً صحيحاً بين 1 و 500.' });
+            }
+
+            const totalStr = (totalInput?.value || '').trim();
+            const totalNum = Number(totalStr);
+            if (!totalStr || !/^\d+$/.test(totalStr) || totalNum <= 0) {
+                failures.push({ el: totalInput, msg: 'الإجمالي بالريال اليمني يجب أن يكون رقماً صحيحاً بدون كسور عشرية وأكبر من صفر.' });
+            }
+
+            const finalText = document.getElementById('finalTotal')?.textContent?.replace(/,/g, '') || '0';
+            const finalAmount = Math.max(0, parseFloat(finalText) || 0);
+            const paidStr = (paidInput?.value || '').trim();
+            const paidNum = paidStr === '' ? 0 : Number(paidStr);
+
+            if (paidStr !== '' && !/^\d+$/.test(paidStr)) {
+                failures.push({ el: paidInput, msg: 'المبلغ المدفوع يجب أن يكون رقماً صحيحاً بدون كسور عشرية.' });
+            } else if (!allowNoDeposit) {
+                if (paidStr === '' || paidNum <= 0) {
+                    failures.push({ el: paidInput, msg: 'يرجى إدخال المبلغ المدفوع.' });
+                } else if (Math.round(paidNum * 100) * 4 < Math.round(finalAmount * 100)) {
+                    const minReq = window.yamanCalculateMinimumDeposit(finalAmount);
+                    failures.push({ el: paidInput, msg: `المبلغ المدفوع يجب أن يكون على الأقل ربع قيمة الطلب (${fmt(minReq)} ${customerCurrency}).` });
+                } else if (Math.round(paidNum * 100) > Math.round(finalAmount * 100)) {
+                    failures.push({ el: paidInput, msg: `المبلغ المدفوع لا يمكن أن يتجاوز قيمة الطلب (${fmt(finalAmount)} ${customerCurrency}).` });
+                }
+                if (!proofInput?.files || proofInput.files.length === 0) {
+                    failures.push({ el: proofInput, msg: 'يرجى إرفاق إثبات الدفع.' });
+                }
+            } else if (paidStr !== '' && Math.round(paidNum * 100) > Math.round(finalAmount * 100)) {
+                failures.push({ el: paidInput, msg: `المبلغ المدفوع لا يمكن أن يتجاوز قيمة الطلب (${fmt(finalAmount)} ${customerCurrency}).` });
+            }
+
+            if (failures.length > 0) {
+                e.preventDefault();
+                failures.forEach(f => setFieldInlineError(f.el, f.msg));
+                const first = failures[0];
+                if (bannerEl) {
+                    bannerEl.textContent = first.msg;
+                    bannerEl.classList.remove('hidden');
+                }
                 const validityErrEl = document.getElementById('portalFormValidityError');
                 if (validityErrEl) {
-                    validityErrEl.textContent = msg;
+                    validityErrEl.textContent = first.msg;
                     validityErrEl.classList.remove('hidden');
                 }
-                el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                setTimeout(() => el.focus({ preventScroll: true }), 0);
+                first.el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                setTimeout(() => first.el?.focus({ preventScroll: true }), 0);
+                return;
             }
-        }, true);
 
-        // Restore fetched state after a validation reload (server still holds the fetched summary).
-        const restoredSummary = <?php echo json_encode($restoredPortalSummary, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
-        if (restoredSummary && portalLink && portalLink.value.trim() === restoredSummary.url) {
-            fetchedUrl = restoredSummary.url;
-            sheinFetchState = 'fetched';
-            if (summaryPieces) summaryPieces.textContent = String(restoredSummary.item_count);
-            if (summaryTotalYer) summaryTotalYer.textContent = Number(restoredSummary.order_total_yer || 0).toLocaleString('en-US', { maximumFractionDigits: 2 });
-            summaryBox?.classList.remove('hidden');
-        }
-
-        formEl?.addEventListener('submit', e => {
-            const current = (portalLink?.value || '').trim();
-            if (isSheinUrl(current) && sheinFetchState === 'idle') {
-                e.preventDefault();
-                showSheinError('يرجى الضغط على "جلب السلة" قبل إرسال الطلب.');
-                fetchBtn?.focus();
+            const submitBtn = document.getElementById('submitOrderBtn');
+            if (submitBtn) {
+                submitBtn.disabled = true;
+                submitBtn.classList.add('opacity-60', 'cursor-not-allowed');
+                submitBtn.innerHTML = '<i class="fas fa-spinner fa-spin ml-2"></i> جاري رفع الصور وإرسال الطلب...';
             }
         });
 

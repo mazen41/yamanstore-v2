@@ -15,8 +15,6 @@ require_once '../../includes/csrf.php';
 require_once '../../includes/accounting_functions.php';
 require_once '../../includes/auto_generate_helpers.php';
 require_once '../../includes/status_helpers.php'; // Added for getOrderStatusBadge
-require_once '../../includes/shein_cart_item_view.php';
-require_once '../../includes/approval_shein_basket.php';
 
 if (!canOpenOrderApprovalDetail($_SESSION['user_id'])) {
     $_SESSION['error_message'] = 'ليس لديك صلاحية لتعديل/الموافقة على الطلبات.';
@@ -54,11 +52,6 @@ if (!$approval || $approval['status'] !== 'pending') {
 $items_stmt = $db->prepare("SELECT * FROM order_approval_items WHERE approval_id = ?");
 $items_stmt->execute([$approval_id]);
 $items = $items_stmt->fetchAll(PDO::FETCH_ASSOC);
-$isSheinApproval = ($approval['shein_exchange_rate_sar_yer'] ?? null) !== null
-    || (bool)array_filter($items, static fn($item) => !empty($item['shein_sku']));
-$approvalBasketLink = yaman_approval_basket_link($items);
-$approvalSheinFetchedCount = count(array_filter($items, static fn($item) => !empty($item['shein_sku'])));
-$approvalNeedsSheinFetch = $approvalBasketLink !== '' && $approvalSheinFetchedCount === 0;
 
 if (empty($items)) {
     $items[] = ['product_link' => '', 'additional_link' => '', 'item_count' => 1, 'total' => 0, 'notes' => ''];
@@ -175,19 +168,6 @@ include '../../includes/header.php';
             </div>
         <?php endif; ?>
 
-        <?php if ($approvalBasketLink !== ''): ?>
-            <div id="approvalSheinFetchPanel" class="mb-6 rounded-xl border p-4 shadow-sm <?php echo $approvalNeedsSheinFetch ? 'border-amber-300 bg-amber-50' : 'border-emerald-200 bg-emerald-50'; ?>">
-                <div class="flex flex-wrap items-center justify-between gap-3">
-                    <div class="min-w-0">
-                        <div class="font-bold text-gray-800">سلة SHEIN</div>
-                        <div id="approvalSheinFetchStatus" class="text-sm text-gray-700"><?php echo $approvalNeedsSheinFetch ? 'لم تُجلب منتجات السلة بعد. اجلبها قبل الاعتماد.' : 'تم حفظ ' . $approvalSheinFetchedCount . ' منتج من السلة في هذا الطلب.'; ?></div>
-                        <div class="mt-1 max-w-xl truncate text-xs text-gray-500" dir="ltr"><?php echo htmlspecialchars($approvalBasketLink, ENT_QUOTES, 'UTF-8'); ?></div>
-                    </div>
-                    <button type="button" id="approvalSheinFetchBtn" class="rounded-lg bg-amber-500 px-4 py-2 font-semibold text-white hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-60"><i class="fas fa-cloud-download-alt ml-1"></i> جلب SHEIN</button>
-                </div>
-            </div>
-        <?php endif; ?>
-
         <form method="POST" action="api/approve_order.php" id="approvalForm" enctype="multipart/form-data">
             <?php echo yaman_csrf_field(); ?>
             <input type="hidden" name="approval_id" value="<?php echo $approval_id; ?>">
@@ -262,46 +242,6 @@ include '../../includes/header.php';
                         </div>
                         <div id="itemsContainer" class="space-y-4">
                             <?php foreach($items as $i => $item): ?>
-                            <?php if ($isSheinApproval && !empty($item['shein_sku'])): ?>
-                            <?php
-                                $reviewImage = (string)($item['shein_image_url'] ?? '');
-                                $reviewImageHost = strtolower((string)parse_url($reviewImage, PHP_URL_HOST));
-                                $reviewImageOk = parse_url($reviewImage, PHP_URL_SCHEME) === 'https' && in_array($reviewImageHost, ['img.ltwebstatic.com', 'img.shein.com'], true);
-                                $reviewCurrentSar = (float)($item['unit_price_sar'] ?? 0);
-                                $reviewOriginalSar = (float)($item['shein_original_unit_price_sar'] ?? $reviewCurrentSar);
-                                $reviewDiscount = yaman_shein_card_discount_percent($reviewCurrentSar, $reviewOriginalSar);
-                                $reviewQuantity = max(1, (int)($item['item_count'] ?? 1));
-                            ?>
-                            <div class="item-row" data-index="<?php echo $i; ?>">
-                                <input type="hidden" name="items[<?php echo $i; ?>][product_link]" value="<?php echo htmlspecialchars($item['product_link'] ?? '', ENT_QUOTES, 'UTF-8'); ?>">
-                                <article class="shein-cart-card">
-                                    <?php if ($reviewImageOk): ?><img class="shein-cart-image" src="<?php echo htmlspecialchars($reviewImage, ENT_QUOTES, 'UTF-8'); ?>" alt="<?php echo htmlspecialchars($item['shein_product_name'] ?? '', ENT_QUOTES, 'UTF-8'); ?>" loading="lazy"><?php endif; ?>
-                                    <div class="shein-cart-content">
-                                        <h4 class="shein-cart-title" title="<?php echo htmlspecialchars($item['shein_product_name'] ?? '', ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($item['shein_product_name'] ?? ''); ?></h4>
-                                        <?php if (!empty($item['shein_store_name'])): ?><div class="shein-cart-seller"><?php echo htmlspecialchars($item['shein_store_name']); ?></div><?php endif; ?>
-                                        <?php $reviewVariant = trim((string)($item['shein_details'] ?? '')); if ($reviewVariant === '') $reviewVariant = trim(implode(' / ', array_filter([$item['shein_color'] ?? '', $item['shein_size'] ?? '']))); ?>
-                                        <?php if ($reviewVariant !== ''): ?><div class="shein-cart-variant"><?php echo htmlspecialchars($reviewVariant); ?></div><?php endif; ?>
-                                        <?php if (!empty($item['shein_short_note'])): ?><div class="shein-cart-note"><?php echo htmlspecialchars($item['shein_short_note']); ?></div><?php endif; ?>
-                                        <div class="shein-cart-price-line">
-                                            <strong class="shein-cart-current-price"><?php echo number_format($reviewCurrentSar, 2, '.', ','); ?> <span>SAR</span></strong>
-                                            <?php if ($reviewOriginalSar > $reviewCurrentSar): ?><s class="shein-cart-original-price"><?php echo number_format($reviewOriginalSar, 2, '.', ','); ?> SAR</s><span class="shein-cart-discount">−<?php echo $reviewDiscount; ?>%</span><?php endif; ?>
-                                        </div>
-                                        <label class="shein-cart-yer-line">الإجمالي YER
-                                            <input type="number" name="items[<?php echo $i; ?>][total]" value="<?php echo number_format((float)($item['total'] ?? 0), 2, '.', ''); ?>" min="0" step="0.01" class="item-total-input shein-review-line-total">
-                                        </label>
-                                        <div class="shein-cart-quantity-selector">
-                                            <button type="button" class="shein-review-quantity-step" data-delta="-1" aria-label="تقليل الكمية">−</button>
-                                            <input type="number" name="items[<?php echo $i; ?>][item_count]" value="<?php echo $reviewQuantity; ?>" min="1" max="10000" class="item-quantity shein-review-quantity" aria-label="الكمية" oninput="updateTotals()">
-                                            <button type="button" class="shein-review-quantity-step" data-delta="1" aria-label="زيادة الكمية">+</button>
-                                        </div>
-                                        <details class="shein-cart-secondary-fields"><summary>حقول المراجعة</summary>
-                                            <input type="text" name="items[<?php echo $i; ?>][additional_link]" value="<?php echo htmlspecialchars($item['additional_link'] ?? '', ENT_QUOTES, 'UTF-8'); ?>" class="modern-input" placeholder="رابط إضافي">
-                                            <textarea name="items[<?php echo $i; ?>][notes]" rows="2" class="modern-input" placeholder="ملاحظات المراجعة"><?php echo htmlspecialchars($item['notes'] ?? ''); ?></textarea>
-                                        </details>
-                                    </div>
-                                </article>
-                            </div>
-                            <?php else: ?>
                             <div class="item-card item-row" data-index="<?php echo $i; ?>">
                                 <div class="item-card-header">
                                     <h4 class="item-number">المنتج #<span><?php echo $i + 1; ?></span></h4>
@@ -310,23 +250,6 @@ include '../../includes/header.php';
                                     <div>
                                         <label class="block text-sm font-medium text-gray-700 mb-1">المنتج / الرابط الأول</label>
                                         <input type="text" name="items[<?php echo $i; ?>][product_link]" value="<?php echo htmlspecialchars($item['product_link'] ?? ''); ?>" class="modern-input" placeholder="رابط المنتج أو وصف">
-                                        <?php
-                                            $approvalSheinImage = (string)($item['shein_image_url'] ?? '');
-                                            $approvalSheinHost = strtolower((string)parse_url($approvalSheinImage, PHP_URL_HOST));
-                                            $approvalSheinImageOk = parse_url($approvalSheinImage, PHP_URL_SCHEME) === 'https' && in_array($approvalSheinHost, ['img.ltwebstatic.com', 'img.shein.com'], true);
-                                        ?>
-                                        <?php if (!empty($item['shein_sku'])): ?>
-                                            <div class="mt-2 flex items-start gap-3 rounded-lg bg-purple-50 p-2 text-xs text-gray-700">
-                                                <?php if ($approvalSheinImageOk): ?><img src="<?php echo htmlspecialchars($approvalSheinImage, ENT_QUOTES, 'UTF-8'); ?>" alt="<?php echo htmlspecialchars($item['shein_product_name'] ?? '', ENT_QUOTES, 'UTF-8'); ?>" class="h-16 w-16 rounded bg-white object-contain"><?php endif; ?>
-                                                <div>
-                                                    <strong><?php echo htmlspecialchars($item['shein_product_name'] ?? 'منتج SHEIN'); ?></strong>
-                                                    <div>SKU: <span dir="ltr"><?php echo htmlspecialchars($item['shein_sku']); ?></span></div>
-                                                    <div>سعر الرابط: <?php echo number_format((float)($item['shein_imported_unit_price_sar'] ?? $item['unit_price_sar'] ?? 0), 2, '.', ','); ?> SAR · السعر المعتمد: <?php echo number_format((float)($item['unit_price_sar'] ?? 0), 2, '.', ','); ?> SAR · <?php echo number_format((float)($item['unit_price_yer'] ?? 0), 2, '.', ','); ?> YER</div>
-                                                    <div><?php echo htmlspecialchars(trim(($item['shein_color'] ?? '') . ' / ' . ($item['shein_size'] ?? ''), ' /')); ?></div>
-                                                    <?php if (!empty($item['shein_details'])): ?><div>تفاصيل: <?php echo htmlspecialchars($item['shein_details']); ?></div><?php endif; ?>
-                                                </div>
-                                            </div>
-                                        <?php endif; ?>
                                     </div>
                                     <div>
                                         <label class="block text-sm font-medium text-gray-700 mb-1">الرابط الإضافي</label>
@@ -348,7 +271,6 @@ include '../../includes/header.php';
                                     </div>
                                 </div>
                             </div>
-                            <?php endif; ?>
                             <?php endforeach; ?>
                         </div>
 
@@ -428,13 +350,6 @@ include '../../includes/header.php';
                             <hr class="my-6">
                             <div class="space-y-2 text-sm">
                                 <div class="flex justify-between"><span>المجموع الفرعي:</span><span id="subtotalDisplay">0.00</span></div>
-                                <?php if (($approval['shein_app_checkout_total_sar'] ?? null) !== null): ?>
-                                <div class="rounded bg-amber-50 p-2 text-amber-950">
-                                    <div class="font-semibold">SHEIN account discount / adjustment</div>
-                                    <div><?php echo number_format((float)$approval['shein_account_discount_sar'], 2, '.', ','); ?> SAR · <?php echo number_format((float)$approval['shein_account_discount_yer'], 2, '.', ','); ?> YER</div>
-                                    <div>SHEIN app checkout total: <?php echo number_format((float)$approval['shein_app_checkout_total_sar'], 2, '.', ','); ?> SAR<?php if (($approval['shein_app_checkout_total_yer'] ?? null) !== null): ?> · <?php echo number_format((float)$approval['shein_app_checkout_total_yer'], 2, '.', ','); ?> YER<?php endif; ?></div>
-                                </div>
-                                <?php endif; ?>
                                 <div class="flex justify-between text-red-500"><span>إجمالي الخصم:</span><span>-<span id="totalDiscountDisplay">0.00</span></span></div>
                                 <div class="flex justify-between"><span>الشحن:</span><span>+<span id="shippingDisplay">0.00</span></span></div>
                                 <div class="flex justify-between"><span>المبلغ المدفوع:</span><span id="paidAmountDisplay" class="font-bold text-green-600">0.00</span></div>
@@ -451,10 +366,7 @@ include '../../includes/header.php';
 
                             <div class="grid grid-cols-1 gap-3 pt-4">
                                 <?php if ($can_approve_sa): ?>
-                                <button type="button" id="approveOrderBtn" onclick="openApproveModal()" class="btn-grad-primary py-3.5 rounded-xl font-bold disabled:cursor-not-allowed disabled:opacity-50" <?php echo $approvalNeedsSheinFetch ? 'disabled' : ''; ?>>اعتماد وموافقة</button>
-                                <?php if ($approvalNeedsSheinFetch): ?>
-                                <p class="text-sm font-semibold text-amber-700">لا يمكن الاعتماد قبل جلب منتجات سلة SHEIN من الأعلى.</p>
-                                <?php endif; ?>
+                                <button type="button" id="approveOrderBtn" onclick="openApproveModal()" class="btn-grad-primary py-3.5 rounded-xl font-bold">اعتماد وموافقة</button>
                                 <?php endif; ?>
                                 <?php if ($can_reject_sa): ?>
                                 <button type="button" onclick="openModal()" class="btn-grad-danger py-3 rounded-xl font-bold">رفض الطلب</button>
@@ -609,8 +521,7 @@ include '../../includes/header.php';
     const customerTypeIdForDiscount = <?php echo json_encode($customer_type_id_for_discount); ?>;
 
     async function updateTotals() {
-                                let subtotal = Array.from(document.querySelectorAll('.item-total-input')).reduce((sum, input) => sum + (parseFloat(input.value) || 0), 0);
-        subtotal += <?php echo json_encode((float)($approval['shein_account_discount_yer'] ?? 0)); ?>;
+        let subtotal = Array.from(document.querySelectorAll('.item-total-input')).reduce((sum, input) => sum + (parseFloat(input.value) || 0), 0);
         subtotal = Math.max(0, subtotal);
         const shippingCost = parseFloat(document.getElementById('shipping_cost_admin').value) || 0;
         const paidAmount = parseFloat(document.getElementById('paid_amount_admin').value) || 0;
@@ -650,21 +561,6 @@ include '../../includes/header.php';
         document.getElementById('paidAmountDisplay').textContent = paidAmount.toFixed(2);
         document.getElementById('finalTotalDisplay').textContent = finalAmountAfterPaid.toFixed(2);
     }
-
-    document.getElementById('itemsContainer')?.addEventListener('click', event => {
-        const button = event.target.closest('.shein-review-quantity-step');
-        if (!button) return;
-        const row = button.closest('.item-row');
-        const quantityInput = row?.querySelector('.shein-review-quantity');
-        const totalInput = row?.querySelector('.shein-review-line-total');
-        if (!quantityInput || !totalInput) return;
-        const previousQuantity = Math.max(1, parseInt(quantityInput.value, 10) || 1);
-        const nextQuantity = Math.max(1, Math.min(10000, previousQuantity + Number(button.dataset.delta || 0)));
-        const unitTotal = (parseFloat(totalInput.value) || 0) / previousQuantity;
-        quantityInput.value = String(nextQuantity);
-        totalInput.value = (Math.round(unitTotal * nextQuantity * 100) / 100).toFixed(2);
-        updateTotals();
-    });
 
     function previewPaymentProof(input) {
         const previewContainer = document.getElementById('paymentProofPreviewContainer');
@@ -852,34 +748,6 @@ include '../../includes/header.php';
 
         form.submit();
     }
-
-
-    const approvalSheinCsrf = <?php echo json_encode(yaman_csrf_token()); ?>;
-    const approvalSheinBasketUrl = <?php echo json_encode($approvalBasketLink); ?>;
-    const approvalSheinId = <?php echo (int)$approval_id; ?>;
-    const approvalSheinAlreadyFetched = <?php echo (int)$approvalSheinFetchedCount; ?>;
-    document.getElementById('approvalSheinFetchBtn')?.addEventListener('click', async (event) => {
-        const btn = event.currentTarget;
-        const status = document.getElementById('approvalSheinFetchStatus');
-        if (approvalSheinAlreadyFetched > 0 && !confirm('المنتجات المجلوبة محفوظة في هذا الطلب. إعادة الجلب ستستبدلها بالمنتجات الحالية من السلة. هل تريد المتابعة؟')) {
-            return;
-        }
-        btn.disabled = true;
-        status.textContent = 'جارٍ جلب السلة من SHEIN… قد يستغرق ذلك دقيقة';
-        try {
-            const headers = { 'Content-Type': 'application/json', 'X-CSRF-Token': approvalSheinCsrf };
-            const fetched = await fetch('ajax/fetch_shein_cart.php', { method: 'POST', headers, body: JSON.stringify({ url: approvalSheinBasketUrl }) });
-            const data = await fetched.json();
-            if (!fetched.ok || !data.success) throw new Error(data.message || 'تعذر جلب السلة');
-            const saved = await fetch('ajax/save_approval_shein.php', { method: 'POST', headers, body: JSON.stringify({ approval_id: approvalSheinId, import_token: data.import_token }) });
-            const savedData = await saved.json();
-            if (!saved.ok || !savedData.success) throw new Error(savedData.message || 'تعذر حفظ منتجات السلة');
-            window.location.reload();
-        } catch (error) {
-            status.textContent = error.message || 'حدث خطأ أثناء الجلب';
-            btn.disabled = false;
-        }
-    });
 
     document.addEventListener('DOMContentLoaded', () => {
         // Move the modals to <body>: inside the approval card a fixed overlay can be clipped or mispositioned.
