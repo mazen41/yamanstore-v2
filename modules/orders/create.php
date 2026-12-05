@@ -445,7 +445,6 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         $errors[] = 'يرجى إضافة منتج واحد على الأقل';
     }
 
-    if (!$cart_import) $shein_items = [];
     $clean_shein_items = [];
     if (is_array($shein_items)) {
         foreach ($shein_items as $index => $shein_item) {
@@ -456,24 +455,24 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             $isGenericManual = !empty($shein_item['is_generic_manual']);
             $hasName = $shein_name !== '';
             $hasSku = $shein_sku !== '';
-            $hasPrice = $cart_import && is_numeric($shein_item['price'] ?? null) && (float)$shein_item['price'] > 0;
+            $hasPrice = is_numeric($shein_item['price'] ?? null) && (float)$shein_item['price'] > 0;
             if (!$isGenericManual && !$hasName && !$hasSku && !$hasPrice) continue;
             if (!$isGenericManual && (!$hasName || (!$hasSku && !$hasPrice))) {
                 $errors[] = 'السطر ' . ((int)$index + 1) . ': أدخل اسم المنتج ورمز SKU أو سعراً أكبر من صفر.';
                 continue;
             }
             $clean_shein_items[] = [
-                'upload_index' => (int)$index,
+                'upload_index' => (int)($shein_item['upload_index'] ?? $index),
                 'sku'   => $shein_sku,
                 'goods_sn' => $cart_import ? $shein_sku : null,
                 'sku_code' => $cart_import ? trim((string)($shein_item['sku_code'] ?? '')) : null,
                 'name'  => $shein_name,
                 'image' => $shein_image,
                 'link' => $cart_import ? trim((string)($shein_item['link'] ?? '')) : '',
-                'quantity' => $cart_import ? max(1, (int)($shein_item['quantity'] ?? 1)) : 1,
-                'price' => $cart_import ? max(0, (float)($shein_item['price'] ?? 0)) : 0,
+                'quantity' => max(1, (int)($shein_item['quantity'] ?? 1)),
+                'price' => max(0, (float)($shein_item['price'] ?? 0)),
                 'total_price_override' => $isGenericManual ? (float)($shein_item['total_price_override'] ?? 0) : null,
-                'price_sar' => ($cart_import && isset($shein_item['price_sar'])) ? max(0, (float)$shein_item['price_sar']) : null,
+                'price_sar' => isset($shein_item['price_sar']) ? max(0, (float)$shein_item['price_sar']) : null,
                 'imported_price_sar' => ($cart_import && isset($shein_item['imported_price_sar'])) ? max(0, (float)$shein_item['imported_price_sar']) : null,
                 'original_price_sar' => ($cart_import && isset($shein_item['original_price_sar'])) ? max(0, (float)$shein_item['original_price_sar']) : null,
                 'color' => $cart_import ? trim((string)($shein_item['color'] ?? '')) : '',
@@ -750,15 +749,18 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                             $manualTotalPrice = round((float)($shein_item['total_price_override'] ?? ($manualSheinYer * $manualSheinQuantity)), 2);
                             $manualUnitPrice = $manualSheinQuantity > 0 ? round($manualTotalPrice / $manualSheinQuantity, 4) : 0.0;
                             $manualSkuVal = $sku !== '' ? $sku : null;
-                            $db->prepare("INSERT INTO order_items (order_id, product_name, shein_sku, quantity, unit_price, total_price, notes, product_link, product_status, status, unit_price_sar, shein_image_url) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, 'available', 'pending', NULL, NULL)")
-                                ->execute([$order_id, mb_substr($manualSheinName, 0, 255, 'UTF-8'), $manualSkuVal, $manualSheinQuantity, $manualUnitPrice, $manualTotalPrice]);
+                            $manualImage = yaman_upload_entry_at($_FILES['item_images'] ?? [], $uploadIndex);
+                            $manualImagePath = $manualImage ? yaman_store_order_upload($manualImage, (int)$order_id, (int)$_SESSION['user_id'], $db, 0, true) : null;
+                            if ($manualImagePath !== null) $uploadedFilesToCleanup[] = yaman_order_upload_absolute_path($manualImagePath);
+                            $db->prepare("INSERT INTO order_items (order_id, product_name, shein_sku, quantity, unit_price, total_price, notes, product_link, product_status, status, unit_price_sar, shein_image_url) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, 'available', 'pending', ?, ?)")
+                                ->execute([$order_id, mb_substr($manualSheinName, 0, 255, 'UTF-8'), $manualSkuVal, $manualSheinQuantity, $manualUnitPrice, $manualTotalPrice, $shein_item['price_sar'] ?? null, $manualImagePath]);
                             continue;
                         }
                         $manualImage = yaman_upload_entry_at($_FILES['item_images'] ?? [], $uploadIndex);
                         $manualImagePath = $manualImage ? yaman_store_order_upload($manualImage, (int)$order_id, (int)$_SESSION['user_id'], $db, 0, true) : null;
                         if ($manualImagePath !== null) $uploadedFilesToCleanup[] = yaman_order_upload_absolute_path($manualImagePath);
                         $db->prepare("INSERT INTO order_items (order_id, product_name, quantity, unit_price, total_price, notes, product_link, product_status, status, unit_price_sar, shein_image_url) VALUES (?, ?, ?, ?, ?, ?, ?, 'available', 'pending', ?, ?)")
-                            ->execute([$order_id, mb_substr($manualSheinName, 0, 255, 'UTF-8'), $manualSheinQuantity, $manualSheinYer, round($manualSheinYer * $manualSheinQuantity, 2), $notes, $shein_item['link'] ?: null, $cart_import ? (float)$shein_item['price_sar'] : null, $manualImagePath]);
+                            ->execute([$order_id, mb_substr($manualSheinName, 0, 255, 'UTF-8'), $manualSheinQuantity, $manualSheinYer, round($manualSheinYer * $manualSheinQuantity, 2), $notes, $shein_item['link'] ?: null, $shein_item['price_sar'] ?? null, $manualImagePath]);
                         continue;
                     }
 
@@ -784,7 +786,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                     $product_name = $product_data['name'] !== '' ? $product_data['name'] : 'SHEIN SKU ' . $product_data['shein_sku'];
                     $product_name = mb_substr($product_name, 0, 255, 'UTF-8');
                     $itemQuantity = max(1, (int)($shein_item['quantity'] ?? 1));
-                    $itemUnitPrice = $cart_import ? round((float)$shein_item['price'], 2) : 0.0;
+                    $itemUnitPrice = round((float)($shein_item['price'] ?? 0), 2);
 
                     $shein_item_stmt->execute([
                         $order_id,
@@ -797,7 +799,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                         $cart_import ? ($shein_item['details'] !== '' ? $shein_item['details'] : null) : null,
                         $cart_import ? ($shein_item['seller_name'] !== '' ? mb_substr($shein_item['seller_name'], 0, 255, 'UTF-8') : null) : null,
                         $cart_import ? ($shein_item['short_note'] !== '' ? mb_substr($shein_item['short_note'], 0, 255, 'UTF-8') : null) : null,
-                        $cart_import ? $shein_item['price_sar'] : null,
+                        $shein_item['price_sar'] ?? null,
                         $cart_import ? $shein_item['imported_price_sar'] : null,
                         $cart_import ? $shein_item['original_price_sar'] : null,
                         $itemQuantity,

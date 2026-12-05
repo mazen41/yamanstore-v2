@@ -429,9 +429,7 @@
             data.link_cart_total_sar = Number(data.cart_total_sar);
             data.items.forEach(item => { item._fetched_quantity = Number(item.quantity) || 1; });
             importedCart = data;
-            document.dispatchEvent(new CustomEvent('yaman:shein-cart-change', { detail: { item_count: data.item_count, cart_total_yer: data.cart_total_yer } }));
-            manualRows = [];
-            requestedLineCount.value = String(data.items.filter(item => !item._removed).length);
+            requestedLineCount.value = String(data.items.filter(item => !item._removed).length + manualRows.length);
             renderRows();
             syncStructureMode();
             formWarning.classList.add('hidden');
@@ -441,8 +439,7 @@
             if (!previousUrl) {
                 tokenInput.value = '';
                 importedCart = null;
-                manualRows = [];
-                requestedLineCount.value = '';
+                requestedLineCount.value = manualRows.length > 0 ? String(manualRows.length) : '';
             }
             renderRows();
             syncStructureMode();
