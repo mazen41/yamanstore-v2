@@ -40,11 +40,20 @@ assert.strictEqual(ambig.status, 'ambiguous', 'Two SKUs at edit distance 1 must 
 const notFound = scanner.matchAgainstKnownSkus(['SK999999999999999999999'], known);
 assert.strictEqual(notFound.status, 'not_found');
 
-// 3b. Digits-only match (when prefix is garbled or missing)
+// 3b. Last >=8 digits unique match (when prefix is garbled or missing)
 const digitsOnly = scanner.matchAgainstKnownSkus('2308118654101610', known);
 assert.strictEqual(digitsOnly.status, 'matched');
 assert.strictEqual(digitsOnly.sku, 'SB2308118654101610');
 assert.strictEqual(digitsOnly.matchType, 'digits');
+
+const last8 = scanner.matchAgainstKnownSkus('... 54101610 ...', known);
+assert.strictEqual(last8.status, 'matched');
+assert.strictEqual(last8.sku, 'SB2308118654101610');
+assert.strictEqual(last8.matchType, 'digits');
+
+// 3c. Multiple known SKUs in one frame
+const multi = scanner.matchAllKnownSkus('item1: sb2308118654101610\nitem2: sw260721141230121030960', known);
+assert.deepStrictEqual(multi.exact.sort(), ['SB2308118654101610', 'SW260721141230121030960']);
 
 // 4. 2-frame consecutive confirmation
 const conf = scanner.createConsecutiveConfirmer(2);

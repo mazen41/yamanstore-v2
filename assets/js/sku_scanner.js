@@ -1,4 +1,4 @@
-/* Shared Client-Side SKU Scanner (BarcodeDetector + self-hosted ZXing + self-hosted Tesseract.js OCR).
+/* Shared Client-Side SKU Scanner (ImageCapture + BarcodeDetector/ZXing + self-hosted Tesseract.js SIMD OCR).
    Zero server image service, zero CDN dependencies. Reusable by delegate scan.php and admin sorting. */
 (function (root, factory) {
     'use strict';
@@ -13,9 +13,9 @@
     'use strict';
 
     var SKU_PREFIXES = ['SK', 'SW', 'SB', 'SC', 'SH'];
-    var SKU_STRICT_RE = /(?:SK|SW|SB|SC|SH)[0-9]{15,24}/g;
-    var SKU_FUZZY_RE = /[A-Z0-9]{2}[A-Z0-9]{14,25}/g;
-    var DIGITS_RUN_RE = /[0-9OIL|SBZGQD]{14,24}/gi;
+    var SKU_STRICT_RE = /(?:SK|SW|SB|SC|SH)[0-9]{12,24}/g;
+    var SKU_FUZZY_RE = /[A-Z0-9]{2}[A-Z0-9]{11,25}/g;
+    var DIGITS_RUN_RE = /[0-9OIL|SBZGQD]{8,24}/gi;
 
     function normalizeSku(raw) {
         return String(raw || '').replace(/[\s\r\n]+/g, '').trim().toUpperCase();
@@ -33,16 +33,16 @@
 
     function fixOcrToken(token) {
         var clean = String(token || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
-        if (clean.length < 16 || clean.length > 27) { return []; }
+        if (clean.length < 13 || clean.length > 27) { return []; }
         var out = [];
         var rawPrefix = clean.slice(0, 2)
             .replace(/^5([KWBCH])/, 'S$1')
             .replace(/^8B/, 'SB');
         var rawDigits = fixDigits(clean.slice(2));
-        if (SKU_PREFIXES.indexOf(rawPrefix) !== -1 && /^\d{15,24}$/.test(rawDigits)) {
+        if (SKU_PREFIXES.indexOf(rawPrefix) !== -1 && /^\d{12,24}$/.test(rawDigits)) {
             out.push(rawPrefix + rawDigits);
         }
-        if (/^[A-Z]{2}\d{14,24}$/.test(clean.slice(0, 2) + rawDigits)) {
+        if (/^[A-Z]{2}\d{12,24}$/.test(clean.slice(0, 2) + rawDigits)) {
             var alt = clean.slice(0, 2) + rawDigits;
             if (out.indexOf(alt) === -1) { out.push(alt); }
         }
@@ -61,18 +61,15 @@
         }
         if (!norm) { return list; }
 
-        var strictMatches = norm.match(SKU_STRICT_RE) || [];
-        strictMatches.forEach(add);
+        (norm.match(SKU_STRICT_RE) || []).forEach(add);
 
         var lines = String(text || '').split(/[\r\n\s,;]+/);
         lines.push(norm);
         lines.forEach(function (part) {
             var compact = String(part || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
             if (!compact) { return; }
-            var strict = compact.match(SKU_STRICT_RE) || [];
-            strict.forEach(add);
-            var rough = compact.match(SKU_FUZZY_RE) || [];
-            rough.forEach(function (tok) {
+            (compact.match(SKU_STRICT_RE) || []).forEach(add);
+            (compact.match(SKU_FUZZY_RE) || []).forEach(function (tok) {
                 fixOcrToken(tok).forEach(add);
             });
             fixOcrToken(compact).forEach(add);
@@ -81,16 +78,19 @@
     }
 
     function extractDigitRuns(text) {
-        var compact = String(text || '').replace(/[\s\r\n]+/g, '').toUpperCase();
-        var matches = compact.match(DIGITS_RUN_RE) || [];
+        var tokens = String(text || '').split(/[\r\n\s,;]+/);
+        tokens.push(String(text || '').replace(/[\s\r\n]+/g, ''));
         var seen = Object.create(null);
         var runs = [];
-        matches.forEach(function (m) {
-            var d = fixDigits(m).replace(/[^0-9]/g, '');
-            if (d.length >= 14 && d.length <= 24 && !seen[d]) {
-                seen[d] = true;
-                runs.push(d);
-            }
+        tokens.forEach(function (tok) {
+            var matches = String(tok || '').toUpperCase().match(DIGITS_RUN_RE) || [];
+            matches.forEach(function (m) {
+                var d = fixDigits(m).replace(/[^0-9]/g, '');
+                if (d.length >= 8 && d.length <= 24 && !seen[d]) {
+                    seen[d] = true;
+                    runs.push(d);
+                }
+            });
         });
         return runs;
     }
@@ -119,60 +119,91 @@
         return prev[lb];
     }
 
-    function matchAgainstKnownSkus(candidatesOrText, knownSkus) {
+    /**
+     * Matches all SKU candidates and >=8-digit trailing runs against knownSkus.
+     * Returns { exact: string[], fuzzy: string[], digits: string[], notFound: string[] }.
+     */
+    function matchAllKnownSkus(candidatesOrText, knownSkus) {
         var rawText = typeof candidatesOrText === 'string' ? candidatesOrText : '';
         var list = Array.isArray(candidatesOrText) ? candidatesOrText : extractSkuCandidates(rawText);
-        var known = Array.isArray(knownSkus) ? knownSkus : [];
+        var known = Array.isArray(knownSkus) ? knownSkus.map(normalizeSku) : [];
         var knownSet = Object.create(null);
-        for (var i = 0; i < known.length; i++) {
-            knownSet[normalizeSku(known[i])] = true;
-        }
+        for (var i = 0; i < known.length; i++) { knownSet[known[i]] = true; }
+
+        var exactMap = Object.create(null);
+        var fuzzyMap = Object.create(null);
+        var ambiguousList = [];
+        var notFoundList = [];
+
         for (var c = 0; c < list.length; c++) {
             var cand = normalizeSku(list[c]);
             if (knownSet[cand]) {
-                return { status: 'matched', sku: cand, exact: true, raw: cand, matchType: 'exact' };
+                exactMap[cand] = true;
+                continue;
             }
-        }
-        var fuzzyMatches = Object.create(null);
-        for (var c2 = 0; c2 < list.length; c2++) {
-            var cand2 = normalizeSku(list[c2]);
+            var close = [];
             for (var k = 0; k < known.length; k++) {
-                var target = normalizeSku(known[k]);
-                if (editDistance(cand2, target) === 1) {
-                    fuzzyMatches[target] = cand2;
+                if (editDistance(cand, known[k]) === 1) {
+                    close.push(known[k]);
                 }
             }
-        }
-        var matchedKeys = Object.keys(fuzzyMatches);
-        if (matchedKeys.length === 1) {
-            return { status: 'matched', sku: matchedKeys[0], exact: false, raw: fuzzyMatches[matchedKeys[0]], matchType: 'fuzzy1' };
-        }
-        if (matchedKeys.length > 1) {
-            return { status: 'ambiguous', candidate: list[0] };
+            if (close.length === 1) {
+                fuzzyMap[close[0]] = true;
+            } else if (close.length > 1) {
+                ambiguousList.push(cand);
+            } else if (/^(?:SK|SW|SB|SC|SH)[0-9]{12,24}$/.test(cand)) {
+                notFoundList.push(cand);
+            }
         }
 
-        // Digits-only match: if a long digit run uniquely matches the digits after the 2-letter prefix of 1 known SKU
+        // Unique match on last 8 or more digits
+        var digitMap = Object.create(null);
         var digitRuns = extractDigitRuns(rawText || list.join(' '));
-        if (digitRuns.length) {
-            var digitMatches = Object.create(null);
-            for (var r = 0; r < digitRuns.length; r++) {
-                var run = digitRuns[r];
-                for (var k2 = 0; k2 < known.length; k2++) {
-                    var target2 = normalizeSku(known[k2]);
-                    var targetDigits = target2.slice(2);
-                    if (targetDigits === run || (run.length >= 15 && targetDigits.indexOf(run) !== -1)) {
-                        digitMatches[target2] = run;
-                    }
+        for (var r = 0; r < digitRuns.length; r++) {
+            var run = digitRuns[r];
+            if (run.length < 8) { continue; }
+            var tailMatches = [];
+            for (var k2 = 0; k2 < known.length; k2++) {
+                var target = known[k2];
+                var targetDigits = target.slice(2);
+                if (targetDigits === run
+                    || (targetDigits.length >= run.length && targetDigits.slice(-run.length) === run)
+                    || (run.length > targetDigits.length && run.slice(-targetDigits.length) === targetDigits)) {
+                    tailMatches.push(target);
                 }
             }
-            var digitKeys = Object.keys(digitMatches);
-            if (digitKeys.length === 1) {
-                return { status: 'matched', sku: digitKeys[0], exact: false, raw: digitMatches[digitKeys[0]], matchType: 'digits' };
+            if (tailMatches.length === 1 && !exactMap[tailMatches[0]]) {
+                digitMap[tailMatches[0]] = true;
             }
         }
 
-        if (!list.length) { return { status: 'none' }; }
-        return { status: 'not_found', candidate: list[0] };
+        return {
+            exact: Object.keys(exactMap),
+            fuzzy: Object.keys(fuzzyMap),
+            digits: Object.keys(digitMap),
+            ambiguous: ambiguousList,
+            notFound: notFoundList
+        };
+    }
+
+    function matchAgainstKnownSkus(candidatesOrText, knownSkus) {
+        var res = matchAllKnownSkus(candidatesOrText, knownSkus);
+        if (res.exact.length) {
+            return { status: 'matched', sku: res.exact[0], exact: true, matchType: 'exact', all: res.exact };
+        }
+        if (res.fuzzy.length) {
+            return { status: 'matched', sku: res.fuzzy[0], exact: false, matchType: 'fuzzy1', all: res.fuzzy };
+        }
+        if (res.digits.length) {
+            return { status: 'matched', sku: res.digits[0], exact: false, matchType: 'digits', all: res.digits };
+        }
+        if (res.ambiguous.length) {
+            return { status: 'ambiguous', candidate: res.ambiguous[0] };
+        }
+        if (res.notFound.length) {
+            return { status: 'not_found', candidate: res.notFound[0] };
+        }
+        return { status: 'none' };
     }
 
     function createConsecutiveConfirmer(requiredFrames) {
@@ -206,7 +237,12 @@
         return n ? (sum / n) : 255;
     }
 
-    function preprocessImageData(data, width, height, invert) {
+    /**
+     * mode: 'normal' | 'inverted' | 'adaptive'
+     */
+    function preprocessImageData(data, width, height, mode) {
+        var m = (mode === true) ? 'inverted' : ((mode === false || !mode) ? 'normal' : mode);
+        var invert = (m === 'inverted');
         var count = width * height;
         var gray = new Uint8Array(count);
         var minG = 255, maxG = 0;
@@ -218,50 +254,79 @@
             if (g > maxG) { maxG = g; }
         }
         var span = Math.max(1, maxG - minG);
+        for (var q = 0; q < count; q++) {
+            gray[q] = Math.min(255, Math.max(0, Math.round(((gray[q] - minG) * 255) / span)));
+        }
+
+        if (m === 'adaptive') {
+            // Fast integral-image local mean adaptive threshold (handles gradients/uneven light)
+            var integ = new Int32Array(count);
+            for (var y = 0; y < height; y++) {
+                var rowSum = 0;
+                for (var x = 0; x < width; x++) {
+                    var idx = y * width + x;
+                    rowSum += gray[idx];
+                    integ[idx] = (y > 0 ? integ[(y - 1) * width + x] : 0) + rowSum;
+                }
+            }
+            var rad = Math.max(6, Math.round(Math.min(width, height) / 14));
+            var darkCount = 0;
+            var bin = new Uint8Array(count);
+            for (var yy = 0; yy < height; yy++) {
+                var y1 = Math.max(0, yy - rad);
+                var y2 = Math.min(height - 1, yy + rad);
+                for (var xx = 0; xx < width; xx++) {
+                    var x1 = Math.max(0, xx - rad);
+                    var x2 = Math.min(width - 1, xx + rad);
+                    var area = (x2 - x1 + 1) * (y2 - y1 + 1);
+                    var s = integ[y2 * width + x2]
+                        - (y1 > 0 ? integ[(y1 - 1) * width + x2] : 0)
+                        - (x1 > 0 ? integ[y2 * width + (x1 - 1)] : 0)
+                        + (y1 > 0 && x1 > 0 ? integ[(y1 - 1) * width + (x1 - 1)] : 0);
+                    var localMean = s / area;
+                    var isDark = gray[yy * width + xx] < (localMean - 6);
+                    bin[yy * width + xx] = isDark ? 0 : 255;
+                    if (isDark) { darkCount++; }
+                }
+            }
+            // Ensure dark text on white background (flip if majority is dark)
+            var flip = darkCount > (count / 2);
+            for (var b = 0, d = 0; d < data.length; b++, d += 4) {
+                var v = flip ? (255 - bin[b]) : bin[b];
+                data[d] = data[d + 1] = data[d + 2] = v;
+                data[d + 3] = 255;
+            }
+            return;
+        }
+
         for (var j = 0, u = 0; j < data.length; j += 4, u++) {
-            var val = Math.min(255, Math.max(0, Math.round(((gray[u] - minG) * 255) / span)));
-            // Gentle contrast curve to sharpen dark text on light background for LSTM
+            var val = gray[u];
             val = val < 90 ? Math.max(0, Math.round(val * 0.65)) : (val > 175 ? Math.min(255, Math.round(255 - (255 - val) * 0.5)) : val);
             data[j] = data[j + 1] = data[j + 2] = val;
             data[j + 3] = 255;
         }
     }
 
-    function preprocessCanvas(canvas, invert) {
+    function preprocessCanvas(canvas, mode) {
         var ctx = canvas.getContext('2d', { willReadFrequently: true });
         var w = canvas.width;
         var h = canvas.height;
         var imgData = ctx.getImageData(0, 0, w, h);
-        preprocessImageData(imgData.data, w, h, !!invert);
+        preprocessImageData(imgData.data, w, h, mode);
         ctx.putImageData(imgData, 0, 0);
         return canvas;
     }
 
-    function guideCropFromVideo(videoEl, guideEl) {
-        var vw = videoEl.videoWidth || 0;
-        var vh = videoEl.videoHeight || 0;
-        if (!vw || !vh) { return { x: 0, y: 0, w: 0, h: 0 }; }
-        if (!guideEl) {
-            return { x: Math.round(vw * 0.08), y: Math.round(vh * 0.34), w: Math.round(vw * 0.84), h: Math.round(vh * 0.32) };
+    function supportsWasmSimd() {
+        try {
+            if (typeof WebAssembly !== 'object' || typeof WebAssembly.validate !== 'function') { return false; }
+            return WebAssembly.validate(new Uint8Array([
+                0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3,
+                2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11
+            ]));
+        } catch (_) {
+            return false;
         }
-        var vr = videoEl.getBoundingClientRect();
-        var gr = guideEl.getBoundingClientRect();
-        if (!vr.width || !vr.height || !gr.width || !gr.height) {
-            return { x: Math.round(vw * 0.08), y: Math.round(vh * 0.34), w: Math.round(vw * 0.84), h: Math.round(vh * 0.32) };
-        }
-        // Account for object-fit: cover scaling and centering
-        var scale = Math.max(vr.width / vw, vr.height / vh);
-        var offX = (vw * scale - vr.width) / 2;
-        var offY = (vh * scale - vr.height) / 2;
-        var x = (gr.left - vr.left + offX) / scale;
-        var y = (gr.top - vr.top + offY) / scale;
-        var w = gr.width / scale;
-        var h = gr.height / scale;
-        x = Math.max(0, x - w * 0.04);
-        y = Math.max(0, y - h * 0.04);
-        w = Math.min(vw - x, w * 1.08);
-        h = Math.min(vh - y, h * 1.08);
-        return { x: Math.round(x), y: Math.round(y), w: Math.max(1, Math.round(w)), h: Math.max(1, Math.round(h)) };
     }
 
     function loadScriptOnce(src, globalName) {
@@ -317,6 +382,7 @@
 
         var stream = null;
         var track = null;
+        var imageCapture = null;
         var running = false;
         var barcodeDetector = null;
         var zxingReader = null;
@@ -324,18 +390,21 @@
         var ocrInitPromise = null;
         var workerState = 'idle';
         var workerError = '';
-        var ocrBusy = false;
-        var lastOcrAt = 0;
+        var loopBusy = false;
+        var loopTimer = null;
         var frameCount = 0;
         var fpsWindowStart = Date.now();
         var currentFps = 0;
-        var barcodeTimer = null;
-        var ocrTimer = null;
+        var prevSample = null;
         var confirmer = createConsecutiveConfirmer(2);
         var cooldownUntil = Object.create(null);
+        var pausedUntil = 0;
         var lastNotFoundSku = '';
-        var offCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
-        var rawCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+
+        var stillCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+        var workCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+        var ocrCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+        var metricCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
 
         function emitDebug(extra) {
             onDebug({
@@ -353,10 +422,12 @@
             });
         }
 
-        function triggerFeedback(sku, meta) {
+        function triggerFeedback(skus, meta) {
             var now = Date.now();
-            if (cooldownUntil[sku] && now < cooldownUntil[sku]) { return; }
-            cooldownUntil[sku] = now + 2000;
+            var fresh = skus.filter(function (s) { return !(cooldownUntil[s] && now < cooldownUntil[s]); });
+            if (!fresh.length) { return; }
+            fresh.forEach(function (s) { cooldownUntil[s] = now + 2000; });
+            pausedUntil = now + 2000;
             lastNotFoundSku = '';
             try { if (navigator.vibrate) { navigator.vibrate(80); } } catch (_) {}
             playBeep();
@@ -364,41 +435,40 @@
                 guide.classList.add('is-flash');
                 setTimeout(function () { guide.classList.remove('is-flash'); }, 450);
             }
-            onDetected(sku, meta);
+            onDetected(fresh[0], { raw: meta.raw, source: meta.source, ms: meta.ms, allSkus: fresh });
         }
 
         function handleDecodedText(rawText, source, ms, conf) {
             var candidates = extractSkuCandidates(rawText);
-            var match = matchAgainstKnownSkus(rawText, getKnownSkus());
-            if (match.status === 'matched') {
-                if (match.exact) {
-                    confirmer.reset();
-                    emitDebug({ raw: rawText, conf: conf, cands: candidates, matched: match.sku, reason: 'exact-1f', ms: ms, source: source });
-                    triggerFeedback(match.sku, { raw: rawText, source: source, ms: ms, exact: true });
-                    return true;
-                }
-                var confirmed = confirmer.push(match.sku);
+            var res = matchAllKnownSkus(rawText, getKnownSkus());
+            if (res.exact.length) {
+                confirmer.reset();
+                emitDebug({ raw: rawText, conf: conf, cands: candidates, matched: res.exact.join(','), reason: 'exact-1f', ms: ms, source: source });
+                triggerFeedback(res.exact, { raw: rawText, source: source, ms: ms });
+                return true;
+            }
+            var fuzzyOrDigit = res.fuzzy.length ? res.fuzzy : res.digits;
+            if (fuzzyOrDigit.length) {
+                var confirmed = confirmer.push(fuzzyOrDigit[0]);
+                var mType = res.fuzzy.length ? 'fuzzy1' : 'digits';
                 emitDebug({
-                    raw: rawText, conf: conf, cands: candidates, matched: match.sku,
-                    reason: confirmed ? ('confirmed-' + match.matchType) : ('1/2-' + match.matchType),
+                    raw: rawText, conf: conf, cands: candidates, matched: fuzzyOrDigit[0],
+                    reason: confirmed ? ('confirmed-' + mType) : ('1/2-' + mType),
                     ms: ms, source: source
                 });
                 if (confirmed) {
-                    triggerFeedback(confirmed, { raw: rawText, source: source, ms: ms, exact: false });
+                    triggerFeedback(fuzzyOrDigit, { raw: rawText, source: source, ms: ms });
                     return true;
                 }
                 return false;
             }
-            if (match.status === 'not_found') {
+            if (res.notFound.length) {
                 confirmer.reset();
-                emitDebug({ raw: rawText, conf: conf, cands: candidates, matched: '—', reason: 'not_found:' + match.candidate, ms: ms, source: source });
-                if (match.candidate && match.candidate !== lastNotFoundSku) {
-                    lastNotFoundSku = match.candidate;
-                    onNotFound(match.candidate, { source: source, ms: ms });
+                emitDebug({ raw: rawText, conf: conf, cands: candidates, matched: '—', reason: 'not_found:' + res.notFound[0], ms: ms, source: source });
+                if (res.notFound[0] !== lastNotFoundSku) {
+                    lastNotFoundSku = res.notFound[0];
+                    onNotFound(res.notFound[0], { source: source, ms: ms });
                 }
-            } else if (match.status === 'ambiguous') {
-                confirmer.reset();
-                emitDebug({ raw: rawText, conf: conf, cands: candidates, matched: '—', reason: 'ambiguous', ms: ms, source: source });
             } else {
                 confirmer.reset();
                 emitDebug({ raw: rawText, conf: conf, cands: candidates, matched: '—', reason: 'no_sku_pattern', ms: ms, source: source });
@@ -440,6 +510,7 @@
             workerState = 'loading';
             workerError = '';
             emitDebug({ reason: 'loading_tesseract' });
+            var coreFile = supportsWasmSimd() ? 'tesseract-core-simd-lstm.wasm.js' : 'tesseract-core-lstm.wasm.js';
             ocrInitPromise = loadScriptOnce(absVendorBase + '/tesseract.min.js', 'Tesseract').then(function (Tesseract) {
                 if (!Tesseract || typeof Tesseract.createWorker !== 'function') {
                     throw new Error('Tesseract unavailable');
@@ -447,13 +518,13 @@
                 return Tesseract.createWorker('eng', 1, {
                     workerBlobURL: false,
                     workerPath: absVendorBase + '/worker.min.js',
-                    corePath: absVendorBase + '/tesseract-core-lstm.wasm.js',
+                    corePath: absVendorBase + '/' + coreFile,
                     langPath: absVendorBase
                 });
             }).then(function (worker) {
                 return worker.setParameters({
                     tessedit_char_whitelist: 'abcdefghijklmnopqrstuvwxyz0123456789',
-                    tessedit_pageseg_mode: '7'
+                    tessedit_pageseg_mode: '11'
                 }).then(function () {
                     ocrWorker = worker;
                     workerState = 'ready';
@@ -471,96 +542,152 @@
             return ocrInitPromise;
         }
 
-        function runBarcodeTick() {
-            if (!running || !video || !video.videoWidth) { return; }
-            var t0 = performance.now();
+        function grabStillCanvas() {
+            if (imageCapture && typeof imageCapture.grabFrame === 'function') {
+                return imageCapture.grabFrame().then(function (bitmap) {
+                    stillCanvas.width = bitmap.width;
+                    stillCanvas.height = bitmap.height;
+                    stillCanvas.getContext('2d', { willReadFrequently: true }).drawImage(bitmap, 0, 0);
+                    if (typeof bitmap.close === 'function') { bitmap.close(); }
+                    return stillCanvas;
+                }).catch(function () {
+                    return drawVideoStill();
+                });
+            }
+            return Promise.resolve(drawVideoStill());
+        }
+
+        function drawVideoStill() {
+            if (!video || !video.videoWidth || !stillCanvas) { return null; }
+            stillCanvas.width = video.videoWidth;
+            stillCanvas.height = video.videoHeight;
+            stillCanvas.getContext('2d', { willReadFrequently: true }).drawImage(video, 0, 0, stillCanvas.width, stillCanvas.height);
+            return stillCanvas;
+        }
+
+        function checkFrameQuality(canvas) {
+            var mw = 64, mh = 48;
+            metricCanvas.width = mw;
+            metricCanvas.height = mh;
+            var mctx = metricCanvas.getContext('2d', { willReadFrequently: true });
+            mctx.drawImage(canvas, 0, 0, mw, mh);
+            var d = mctx.getImageData(0, 0, mw, mh).data;
+            var gray = new Uint8Array(mw * mh);
+            var diffSum = 0;
+            for (var i = 0, p = 0; i < d.length; i += 4, p++) {
+                var g = Math.round(d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114);
+                gray[p] = g;
+                if (prevSample) { diffSum += Math.abs(g - prevSample[p]); }
+            }
+            var avgDiff = prevSample ? (diffSum / gray.length) : 999;
+            prevSample = gray;
+
+            var gradSum = 0;
+            for (var y = 0; y < mh - 1; y++) {
+                for (var x = 0; x < mw - 1; x++) {
+                    var idx = y * mw + x;
+                    gradSum += Math.abs(gray[idx] - gray[idx + 1]) + Math.abs(gray[idx] - gray[idx + mw]);
+                }
+            }
+            var sharpness = gradSum / ((mw - 1) * (mh - 1));
+            return { unchanged: avgDiff < 1.2, blurry: sharpness < 3.0, sharpness: sharpness };
+        }
+
+        function decodeBarcodeFromCanvas(canvas, t0) {
             if (barcodeDetector) {
-                barcodeDetector.detect(video).then(function (codes) {
+                return barcodeDetector.detect(canvas).then(function (codes) {
                     if (codes && codes.length && codes[0].rawValue) {
-                        handleDecodedText(codes[0].rawValue, 'barcode', Math.round(performance.now() - t0), 100);
+                        return handleDecodedText(codes[0].rawValue, 'barcode', Math.round(performance.now() - t0), 100);
                     }
-                }).catch(function () {});
-            } else if (zxingReader && offCanvas) {
+                    return false;
+                }).catch(function () { return false; });
+            }
+            if (zxingReader) {
                 try {
-                    var vw = video.videoWidth;
-                    var vh = video.videoHeight;
-                    offCanvas.width = Math.min(960, vw);
-                    offCanvas.height = Math.round(offCanvas.width * (vh / vw));
-                    offCanvas.getContext('2d', { willReadFrequently: true }).drawImage(video, 0, 0, offCanvas.width, offCanvas.height);
-                    var res = zxingReader.decodeFromCanvas ? zxingReader.decodeFromCanvas(offCanvas) : null;
+                    var res = zxingReader.decodeFromCanvas ? zxingReader.decodeFromCanvas(canvas) : null;
                     if (res && res.getText) {
-                        handleDecodedText(res.getText(), 'zxing', Math.round(performance.now() - t0), 100);
+                        return Promise.resolve(handleDecodedText(res.getText(), 'zxing', Math.round(performance.now() - t0), 100));
                     }
                 } catch (_) {}
             }
+            return Promise.resolve(false);
         }
 
-        function runOcrPass(worker, invert, psm) {
-            offCanvas.width = rawCanvas.width;
-            offCanvas.height = rawCanvas.height;
-            offCanvas.getContext('2d', { willReadFrequently: true }).drawImage(rawCanvas, 0, 0);
-            preprocessCanvas(offCanvas, invert);
+        function runOcrVariant(worker, mode, psm) {
+            ocrCanvas.width = workCanvas.width;
+            ocrCanvas.height = workCanvas.height;
+            ocrCanvas.getContext('2d', { willReadFrequently: true }).drawImage(workCanvas, 0, 0);
+            preprocessCanvas(ocrCanvas, mode);
             return worker.setParameters({ tessedit_pageseg_mode: psm }).then(function () {
-                return worker.recognize(offCanvas);
+                return worker.recognize(ocrCanvas);
             });
         }
 
-        function runOcrTick() {
-            if (!running || ocrBusy || !video || !video.videoWidth || !offCanvas || !rawCanvas) { return; }
-            var now = Date.now();
-            if (now - lastOcrAt < 200) { return; }
-            lastOcrAt = now;
-            ocrBusy = true;
+        function runLoopTick() {
+            if (!running || loopBusy || Date.now() < pausedUntil) { return; }
+            if (!video || !video.videoWidth) { return; }
+            loopBusy = true;
             var t0 = performance.now();
 
-            ensureOcrWorker().then(function (worker) {
-                if (!running) { return null; }
-                var crop = guideCropFromVideo(video, guide);
-                // Keep canvas compact (max 640x160) so mid-range phones run at ~1.5-3 fps instead of 6s/frame
-                var scale = Math.min(640 / Math.max(1, crop.w), 160 / Math.max(1, crop.h));
-                if (crop.h < 60) { scale = Math.min(2.5, 120 / Math.max(1, crop.h)); }
-                rawCanvas.width = Math.max(1, Math.round(crop.w * scale));
-                rawCanvas.height = Math.max(1, Math.round(crop.h * scale));
-                var rctx = rawCanvas.getContext('2d', { willReadFrequently: true });
-                rctx.drawImage(video, crop.x, crop.y, crop.w, crop.h, 0, 0, rawCanvas.width, rawCanvas.height);
+            grabStillCanvas().then(function (still) {
+                if (!running || !still) { return null; }
+                var qual = checkFrameQuality(still);
+                if (qual.blurry) {
+                    emitDebug({ raw: '(blurry)', reason: 'skip_blur', ms: Math.round(performance.now() - t0) });
+                    return null;
+                }
+                // Step 1: Barcode / QR decoding on the full-res still
+                return decodeBarcodeFromCanvas(still, t0).then(function (matchedBarcode) {
+                    if (matchedBarcode || !running) { return null; }
+                    if (qual.unchanged) { return null; }
 
-                // Auto-detect dark/pink screen vs light paper by average luma so we usually need only 1 fast pass
-                var sample = rctx.getImageData(0, 0, rawCanvas.width, rawCanvas.height);
-                var primaryInvert = averageLuma(sample.data) < 135;
+                    // Step 2: Downscale whole frame to ~1600px on long side, then OCR
+                    return ensureOcrWorker().then(function (worker) {
+                        if (!running) { return null; }
+                        var longSide = Math.max(still.width, still.height);
+                        var scale = longSide > 1600 ? (1600 / longSide) : 1;
+                        workCanvas.width = Math.max(1, Math.round(still.width * scale));
+                        workCanvas.height = Math.max(1, Math.round(still.height * scale));
+                        var wctx = workCanvas.getContext('2d', { willReadFrequently: true });
+                        wctx.drawImage(still, 0, 0, workCanvas.width, workCanvas.height);
 
-                // Pass 1: PSM 6 (handles icons/adjacent text cleanly) with auto-selected polarity
-                return runOcrPass(worker, primaryInvert, '6').then(function (r1) {
-                    var txt1 = String((r1 && r1.data && r1.data.text) || '').trim();
-                    var conf1 = Math.round((r1 && r1.data && r1.data.confidence) || 0);
-                    if (matchAgainstKnownSkus(txt1, getKnownSkus()).status === 'matched') {
-                        return { text: txt1, conf: conf1 };
-                    }
-                    // Pass 2: PSM 11 (sparse text) on same polarity if no match yet
-                    return runOcrPass(worker, primaryInvert, '11').then(function (r2) {
-                        var txt2 = String((r2 && r2.data && r2.data.text) || '').trim();
-                        var conf2 = Math.round((r2 && r2.data && r2.data.confidence) || 0);
-                        if (matchAgainstKnownSkus(txt2, getKnownSkus()).status === 'matched') {
-                            return { text: txt2, conf: conf2 };
+                        var sample = wctx.getImageData(0, 0, workCanvas.width, workCanvas.height);
+                        var primaryMode = averageLuma(sample.data) < 135 ? 'inverted' : 'normal';
+
+                        // Pass 1: sparse text (PSM 11) with normal or inverted contrast stretch
+                        return runOcrVariant(worker, primaryMode, '11').then(function (r1) {
+                            var txt1 = String((r1 && r1.data && r1.data.text) || '').trim();
+                            var conf1 = Math.round((r1 && r1.data && r1.data.confidence) || 0);
+                            if (matchAllKnownSkus(txt1, getKnownSkus()).exact.length) {
+                                return { text: txt1, conf: conf1 };
+                            }
+                            // Pass 2: adaptive threshold + PSM 6
+                            return runOcrVariant(worker, 'adaptive', '6').then(function (r2) {
+                                var txt2 = String((r2 && r2.data && r2.data.text) || '').trim();
+                                var conf2 = Math.round((r2 && r2.data && r2.data.confidence) || 0);
+                                if (matchAllKnownSkus(txt2, getKnownSkus()).exact.length) {
+                                    return { text: txt2, conf: conf2 };
+                                }
+                                if (txt2 && (conf2 >= conf1 || !txt1)) { return { text: txt2, conf: conf2 }; }
+                                return { text: txt1, conf: conf1 };
+                            });
+                        });
+                    }).then(function (best) {
+                        if (!running || !best) { return; }
+                        frameCount++;
+                        var elapsedWin = (Date.now() - fpsWindowStart) / 1000;
+                        if (elapsedWin >= 1) {
+                            currentFps = Number((frameCount / elapsedWin).toFixed(1));
+                            frameCount = 0;
+                            fpsWindowStart = Date.now();
                         }
-                        if (txt2 && (conf2 >= conf1 || !txt1)) { return { text: txt2, conf: conf2 }; }
-                        return { text: txt1, conf: conf1 };
+                        handleDecodedText(best.text, 'ocr', Math.round(performance.now() - t0), best.conf);
                     });
                 });
-            }).then(function (best) {
-                if (!running || !best) { return; }
-                frameCount++;
-                var elapsedWin = (Date.now() - fpsWindowStart) / 1000;
-                if (elapsedWin >= 1) {
-                    currentFps = Number((frameCount / elapsedWin).toFixed(1));
-                    frameCount = 0;
-                    fpsWindowStart = Date.now();
-                }
-                var ms = Math.round(performance.now() - t0);
-                handleDecodedText(best.text, 'ocr', ms, best.conf);
             }).catch(function (err) {
-                emitDebug({ raw: 'ocr-err', reason: String((err && err.message) || err), ms: Math.round(performance.now() - t0), source: 'ocr' });
+                emitDebug({ raw: 'loop-err', reason: String((err && err.message) || err), ms: Math.round(performance.now() - t0) });
             }).finally(function () {
-                ocrBusy = false;
+                loopBusy = false;
             });
         }
 
@@ -581,12 +708,14 @@
             }).then(function (mediaStream) {
                 stream = mediaStream;
                 track = mediaStream.getVideoTracks()[0] || null;
+                imageCapture = (track && typeof window.ImageCapture === 'function') ? new window.ImageCapture(track) : null;
                 video.srcObject = stream;
                 return video.play();
             }).then(function () {
                 running = true;
                 frameCount = 0;
                 fpsWindowStart = Date.now();
+                prevSample = null;
                 if (track && typeof track.getCapabilities === 'function') {
                     var caps = track.getCapabilities() || {};
                     var adv = [];
@@ -613,8 +742,7 @@
             }).then(function () {
                 if (!running) { return; }
                 onState('scanning', 'الكاميرا تعمل — وجّه الكاميرا نحو الباركود أو نص SKU');
-                barcodeTimer = setInterval(runBarcodeTick, 180);
-                ocrTimer = setInterval(runOcrTick, 260);
+                loopTimer = setInterval(runLoopTick, 650);
                 ensureOcrWorker().catch(function () {});
             }).catch(function (err) {
                 stop();
@@ -630,10 +758,11 @@
 
         function stop() {
             running = false;
-            if (barcodeTimer) { clearInterval(barcodeTimer); barcodeTimer = null; }
-            if (ocrTimer) { clearInterval(ocrTimer); ocrTimer = null; }
+            if (loopTimer) { clearInterval(loopTimer); loopTimer = null; }
             if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; }
             track = null;
+            imageCapture = null;
+            prevSample = null;
             confirmer.reset();
             if (video) { video.srcObject = null; }
             onCapabilities({ torch: false, zoom: null, tapToFocus: false });
@@ -665,6 +794,7 @@
         extractSkuCandidates: extractSkuCandidates,
         extractDigitRuns: extractDigitRuns,
         editDistance: editDistance,
+        matchAllKnownSkus: matchAllKnownSkus,
         matchAgainstKnownSkus: matchAgainstKnownSkus,
         createConsecutiveConfirmer: createConsecutiveConfirmer,
         preprocessImageData: preprocessImageData,

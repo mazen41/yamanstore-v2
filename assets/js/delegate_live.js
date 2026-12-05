@@ -65,6 +65,8 @@
     var scanResults = document.getElementById('dsScanResults');
     var scanStatusEl = document.getElementById('dsScanStatus');
     var scanDebugEl = document.getElementById('dsScanDebug');
+    var debugEnabled = new URLSearchParams(window.location.search).get('debug') === '1';
+    if (scanDebugEl) { scanDebugEl.hidden = !debugEnabled; }
     var sessionSortedEl = document.getElementById('dsSessionSortedCount');
     var autoSortToggle = document.getElementById('dsAutoSortToggle');
     var currentSku = '';
@@ -348,7 +350,20 @@
             },
             onDetected: function (sku, meta) {
                 updateDebug({ raw: meta.raw, sku: sku, ms: meta.ms });
-                searchSku(sku, true);
+                var all = (meta && Array.isArray(meta.allSkus) && meta.allSkus.length > 1) ? meta.allSkus : null;
+                if (!all) {
+                    searchSku(sku, true);
+                    return;
+                }
+                Promise.all(all.map(function (s) {
+                    return DS.postJson('ajax/find_sku.php', { sku: s }).then(function (r) { return (r && r.success && Array.isArray(r.lines)) ? r.lines : []; });
+                })).then(function (groups) {
+                    var merged = [];
+                    groups.forEach(function (g) { merged = merged.concat(g); });
+                    currentSku = all[0];
+                    if (scanInput) { scanInput.value = all.join(', '); }
+                    renderScanResults(merged, all.join(' + '));
+                });
             },
             onNotFound: function (candidate, meta) {
                 setScanStatus('SKU غير موجود في طلباتك (' + candidate + ')', 'err');

@@ -49,7 +49,7 @@ try {
     </form>
 
     <p id="dsScanStatus" class="sub" role="status" aria-live="polite" style="margin:8px 0 0;font-weight:700"></p>
-    <div id="dsScanDebug" class="sub ds-num" dir="ltr" style="margin-top:6px;font-size:.75rem;opacity:.78;word-break:break-all">raw: — | sku: — | 0 ms</div>
+    <div id="dsScanDebug" hidden class="sub ds-num" dir="ltr" style="margin-top:6px;font-size:.75rem;opacity:.78;word-break:break-all">raw: — | sku: — | 0 ms</div>
 </section>
 
 <section class="ds-card" style="display:flex;gap:8px;flex-wrap:wrap">
