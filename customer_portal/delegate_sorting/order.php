@@ -57,7 +57,7 @@ try {
 <?php foreach ($items as $it): $isSorted = (int)$it['is_sorted'] === 1; ?>
     <article class="ds-line<?php echo $isSorted ? ' is-sorted' : ''; ?>" data-ds-line="<?php echo $isSorted ? 'sorted' : 'unsorted'; ?>">
         <?php if (!empty($it['image_url'])): ?>
-            <img src="<?php echo ds_h($it['image_url']); ?>" alt="" loading="lazy">
+            <img src="<?php echo ds_h($it['image_url']); ?>" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'ds-img-fallback'}))">
         <?php else: ?>
             <div aria-hidden="true"></div>
         <?php endif; ?>
