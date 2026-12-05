@@ -212,11 +212,16 @@ if ($coupon_discount_amount > 0) {
     $calculated_automatic_discount_percentage = 0;
     $calculated_automatic_discount_amount = 0;
 }
-$portalTotals = yaman_portal_order_total_and_deposit(
-    $subtotal_amount,
-    $calculated_automatic_discount_amount,
-    $coupon_discount_amount
-);
+    $portalDiscountSum = max(0, (float)$calculated_automatic_discount_amount) + max(0, (float)$coupon_discount_amount);
+    $portalFinalTotal = round(max(0, (float)$subtotal_amount - $portalDiscountSum), 2);
+    $portalTotals = [
+        'subtotal' => round(max(0, (float)$subtotal_amount), 2),
+        'automatic_discount' => round(max(0, (float)$calculated_automatic_discount_amount), 2),
+        'coupon_discount' => round(max(0, (float)$coupon_discount_amount), 2),
+        'final_total' => $portalFinalTotal,
+        'minimum_deposit_exact' => round($portalFinalTotal / 4, 2),
+        'minimum_deposit' => (int)ceil($portalFinalTotal / 4),
+    ];
 $total_after_discounts = $portalTotals['final_total'];
 $final_amount = $portalTotals['final_total'];
     
