@@ -565,7 +565,33 @@
             return stillCanvas;
         }
 
-        function checkFrameQuality(canvas) {
+        function guideCropOnStill(still) {
+            var sw = still.width || 0;
+            var sh = still.height || 0;
+            if (!sw || !sh) { return { x: 0, y: 0, w: 0, h: 0 }; }
+            if (!guide || !video) {
+                return { x: Math.round(sw * 0.06), y: Math.round(sh * 0.38), w: Math.round(sw * 0.88), h: Math.round(sh * 0.24) };
+            }
+            var vr = video.getBoundingClientRect();
+            var gr = guide.getBoundingClientRect();
+            if (!vr.width || !vr.height || !gr.width || !gr.height) {
+                return { x: Math.round(sw * 0.06), y: Math.round(sh * 0.38), w: Math.round(sw * 0.88), h: Math.round(sh * 0.24) };
+            }
+            var scale = Math.max(vr.width / sw, vr.height / sh);
+            var offX = (sw * scale - vr.width) / 2;
+            var offY = (sh * scale - vr.height) / 2;
+            var x = (gr.left - vr.left + offX) / scale;
+            var y = (gr.top - vr.top + offY) / scale;
+            var w = gr.width / scale;
+            var h = gr.height / scale;
+            x = Math.max(0, x - w * 0.04);
+            y = Math.max(0, y - h * 0.04);
+            w = Math.min(sw - x, w * 1.08);
+            h = Math.min(sh - y, h * 1.08);
+            return { x: Math.round(x), y: Math.round(y), w: Math.max(1, Math.round(w)), h: Math.max(1, Math.round(h)) };
+        }
+
+        function checkFrameQuality(canvas, updatePrev) {
             var mw = 64, mh = 48;
             metricCanvas.width = mw;
             metricCanvas.height = mh;
@@ -573,15 +599,9 @@
             mctx.drawImage(canvas, 0, 0, mw, mh);
             var d = mctx.getImageData(0, 0, mw, mh).data;
             var gray = new Uint8Array(mw * mh);
-            var diffSum = 0;
             for (var i = 0, p = 0; i < d.length; i += 4, p++) {
-                var g = Math.round(d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114);
-                gray[p] = g;
-                if (prevSample) { diffSum += Math.abs(g - prevSample[p]); }
+                gray[p] = Math.round(d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114);
             }
-            var avgDiff = prevSample ? (diffSum / gray.length) : 999;
-            prevSample = gray;
-
             var gradSum = 0;
             for (var y = 0; y < mh - 1; y++) {
                 for (var x = 0; x < mw - 1; x++) {
@@ -590,7 +610,8 @@
                 }
             }
             var sharpness = gradSum / ((mw - 1) * (mh - 1));
-            return { unchanged: avgDiff < 1.2, blurry: sharpness < 3.0, sharpness: sharpness };
+            if (updatePrev) { prevSample = gray; }
+            return { blurry: sharpness < 2.2, sharpness: sharpness };
         }
 
         function decodeBarcodeFromCanvas(canvas, t0) {
@@ -631,26 +652,27 @@
 
             grabStillCanvas().then(function (still) {
                 if (!running || !still) { return null; }
-                var qual = checkFrameQuality(still);
-                if (qual.blurry) {
-                    emitDebug({ raw: '(blurry)', reason: 'skip_blur', ms: Math.round(performance.now() - t0) });
-                    return null;
-                }
                 // Step 1: Barcode / QR decoding on the full-res still
                 return decodeBarcodeFromCanvas(still, t0).then(function (matchedBarcode) {
                     if (matchedBarcode || !running) { return null; }
-                    if (qual.unchanged) { return null; }
 
-                    // Step 2: Downscale whole frame to ~1600px on long side, then OCR
+                    // Step 2: Crop to the guide box (so OCR is fast & ignores background clutter)
+                    var crop = guideCropOnStill(still);
+                    var scale = Math.min(800 / Math.max(1, crop.w), 200 / Math.max(1, crop.h));
+                    if (crop.h < 60) { scale = Math.min(2.5, 140 / Math.max(1, crop.h)); }
+                    workCanvas.width = Math.max(1, Math.round(crop.w * scale));
+                    workCanvas.height = Math.max(1, Math.round(crop.h * scale));
+                    var wctx = workCanvas.getContext('2d', { willReadFrequently: true });
+                    wctx.drawImage(still, crop.x, crop.y, crop.w, crop.h, 0, 0, workCanvas.width, workCanvas.height);
+
+                    var qual = checkFrameQuality(workCanvas, false);
+                    if (qual.blurry) {
+                        emitDebug({ raw: '(blurry)', reason: 'skip_blur', ms: Math.round(performance.now() - t0) });
+                        return null;
+                    }
+
                     return ensureOcrWorker().then(function (worker) {
                         if (!running) { return null; }
-                        var longSide = Math.max(still.width, still.height);
-                        var scale = longSide > 1600 ? (1600 / longSide) : 1;
-                        workCanvas.width = Math.max(1, Math.round(still.width * scale));
-                        workCanvas.height = Math.max(1, Math.round(still.height * scale));
-                        var wctx = workCanvas.getContext('2d', { willReadFrequently: true });
-                        wctx.drawImage(still, 0, 0, workCanvas.width, workCanvas.height);
-
                         var sample = wctx.getImageData(0, 0, workCanvas.width, workCanvas.height);
                         var primaryMode = averageLuma(sample.data) < 135 ? 'inverted' : 'normal';
 
