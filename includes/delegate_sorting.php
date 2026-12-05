@@ -335,9 +335,19 @@ function ds_set_items_sorted(PDO $db, int $ownerId, array $itemIds, bool $sorted
  * Delegate scan: every line of THIS delegate (across his clients and orders) whose SKU matches.
  * Scoped by delegate_customer_id on every join; never returns another delegate's or a system order.
  */
+/**
+ * Same normalization as the admin scanner: trim, strip all whitespace, uppercase.
+ * Used for the scanned/typed value and compared with UPPER(TRIM(stored sku)), so the match
+ * does not depend on the database collation.
+ */
+function ds_normalize_sku(string $sku): string
+{
+    return mb_strtoupper((string)preg_replace('/\s+/u', '', trim($sku)), 'UTF-8');
+}
+
 function ds_find_owned_lines_by_sku(PDO $db, int $ownerId, string $sku): array
 {
-    $sku = trim($sku);
+    $sku = ds_normalize_sku($sku);
     if ($sku === '') {
         return [];
     }
@@ -347,7 +357,7 @@ function ds_find_owned_lines_by_sku(PDO $db, int $ownerId, string $sku): array
         FROM delegate_order_items i
         JOIN delegate_orders o ON o.id = i.delegate_order_id AND o.delegate_customer_id = ?
         JOIN delegate_clients c ON c.id = o.delegate_client_id AND c.delegate_customer_id = ?
-        WHERE i.sku = ?
+        WHERE UPPER(TRIM(i.sku)) = ?
         ORDER BY i.is_sorted ASC, o.id ASC, i.id ASC
     ');
     $stmt->execute([$ownerId, $ownerId, $sku]);

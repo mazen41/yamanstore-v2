@@ -22,12 +22,15 @@ try {
     <div class="sub">يعرض المنتجات المطابقة من طلباتك وعملائك فقط. يمكنك الفرز أو إلغاء الفرز لكل منتج أو للمحدد.</div>
     <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <button class="ds-btn ds-btn-primary" type="button" id="dsScanStart">تشغيل الكاميرا</button>
+        <button class="ds-btn ds-btn-ghost" type="button" id="dsCamScan" hidden>قراءة SKU من الكاميرا</button>
     </div>
     <video id="dsScanVideo" playsinline muted hidden style="width:100%;max-width:420px;border-radius:12px;margin-top:10px;background:#000"></video>
     <form id="dsScanForm" style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
         <input id="dsScanSku" class="ds-input ds-num" type="text" inputmode="latin" autocomplete="off" placeholder="رمز SKU" style="flex:1 1 220px" dir="ltr">
         <button class="ds-btn ds-btn-primary" type="submit">بحث</button>
     </form>
+    <p id="dsScanStatus" class="sub" role="status" aria-live="polite" style="margin:8px 0 0;font-weight:700"></p>
+    <div id="dsScanDebug" class="sub ds-num" dir="ltr" style="margin-top:6px;font-size:.75rem;opacity:.8;word-break:break-all">debug: waiting</div>
 </section>
 
 <section class="ds-card" style="display:flex;gap:8px;flex-wrap:wrap">

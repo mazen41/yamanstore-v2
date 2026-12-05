@@ -41,6 +41,7 @@
         }
         return fetch(url, {
             method: 'POST',
+            credentials: 'same-origin',
             headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken() },
             body: JSON.stringify(body || {})
         }).then(function (res) {
