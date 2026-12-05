@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 function yaman_delegate_auth(PDO $db, bool $requireCsrf = false, ?string $tokenOverride = null): array
 {
+    // Retired: legacy delegate sorting. Delegates use customer_portal/delegate_sorting/.
+    http_response_code(403); exit('غير مصرح');
     if (session_status() !== PHP_SESSION_ACTIVE) session_start();
     require_once __DIR__ . '/../includes/csrf.php';
     $token = trim((string)($tokenOverride ?? $_POST['portal_token'] ?? $_GET['token'] ?? ''));

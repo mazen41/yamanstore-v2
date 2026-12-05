@@ -1,4 +1,7 @@
 <?php
+// Retired: legacy delegate sorting. Delegates use customer_portal/delegate_sorting/.
+http_response_code(403); header('Content-Type: text/plain; charset=utf-8'); exit('غير مصرح');
+
 require_once __DIR__ . '/../config/database.php'; require_once __DIR__ . '/delegate_sort_helpers.php';
 $delegate=yaman_delegate_auth($db,$_SERVER['REQUEST_METHOD']==='POST'); $owner=(int)$delegate['id']; $token=(string)$delegate['portal_token'];
 $id=(int)($_GET['id']??$_POST['id']??0); $row=null; $links=[];

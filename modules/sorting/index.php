@@ -941,5 +941,6 @@ document.addEventListener('DOMContentLoaded', function() {
   });
 });
 </script>
+<?php include __DIR__ . '/delegate_panel.php'; ?>
 
 <?php include '../../includes/footer.php'; ?>

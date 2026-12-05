@@ -1,4 +1,7 @@
 <?php
+// Retired: legacy delegate sorting. Delegates use customer_portal/delegate_sorting/.
+http_response_code(403); header('Content-Type: text/plain; charset=utf-8'); exit('غير مصرح');
+
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../includes/shein_cart_session.php';
 require_once __DIR__ . '/delegate_sort_helpers.php';
