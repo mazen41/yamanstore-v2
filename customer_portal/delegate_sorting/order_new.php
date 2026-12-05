@@ -4,21 +4,25 @@ require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../includes/csrf.php';
 require_once __DIR__ . '/../../includes/delegate_sorting.php';
 require_once __DIR__ . '/_layout.php';
-$token = (string)($_GET['token'] ?? '');
-$delegate = ds_auth_delegate($db, $token);
-if ($delegate === null) { ds_forbidden_and_exit(); }
-$ownerId = (int)$delegate['id'];
-$tq = 'token=' . rawurlencode($token);
-$clients = ds_list_clients($db, $ownerId, '');
-$activeClients = array_values(array_filter($clients, static fn($c) => (int)$c['is_active'] === 1));
-$preselect = (int)($_GET['client_id'] ?? 0);
-if (!$activeClients) {
+try {
+    $token = (string)($_GET['token'] ?? '');
+    $delegate = ds_auth_delegate($db, $token);
+    if ($delegate === null) { ds_forbidden_and_exit(); }
+    $ownerId = (int)$delegate['id'];
+    $tq = 'token=' . rawurlencode($token);
+    $clients = ds_list_clients($db, $ownerId, '');
+    $activeClients = array_values(array_filter($clients, static fn($c) => (int)$c['is_active'] === 1));
+    $preselect = (int)($_GET['client_id'] ?? 0);
+    if (!$activeClients) {
+        ds_page_start('طلب جديد', 'index.php?' . $tq);
+        echo '<section class="ds-card ds-empty"><p style="margin:0 0 12px">أضف عميلًا نشطًا أولًا لإنشاء طلب.</p><a class="ds-btn ds-btn-primary" href="clients.php?' . $tq . '&amp;new=1">إضافة عميل</a></section>';
+        ds_page_end();
+        exit;
+    }
     ds_page_start('طلب جديد', 'index.php?' . $tq);
-    echo '<section class="ds-card ds-empty"><p style="margin:0 0 12px">أضف عميلًا نشطًا أولًا لإنشاء طلب.</p><a class="ds-btn ds-btn-primary" href="clients.php?' . $tq . '&amp;new=1">إضافة عميل</a></section>';
-    ds_page_end();
-    exit;
+} catch (Throwable $e) {
+    ds_render_fatal_error($e);
 }
-ds_page_start('طلب جديد', 'index.php?' . $tq);
 ?>
 <form id="dsOrderForm" class="ds-card" novalidate>
     <input type="hidden" id="dsImportToken" name="import_token" value="">

@@ -13,6 +13,18 @@ function ds_forbidden_and_exit(): never
     exit;
 }
 
+function ds_render_fatal_error(Throwable $e): never
+{
+    error_log('[delegate_sorting] ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
+    if (!headers_sent()) {
+        http_response_code(500);
+    }
+    $errorTitle = 'تعذر تحميل الصفحة';
+    $errorHint = 'حدث خطأ غير متوقع أثناء تحميل البيانات. يرجى المحاولة مرة أخرى أو التواصل مع الدعم.';
+    require __DIR__ . '/../sorting_error_card.php';
+    exit;
+}
+
 function ds_page_start(string $title, string $backHref = 'index.php', string $bodyClass = ''): void
 {
     if (session_status() !== PHP_SESSION_ACTIVE) {

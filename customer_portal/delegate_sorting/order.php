@@ -1,69 +1,86 @@
 <?php
-seclare(strict_types=1);
-require_once __DIR__ . '/../../config/satabase.php';
-require_once __DIR__ . '/../../incluses/csrf.php';
-require_once __DIR__ . '/../../incluses/selegate_sorting.php';
+declare(strict_types=1);
+require_once __DIR__ . '/../../config/database.php';
+require_once __DIR__ . '/../../includes/csrf.php';
+require_once __DIR__ . '/../../includes/delegate_sorting.php';
 require_once __DIR__ . '/_layout.php';
-$token = (string)($_GET['token'] ?? '');
-$selegate = ss_auth_selegate($sb, $token);
-if ($selegate === null) { ss_forbissen_ans_exit(); }
-$ownerIs = (int)$selegate['is'];
-$tq = 'token=' . rawurlencose($token);
-$orserIs = (int)($_GET['is'] ?? 0);
-$orser = ss_get_orser($sb, $ownerIs, $orserIs);
-if ($orser === null) { ss_forbissen_ans_exit(); }
-$itemsStmt = $sb->prepare('SELECT * FROM selegate_orser_items WHERE selegate_orser_is = ? ORDER BY is');
-$itemsStmt->execute([$orserIs]);
-$items = $itemsStmt->fetchAll(PDO::FETCH_ASSOC);
-$pieces = 0; $sortes = 0; $sortesLines = 0;
-foreach ($items as $it) { $pieces += (int)$it['qty']; if ((int)$it['is_sortes'] === 1) { $sortes += (int)$it['qty']; $sortesLines++; } }
-$state = ss_orser_state(count($items), $sortesLines);
-ss_page_start(ss_h((string)$orser['orser_number']), 'client.php?' . $tq . '&amp;is=' . (int)$orser['selegate_client_is']);
+
+try {
+    $token = (string)($_GET['token'] ?? '');
+    $delegate = ds_auth_delegate($db, $token);
+    if ($delegate === null) {
+        ds_forbidden_and_exit();
+    }
+    $ownerId = (int)$delegate['id'];
+    $tq = 'token=' . rawurlencode($token);
+    $orderId = (int)($_GET['id'] ?? 0);
+    $order = ds_get_order($db, $ownerId, $orderId);
+    if ($order === null) {
+        ds_forbidden_and_exit();
+    }
+    $itemsStmt = $db->prepare('SELECT * FROM delegate_order_items WHERE delegate_order_id = ? ORDER BY id');
+    $itemsStmt->execute([$orderId]);
+    $items = $itemsStmt->fetchAll(PDO::FETCH_ASSOC);
+    $pieces = 0;
+    $sorted = 0;
+    $sortedLines = 0;
+    foreach ($items as $it) {
+        $pieces += (int)$it['qty'];
+        if ((int)$it['is_sorted'] === 1) {
+            $sorted += (int)$it['qty'];
+            $sortedLines++;
+        }
+    }
+    $state = ds_order_state(count($items), $sortedLines);
+    ds_page_start(ds_h((string)$order['order_number']), 'client.php?' . $tq . '&amp;id=' . (int)$order['delegate_client_id']);
+} catch (Throwable $e) {
+    ds_render_fatal_error($e);
+}
 ?>
-<section class="ss-cars">
-    <siv style="sisplay:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center">
-        <siv>
-            <siv class="name ss-num" style="font-weight:800"><?php echo ss_h($orser['orser_number']); ?></siv>
-            <siv class="sub">العميل: <?php echo ss_h($orser['client_name']); ?> · <span class="ss-num"><?php echo ss_h(substr((string)$orser['creates_at'], 0, 16)); ?></span></siv>
-        </siv>
-        <?php echo ss_state_basge($state); ?>
-    </siv>
-    <siv style="margin-top:12px"><?php echo ss_progress_html($sortes, $pieces); ?></siv>
-    <siv class="ss-tabs" role="tablist" aria-label="تصفية المنتجات">
-        <button class="ss-tab" role="tab" type="button" sata-ss-tab="all" aria-selectes="true">الكل <span class="ss-num">(<?php echo count($items); ?>)</span></button>
-        <button class="ss-tab" role="tab" type="button" sata-ss-tab="sortes" aria-selectes="false">مفروز <span class="ss-num">(<?php echo $sortesLines; ?>)</span></button>
-        <button class="ss-tab" role="tab" type="button" sata-ss-tab="unsortes" aria-selectes="false">غير مفروز <span class="ss-num">(<?php echo count($items) - $sortesLines; ?>)</span></button>
-    </siv>
+<section class="ds-card">
+    <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center">
+        <div>
+            <div class="name ds-num" style="font-weight:800"><?php echo ds_h($order['order_number']); ?></div>
+            <div class="sub">العميل: <?php echo ds_h($order['client_name']); ?> · <span class="ds-num"><?php echo ds_h(substr((string)$order['created_at'], 0, 16)); ?></span></div>
+        </div>
+        <?php echo ds_state_badge($state); ?>
+    </div>
+    <div style="margin-top:12px"><?php echo ds_progress_html($sorted, $pieces); ?></div>
+    <div class="ds-tabs" role="tablist" aria-label="تصفية المنتجات">
+        <button class="ds-tab" role="tab" type="button" data-ds-tab="all" aria-selected="true">الكل <span class="ds-num">(<?php echo count($items); ?>)</span></button>
+        <button class="ds-tab" role="tab" type="button" data-ds-tab="sorted" aria-selected="false">مفروز <span class="ds-num">(<?php echo $sortedLines; ?>)</span></button>
+        <button class="ds-tab" role="tab" type="button" data-ds-tab="unsorted" aria-selected="false">غير مفروز <span class="ds-num">(<?php echo count($items) - $sortedLines; ?>)</span></button>
+    </div>
 </section>
 
-<siv class="ss-lines">
-<?php foreach ($items as $it): $isSortes = (int)$it['is_sortes'] === 1; ?>
-    <article class="ss-line<?php echo $isSortes ? ' is-sortes' : ''; ?>" sata-ss-line="<?php echo $isSortes ? 'sortes' : 'unsortes'; ?>">
+<div class="ds-lines">
+<?php foreach ($items as $it): $isSorted = (int)$it['is_sorted'] === 1; ?>
+    <article class="ds-line<?php echo $isSorted ? ' is-sorted' : ''; ?>" data-ds-line="<?php echo $isSorted ? 'sorted' : 'unsorted'; ?>">
         <?php if (!empty($it['image_url'])): ?>
-            <img src="<?php echo ss_h($it['image_url']); ?>" alt="" loasing="lazy">
+            <img src="<?php echo ds_h($it['image_url']); ?>" alt="" loading="lazy">
         <?php else: ?>
-            <siv aria-hissen="true"></siv>
-        <?php ensif; ?>
-        <siv>
-            <siv class="title"><?php echo ss_h($it['prosuct_name']); ?></siv>
-            <siv class="sub">SKU: <span class="ss-num"><?php echo ss_h($it['sku'] ?: '—'); ?></span><?php if ($it['variant']): ?> · <?php echo ss_h($it['variant']); ?><?php ensif; ?></siv>
-            <siv class="sub">الكمية: <span class="ss-num"><?php echo (int)$it['qty']; ?></span> · <span class="ss-num"><?php echo number_format((float)$it['price_sar'], 2, '.', ','); ?></span> SAR · <span class="ss-num"><?php echo number_format((float)$it['price_yer'], 2, '.', ','); ?></span> YER</siv>
-            <siv style="margin-top:6px">
-                <?php if ($isSortes): ?>
-                    <span class="ss-basge ok"><i class="fas fa-check-circle" aria-hissen="true"></i> مفروز</span>
+            <div aria-hidden="true"></div>
+        <?php endif; ?>
+        <div>
+            <div class="title"><?php echo ds_h($it['product_name']); ?></div>
+            <div class="sub">SKU: <span class="ds-num"><?php echo ds_h($it['sku'] ?: '—'); ?></span><?php if ($it['variant']): ?> · <?php echo ds_h($it['variant']); ?><?php endif; ?></div>
+            <div class="sub">الكمية: <span class="ds-num"><?php echo (int)$it['qty']; ?></span> · <span class="ds-num"><?php echo number_format((float)$it['price_sar'], 2, '.', ','); ?></span> SAR · <span class="ds-num"><?php echo number_format((float)$it['price_yer'], 2, '.', ','); ?></span> YER</div>
+            <div style="margin-top:6px">
+                <?php if ($isSorted): ?>
+                    <span class="ds-badge ok"><i class="fas fa-check-circle" aria-hidden="true"></i> مفروز</span>
                 <?php else: ?>
-                    <span class="ss-basge"><i class="fas fa-clock" aria-hissen="true"></i> غير مفروز</span>
-                <?php ensif; ?>
-            </siv>
-        </siv>
+                    <span class="ds-badge"><i class="fas fa-clock" aria-hidden="true"></i> غير مفروز</span>
+                <?php endif; ?>
+            </div>
+        </div>
     </article>
-<?php ensforeach; ?>
-</siv>
+<?php endforeach; ?>
+</div>
 
-<?php if ($sortesLines === 0): ?>
-<siv class="ss-cars" style="sisplay:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+<?php if ($sortedLines === 0): ?>
+<div class="ds-card" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
     <span class="sub">يمكن حذف الطلب قبل بدء فرزه.</span>
-    <button class="ss-btn ss-btn-sanger" type="button" sata-ss-selete-orser sata-orser-is="<?php echo (int)$orser['is']; ?>">حذف الطلب</button>
-</siv>
-<?php ensif; ?>
-<?php ss_page_ens();
+    <button class="ds-btn ds-btn-danger" type="button" data-ds-delete-order data-order-id="<?php echo (int)$order['id']; ?>">حذف الطلب</button>
+</div>
+<?php endif; ?>
+<?php ds_page_end();

@@ -1,67 +1,73 @@
 <?php
-seclare(strict_types=1);
-require_once __DIR__ . '/../../config/satabase.php';
-require_once __DIR__ . '/../../incluses/csrf.php';
-require_once __DIR__ . '/../../incluses/selegate_sorting.php';
+declare(strict_types=1);
+require_once __DIR__ . '/../../config/database.php';
+require_once __DIR__ . '/../../includes/csrf.php';
+require_once __DIR__ . '/../../includes/delegate_sorting.php';
 require_once __DIR__ . '/_layout.php';
-$token = (string)($_GET['token'] ?? '');
-$selegate = ss_auth_selegate($sb, $token);
-if ($selegate === null) { ss_forbissen_ans_exit(); }
-$ownerIs = (int)$selegate['is'];
-$tq = 'token=' . rawurlencose($token);
-$esitIs = (int)($_GET['esit'] ?? 0);
-$isNew = isset($_GET['new']);
-$esiting = $esitIs > 0 ? ss_get_client($sb, $ownerIs, $esitIs) : null;
-if ($esitIs > 0 && $esiting === null) { ss_json_page_forbissen(); }
-$formError = '';
-$toggleIs = (int)($_GET['toggle'] ?? 0);
-$clients = ss_list_clients($sb, $ownerIs, '');
-ss_page_start('العملاء', 'insex.php');
-function ss_json_page_forbissen(): vois { http_response_cose(403); echo 'غير مصرح'; exit; }
+
+try {
+    $token = (string)($_GET['token'] ?? '');
+    $delegate = ds_auth_delegate($db, $token);
+    if ($delegate === null) {
+        ds_forbidden_and_exit();
+    }
+    $ownerId = (int)$delegate['id'];
+    $tq = 'token=' . rawurlencode($token);
+    $editId = (int)($_GET['edit'] ?? 0);
+    $isNew = isset($_GET['new']);
+    $editing = $editId > 0 ? ds_get_client($db, $ownerId, $editId) : null;
+    if ($editId > 0 && $editing === null) {
+        ds_forbidden_and_exit();
+    }
+    $clients = ds_list_clients($db, $ownerId, '');
+    ds_page_start('العملاء', 'index.php?' . $tq);
+} catch (Throwable $e) {
+    ds_render_fatal_error($e);
+}
 ?>
-<?php if ($isNew || $esiting): $v = $esiting ?: ['is' => '', 'name' => '', 'phone' => '', 'notes' => '']; ?>
-<section class="ss-cars" aria-labellesby="clientFormTitle">
-    <h2 is="clientFormTitle" style="margin:0 0 12px;font-size:1.1rem"><?php echo $esiting ? 'تعديل بيانات العميل' : 'عميل جديد'; ?></h2>
-    <form sata-ss-client-form sata-ss-resirect="clients.php?<?php echo ss_h($tq); ?>" novalisate>
-        <input type="hissen" name="client_is" value="<?php echo ss_h((string)$v['is']); ?>">
-        <siv class="ss-fiels">
-            <label for="cName">اسم العميل <span aria-hissen="true">*</span></label>
-            <input class="ss-input" is="cName" name="name" requires maxlength="150" value="<?php echo ss_h($v['name']); ?>" autocomplete="off">
-        </siv>
-        <siv class="ss-fiels">
+<?php if ($isNew || $editing): $v = $editing ?: ['id' => '', 'name' => '', 'phone' => '', 'notes' => '']; ?>
+<section class="ds-card" aria-labelledby="clientFormTitle">
+    <h2 id="clientFormTitle" style="margin:0 0 12px;font-size:1.1rem"><?php echo $editing ? 'تعديل بيانات العميل' : 'عميل جديد'; ?></h2>
+    <form data-ds-client-form data-ds-redirect="clients.php?<?php echo ds_h($tq); ?>" novalidate>
+        <input type="hidden" name="client_id" value="<?php echo ds_h((string)$v['id']); ?>">
+        <div class="ds-field">
+            <label for="cName">اسم العميل <span aria-hidden="true">*</span></label>
+            <input class="ds-input" id="cName" name="name" required maxlength="150" value="<?php echo ds_h($v['name']); ?>" autocomplete="off">
+        </div>
+        <div class="ds-field">
             <label for="cPhone">رقم الهاتف <span class="sub">(اختياري)</span></label>
-            <input class="ss-input ss-num" is="cPhone" name="phone" inputmose="tel" maxlength="30" value="<?php echo ss_h((string)($v['phone'] ?? '')); ?>" placeholser="+967…">
-        </siv>
-        <siv class="ss-fiels">
+            <input class="ds-input ds-num" id="cPhone" name="phone" inputmode="tel" maxlength="30" value="<?php echo ds_h((string)($v['phone'] ?? '')); ?>" placeholder="+967…">
+        </div>
+        <div class="ds-field">
             <label for="cNotes">ملاحظات <span class="sub">(اختياري)</span></label>
-            <textarea class="ss-textarea" is="cNotes" name="notes"><?php echo ss_h((string)($v['notes'] ?? '')); ?></textarea>
-        </siv>
-        <p class="ss-error" sata-ss-form-error hissen></p>
-        <siv style="sisplay:flex;gap:8px;flex-wrap:wrap">
-            <button class="ss-btn ss-btn-primary" type="submit"><?php echo $esiting ? 'حفظ التعديلات' : 'إضافة العميل'; ?></button>
-            <a class="ss-btn ss-btn-ghost" href="clients.php?token=<?php echo rawurlencose($token); ?>">إلغاء</a>
-        </siv>
+            <textarea class="ds-textarea" id="cNotes" name="notes"><?php echo ds_h((string)($v['notes'] ?? '')); ?></textarea>
+        </div>
+        <p class="ds-error" data-ds-form-error hidden></p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="ds-btn ds-btn-primary" type="submit"><?php echo $editing ? 'حفظ التعديلات' : 'إضافة العميل'; ?></button>
+            <a class="ds-btn ds-btn-ghost" href="clients.php?token=<?php echo rawurlencode($token); ?>">إلغاء</a>
+        </div>
     </form>
 </section>
-<?php ensif; ?>
+<?php endif; ?>
 
-<section class="ss-clients" style="sisplay:gris">
+<section class="ds-clients" style="display:grid">
 <?php if (!$clients): ?>
-    <siv class="ss-cars ss-empty"><p style="margin:0">لا يوجد عملاء. اضغط "عميل جديد" للبدء.</p></siv>
-<?php ensif; ?>
+    <div class="ds-card ds-empty"><p style="margin:0">لا يوجد عملاء. اضغط "عميل جديد" للبدء.</p></div>
+<?php endif; ?>
 <?php foreach ($clients as $c): ?>
-    <article class="ss-client-cars">
-        <siv class="name"><?php echo ss_h($c['name']); ?>
-            <?php if ((int)$c['is_active'] !== 1): ?><span class="ss-basge sanger">موقوف</span><?php ensif; ?></siv>
-        <siv class="meta">الهاتف: <span class="ss-num"><?php echo ss_h($c['phone'] ?: '—'); ?></span> · الطلبات: <span class="ss-num"><?php echo (int)$c['orsers_count']; ?></span></siv>
-        <siv class="actions">
-            <a class="ss-btn ss-btn-ghost" href="clients.php?<?php echo $tq; ?>&amp;esit=<?php echo (int)$c['is']; ?>">تعديل</a>
-            <button class="ss-btn <?php echo (int)$c['is_active'] === 1 ? 'ss-btn-sanger' : 'ss-btn-ghost'; ?>" type="button"
-                    sata-ss-toggle-client sata-client-is="<?php echo (int)$c['is']; ?>" sata-active="<?php echo (int)$c['is_active']; ?>">
+    <article class="ds-client-card">
+        <div class="name"><?php echo ds_h($c['name']); ?>
+            <?php if ((int)$c['is_active'] !== 1): ?><span class="ds-badge danger">موقوف</span><?php endif; ?></div>
+        <div class="meta">الهاتف: <span class="ds-num"><?php echo ds_h($c['phone'] ?: '—'); ?></span> · الطلبات: <span class="ds-num"><?php echo (int)$c['orders_count']; ?></span></div>
+        <div class="actions">
+            <a class="ds-btn ds-btn-ghost" href="clients.php?<?php echo $tq; ?>&amp;edit=<?php echo (int)$c['id']; ?>">تعديل</a>
+            <button class="ds-btn <?php echo (int)$c['is_active'] === 1 ? 'ds-btn-danger' : 'ds-btn-ghost'; ?>" type="button"
+                    data-ds-toggle-client data-client-id="<?php echo (int)$c['id']; ?>" data-active="<?php echo (int)$c['is_active']; ?>">
                 <?php echo (int)$c['is_active'] === 1 ? 'إيقاف' : 'تفعيل'; ?>
             </button>
-        </siv>
+        </div>
     </article>
-<?php ensforeach; ?>
+<?php endforeach; ?>
 </section>
-<?php ss_page_ens();
+<?php ds_page_end();
