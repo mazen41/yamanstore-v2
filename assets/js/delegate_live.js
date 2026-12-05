@@ -59,16 +59,22 @@
         });
     });
 
-    // ---------- scan page: SKU lookup across this delegate's lines only ----------
+    // ---------- scan page: SKU lookup + YamanSkuScanner (auto camera, no server OCR) ----------
     var scanForm = document.getElementById('dsScanForm');
     var scanInput = document.getElementById('dsScanSku');
     var scanResults = document.getElementById('dsScanResults');
     var scanStatusEl = document.getElementById('dsScanStatus');
     var scanDebugEl = document.getElementById('dsScanDebug');
+    var sessionSortedEl = document.getElementById('dsSessionSortedCount');
+    var autoSortToggle = document.getElementById('dsAutoSortToggle');
     var currentSku = '';
-    var scanBusy = false;
+    var knownSkus = [];
+    var sessionSortedCount = 0;
 
     function normalizeSku(raw) {
+        if (window.YamanSkuScanner && window.YamanSkuScanner.normalizeSku) {
+            return window.YamanSkuScanner.normalizeSku(raw);
+        }
         return String(raw || '').replace(/[\s\r\n]+/g, '').trim().toUpperCase();
     }
 
@@ -80,13 +86,59 @@
 
     function updateDebug(info) {
         if (!scanDebugEl) { return; }
-        var parts = [
-            'val=' + (info.val || '—'),
-            'status=' + (info.status !== undefined ? String(info.status) : '—'),
-            'results=' + (info.count !== undefined ? String(info.count) : '—')
-        ];
-        if (info.note) { parts.push(info.note); }
-        scanDebugEl.textContent = parts.join(' | ');
+        var raw = info.raw !== undefined ? info.raw : '—';
+        var sku = info.sku !== undefined ? info.sku : (info.matched !== undefined ? info.matched : '—');
+        var ms = info.ms !== undefined ? info.ms + ' ms' : '—';
+        var st = info.status !== undefined ? ' | status=' + info.status : '';
+        var cnt = info.count !== undefined ? ' | results=' + info.count : '';
+        scanDebugEl.textContent = 'raw: ' + raw + ' | sku: ' + sku + ' | ' + ms + st + cnt;
+    }
+
+    function bumpSessionSorted(delta) {
+        sessionSortedCount = Math.max(0, sessionSortedCount + delta);
+        if (sessionSortedEl) { sessionSortedEl.textContent = String(sessionSortedCount); }
+    }
+
+    function loadKnownSkus() {
+        return DS.postJson('ajax/list_skus.php', {}).then(function (res) {
+            if (res && res.success && Array.isArray(res.skus)) {
+                knownSkus = res.skus;
+            }
+            return knownSkus;
+        });
+    }
+
+    function showUndoToast(message, undoIds) {
+        var stack = document.getElementById('dsToasts');
+        if (!stack) {
+            DS.toast(message, 'ok');
+            return;
+        }
+        var el = document.createElement('div');
+        el.className = 'ds-toast ok';
+        el.style.display = 'flex';
+        el.style.alignItems = 'center';
+        el.style.gap = '10px';
+        var span = document.createElement('span');
+        span.textContent = message;
+        var undoBtn = document.createElement('button');
+        undoBtn.type = 'button';
+        undoBtn.textContent = 'تراجع';
+        undoBtn.style.cssText = 'background:#fff;color:#166534;border:0;border-radius:6px;padding:4px 10px;font-weight:800;cursor:pointer';
+        undoBtn.addEventListener('click', function () {
+            el.remove();
+            DS.postJson('ajax/item_sort.php', { ids: undoIds, sorted: false }).then(function (r) {
+                if (r && r.success) {
+                    bumpSessionSorted(-(r.changed || 0));
+                    DS.toast('تم التراجع عن الفرز', 'ok');
+                    if (currentSku) { searchSku(currentSku, false); }
+                }
+            });
+        });
+        el.appendChild(span);
+        el.appendChild(undoBtn);
+        stack.appendChild(el);
+        setTimeout(function () { if (el.parentNode) { el.remove(); } }, 5500);
     }
 
     function updateBulkButtons() {
@@ -100,7 +152,7 @@
     function renderScanResults(lines, searchedSku) {
         if (!scanResults) { return; }
         if (!lines.length) {
-            var noResMsg = 'لا توجد منتجات بهذا الرمز (' + esc(searchedSku || currentSku) + ') في طلباتك.';
+            var noResMsg = 'SKU غير موجود في طلباتك (' + esc(searchedSku || currentSku) + ').';
             scanResults.innerHTML = '<div class="ds-card sub">' + noResMsg + '</div>';
             setScanStatus(noResMsg, 'err');
             updateBulkButtons();
@@ -111,10 +163,10 @@
             var id = Number(l.id);
             var isSorted = Number(l.is_sorted) === 1;
             var action = isSorted
-                ? '<button class="ds-btn ds-btn-ghost" type="button" data-scan-action="unsort" data-line-id="' + id + '">إلغاء الفرز</button>'
-                : '<button class="ds-btn ds-btn-primary" type="button" data-scan-action="sort" data-line-id="' + id + '">فرز</button>';
+                ? '<button class="ds-btn ds-btn-ghost" type="button" style="min-height:44px" data-scan-action="unsort" data-line-id="' + id + '">إلغاء الفرز</button>'
+                : '<button class="ds-btn ds-btn-primary" type="button" style="min-height:44px" data-scan-action="sort" data-line-id="' + id + '">فرز</button>';
             return '<article class="ds-line' + (isSorted ? ' is-sorted' : '') + '">'
-                + '<div><input type="checkbox" class="ds-pick" value="' + id + '" aria-label="تحديد"></div>'
+                + '<div><input type="checkbox" class="ds-pick" value="' + id + '" aria-label="تحديد" style="width:20px;height:20px"></div>'
                 + '<div><div class="title">' + esc(l.product_name) + '</div>'
                 + '<div class="sub">العميل: ' + esc(l.client_name) + ' · الطلب: <span class="ds-num">' + esc(l.order_number) + '</span>'
                 + ' · الكمية: <span class="ds-num">' + Number(l.qty) + '</span></div>'
@@ -125,30 +177,27 @@
         updateBulkButtons();
     }
 
-    function searchSku(rawSku) {
+    function searchSku(rawSku, allowAutoSort) {
         var sku = normalizeSku(rawSku);
         if (!sku) {
             setScanStatus('أدخل رمز SKU صحيحاً', 'err');
             DS.toast('أدخل رمز SKU', 'err');
-            updateDebug({ val: '(empty)', status: 'client-skip', count: 0 });
+            updateDebug({ raw: rawSku || '(empty)', sku: '—', status: 'client-skip', count: 0 });
             return Promise.resolve(null);
         }
         if (scanInput) { scanInput.value = sku; }
         currentSku = sku;
-        scanBusy = true;
+        var t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
         setScanStatus('جارٍ البحث عن ' + sku + '…', 'info');
-        updateDebug({ val: sku, status: 'pending', count: '…' });
-        console.log('[ds-scan] find_sku request', { raw: rawSku, normalized: sku });
 
         return DS.postJson('ajax/find_sku.php', { sku: sku }).then(function (res) {
+            var ms = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
             var httpStatus = res.__status !== undefined ? res.__status : '?';
-            console.log('[ds-scan] find_sku response', { status: httpStatus, res: res });
-
             if (httpStatus === 0) {
                 var netMsg = 'تعذر الاتصال بالخادم؛ تحقق من الإنترنت وحاول مرة أخرى.';
                 setScanStatus(netMsg, 'err');
                 DS.toast(netMsg, 'err');
-                updateDebug({ val: sku, status: 0, count: 0, note: 'network-error' });
+                updateDebug({ raw: rawSku, sku: sku, ms: ms, status: 0, count: 0 });
                 if (scanResults) { scanResults.innerHTML = '<div class="ds-card sub" style="color:#b91c1c">' + esc(netMsg) + '</div>'; }
                 return null;
             }
@@ -156,7 +205,7 @@
                 var authMsg = res.message || 'انتهت صلاحية الجلسة؛ حدّث الصفحة وأعد المحاولة.';
                 setScanStatus(authMsg, 'err');
                 DS.toast(authMsg, 'err');
-                updateDebug({ val: sku, status: httpStatus, count: 0, note: 'auth-or-csrf' });
+                updateDebug({ raw: rawSku, sku: sku, ms: ms, status: httpStatus, count: 0 });
                 if (scanResults) { scanResults.innerHTML = '<div class="ds-card sub" style="color:#b91c1c">' + esc(authMsg) + '</div>'; }
                 return null;
             }
@@ -164,15 +213,30 @@
                 var errMsg = res.message || 'تعذر البحث';
                 setScanStatus(errMsg, 'err');
                 DS.toast(errMsg, 'err');
-                updateDebug({ val: sku, status: httpStatus, count: 0, note: errMsg });
+                updateDebug({ raw: rawSku, sku: sku, ms: ms, status: httpStatus, count: 0 });
                 return null;
             }
             var lines = Array.isArray(res.lines) ? res.lines : [];
-            updateDebug({ val: sku, status: httpStatus, count: lines.length });
+            updateDebug({ raw: rawSku, sku: sku, ms: ms, status: httpStatus, count: lines.length });
             renderScanResults(lines, sku);
+
+            if (allowAutoSort && autoSortToggle && autoSortToggle.checked && lines.length) {
+                var firstUnsorted = null;
+                for (var i = 0; i < lines.length; i++) {
+                    if (Number(lines[i].is_sorted) === 0) { firstUnsorted = lines[i]; break; }
+                }
+                if (firstUnsorted) {
+                    var targetId = Number(firstUnsorted.id);
+                    DS.postJson('ajax/item_sort.php', { ids: [targetId], sorted: true }).then(function (sortRes) {
+                        if (sortRes && sortRes.success) {
+                            bumpSessionSorted(sortRes.changed || 1);
+                            showUndoToast('تم الفرز التلقائي: ' + firstUnsorted.order_number, [targetId]);
+                            searchSku(sku, false);
+                        }
+                    });
+                }
+            }
             return lines;
-        }).finally(function () {
-            scanBusy = false;
         });
     }
 
@@ -181,15 +245,16 @@
         if (!sorted && !window.confirm(ids.length > 1 ? UNSORT_MANY_CONFIRM : UNSORT_CONFIRM)) { return; }
         DS.postJson('ajax/item_sort.php', { ids: ids, sorted: sorted }).then(function (res) {
             if (!res.success) { DS.toast(res.message || 'تعذر حفظ التغيير', 'err'); return; }
+            bumpSessionSorted(sorted ? (res.changed || 0) : -(res.changed || 0));
             DS.toast(res.message, 'ok');
-            if (currentSku) { searchSku(currentSku); }
+            if (currentSku) { searchSku(currentSku, false); }
         });
     }
 
     if (scanForm) {
         scanForm.addEventListener('submit', function (event) {
             event.preventDefault();
-            searchSku(scanInput ? scanInput.value : '');
+            searchSku(scanInput ? scanInput.value : '', false);
         });
     }
 
@@ -216,190 +281,94 @@
     if (unsortSelected) { unsortSelected.addEventListener('click', function () { applyLines(pickedIds(), false); }); }
     updateBulkButtons();
 
-    // ---------- camera scan: reference OCR capture (admin scanner) + BarcodeDetector ----------
-    var startBtn = document.getElementById('dsScanStart');
-    var camScanBtn = document.getElementById('dsCamScan');
-    var video = document.getElementById('dsScanVideo');
-    var stream = null;
-    var detector = null;
-    var timer = null;
-    var lastCode = '';
-    var lastCodeAt = 0;
+    if (scanForm && window.YamanSkuScanner) {
+        loadKnownSkus();
+        var startBtn = document.getElementById('dsScanStart');
+        var camWrap = document.getElementById('dsCamWrap');
+        var videoEl = document.getElementById('dsScanVideo');
+        var guideEl = document.getElementById('dsScanGuide');
+        var torchBtn = document.getElementById('dsTorchBtn');
+        var zoomWrap = document.getElementById('dsZoomWrap');
+        var zoomRange = document.getElementById('dsZoomRange');
+        var torchOn = false;
 
-    function stopCamera() {
-        if (timer) { clearInterval(timer); }
-        timer = null;
-        if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); }
-        stream = null;
-        detector = null;
-        lastCode = '';
-        lastCodeAt = 0;
-        if (video) { video.srcObject = null; video.hidden = true; }
-        if (camScanBtn) { camScanBtn.hidden = true; }
-        if (startBtn) { startBtn.textContent = 'تشغيل الكاميرا'; }
-    }
-
-    function extractSkuFromText(text) {
-        var clean = normalizeSku(text);
-        var m = clean.match(/S[KA][A-Z0-9_\-]{6,25}/);
-        if (m) { return m[0]; }
-        var fixed = clean
-            .replace(/^5K/, 'SK').replace(/SKK/, 'SK').replace(/5K(?=[A-Z0-9])/, 'SK')
-            .replace(/^5A/, 'SA').replace(/SAA/, 'SA').replace(/5A(?=[A-Z0-9])/, 'SA')
-            .replace(/[Il|](?=[0-9])/g, '1')
-            .replace(/O(?=[0-9])/g, '0')
-            .replace(/(?<=[0-9])O/g, '0');
-        m = fixed.match(/S[KA][A-Z0-9_\-]{6,25}/);
-        return m ? m[0] : null;
-    }
-
-    function captureFrameBlob(videoEl) {
-        return new Promise(function (resolve, reject) {
-            var canvas = document.createElement('canvas');
-            canvas.width = videoEl.videoWidth || 640;
-            canvas.height = videoEl.videoHeight || 480;
-            canvas.getContext('2d').drawImage(videoEl, 0, 0, canvas.width, canvas.height);
-            canvas.toBlob(function (blob) {
-                if (blob) { resolve(blob); }
-                else { reject(new Error('فشل التقاط الصورة من الكاميرا')); }
-            }, 'image/jpeg', 0.92);
-        });
-    }
-
-    function scanOnce() {
-        if (!detector || !video || !video.videoWidth || scanBusy) { return; }
-        detector.detect(video).then(function (codes) {
-            if (!codes || !codes.length) { return; }
-            var raw = codes[0].rawValue || '';
-            var normalized = normalizeSku(raw);
-            if (!normalized) { return; }
-            var now = Date.now();
-            if (normalized === lastCode && (now - lastCodeAt) < 3000) { return; }
-            lastCode = normalized;
-            lastCodeAt = now;
-            console.log('[ds-scan] BarcodeDetector decoded', { raw: raw, normalized: normalized, format: codes[0].format });
-            updateDebug({ val: normalized, status: 'decoded', count: '…', note: 'fmt=' + (codes[0].format || '?') });
-            searchSku(normalized);
-        }).catch(function (err) {
-            console.warn('[ds-scan] BarcodeDetector detect error', err);
-        });
-    }
-
-    if (camScanBtn) {
-        camScanBtn.addEventListener('click', function () {
-            if (!stream || !video || video.videoWidth < 20) {
-                setScanStatus('الكاميرا غير نشطة؛ شغّلها أولاً', 'err');
-                return;
-            }
-            var csrfMeta = document.querySelector('meta[name="ds-csrf"]');
-            var csrfVal = csrfMeta ? csrfMeta.getAttribute('content') : '';
-            var portalToken = new URLSearchParams(window.location.search).get('token') || '';
-            camScanBtn.disabled = true;
-            camScanBtn.textContent = 'جارٍ قراءة SKU…';
-            setScanStatus('جارٍ قراءة الملصق من الكاميرا…', 'info');
-            captureFrameBlob(video).then(function (blob) {
-                var fd = new FormData();
-                fd.append('image', blob, 'frame.jpg');
-                fd.append('portal_token', portalToken);
-                return fetch('ajax/ocr_proxy.php', {
-                    method: 'POST',
-                    credentials: 'same-origin',
-                    headers: { 'X-CSRF-Token': csrfVal },
-                    body: fd
-                });
-            }).then(function (res) {
-                return res.json().catch(function () {
-                    return { success: false, message: 'تعذر قراءة استجابة الخادم' };
-                }).then(function (data) {
-                    data.__status = res.status;
-                    return data;
-                });
-            }).then(function (data) {
-                console.log('[ds-scan] ocr_proxy response', data);
-                if (data.__status === 401 || data.__status === 403) {
-                    var authErr = data.message || 'انتهت صلاحية الجلسة؛ حدّث الصفحة';
-                    setScanStatus(authErr, 'err');
-                    DS.toast(authErr, 'err');
-                    updateDebug({ val: 'ocr', status: data.__status, count: 0, note: 'auth-error' });
+        var scanner = window.YamanSkuScanner.createScanner({
+            video: videoEl,
+            guide: guideEl,
+            vendorBase: '../../assets/vendor/scanner',
+            getKnownSkus: function () { return knownSkus; },
+            onState: function (state, msg) {
+                if (state === 'idle') {
+                    if (camWrap) { camWrap.hidden = true; }
+                    if (startBtn) { startBtn.textContent = 'تشغيل الكاميرا'; }
+                    torchOn = false;
+                    if (torchBtn) { torchBtn.setAttribute('aria-pressed', 'false'); }
                     return;
                 }
-                if (!data.success) {
-                    var ocrErr = data.message || 'تعذر قراءة الملصق';
-                    setScanStatus(ocrErr, 'err');
-                    DS.toast(ocrErr, 'err');
-                    updateDebug({ val: 'ocr', status: data.__status || 0, count: 0, note: ocrErr });
-                    return;
+                if (state === 'scanning') {
+                    if (camWrap) { camWrap.hidden = false; }
+                    if (startBtn) { startBtn.textContent = 'إيقاف الكاميرا'; }
                 }
-                var sku = data.sku || extractSkuFromText(data.raw_text || '');
-                if (!sku) {
-                    var noSkuMsg = 'لم يُعثر على رمز SKU واضح في الصورة؛ قرّب الكاميرا أو اكتبه يدوياً.';
-                    setScanStatus(noSkuMsg, 'err');
-                    DS.toast(noSkuMsg, 'err');
-                    updateDebug({ val: data.raw_text || '(none)', status: 200, count: 0, note: 'no-sku-in-ocr' });
-                    return;
+                setScanStatus(msg, (state === 'denied' || state === 'unavailable' || state === 'https_required') ? 'err' : 'ok');
+                if (state === 'denied' || state === 'unavailable' || state === 'https_required') {
+                    DS.toast(msg, 'err');
                 }
-                searchSku(sku);
-            }).catch(function (err) {
-                console.error('[ds-scan] ocr error', err);
-                var msg = (err && err.message) ? err.message : 'تعذر الاتصال بخدمة قراءة الملصق';
-                setScanStatus(msg, 'err');
-                DS.toast(msg, 'err');
-            }).finally(function () {
-                camScanBtn.disabled = false;
-                camScanBtn.textContent = 'قراءة SKU من الكاميرا';
-            });
-        });
-    }
-
-    if (startBtn) {
-        startBtn.addEventListener('click', function () {
-            if (stream) { stopCamera(); return; }
-            if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-                var unavailMsg = 'الكاميرا غير متاحة في هذا المتصفح (تأكد من فتح الرابط عبر HTTPS)؛ اكتب رمز SKU يدوياً.';
-                setScanStatus(unavailMsg, 'err');
-                DS.toast(unavailMsg, 'err');
-                updateDebug({ val: '—', status: 'no-mediaDevices', count: 0 });
-                return;
-            }
-            navigator.mediaDevices.getUserMedia({
-                video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }
-            }).then(function (s) {
-                stream = s;
-                video.srcObject = s;
-                video.hidden = false;
-                return video.play();
-            }).then(function () {
-                startBtn.textContent = 'إيقاف الكاميرا';
-                if (camScanBtn) { camScanBtn.hidden = false; }
-                var bdSupported = ('BarcodeDetector' in window);
-                if (bdSupported) {
-                    try {
-                        detector = new BarcodeDetector({ formats: ['code_128', 'ean_13', 'ean_8', 'qr_code', 'code_39'] });
-                        timer = setInterval(scanOnce, 600);
-                    } catch (bdErr) {
-                        console.warn('[ds-scan] BarcodeDetector init failed', bdErr);
-                        detector = null;
+            },
+            onCapabilities: function (caps) {
+                if (torchBtn) { torchBtn.hidden = !caps.torch; }
+                if (zoomWrap && zoomRange) {
+                    if (caps.zoom) {
+                        zoomRange.min = String(caps.zoom.min);
+                        zoomRange.max = String(caps.zoom.max);
+                        zoomRange.step = String(caps.zoom.step || 0.1);
+                        zoomRange.value = String(caps.zoom.value);
+                        zoomWrap.hidden = false;
+                    } else {
+                        zoomWrap.hidden = true;
                     }
                 }
-                setScanStatus(
-                    bdSupported
-                        ? 'الكاميرا تعمل — وجّهها على الباركود أو اضغط «قراءة SKU من الكاميرا»'
-                        : 'الكاميرا تعمل — وجّهها على الملصق ثم اضغط «قراءة SKU من الكاميرا»',
-                    'ok'
-                );
-                updateDebug({ val: 'camera-ready', status: bdSupported ? 'bd+ocr' : 'ocr-only', count: '—' });
-                console.log('[ds-scan] camera started', { barcodeDetector: bdSupported });
-            }).catch(function (err) {
-                stopCamera();
-                console.error('[ds-scan] getUserMedia error', err);
-                var name = (err && err.name) || '';
-                var msg = (name === 'NotAllowedError' || name === 'PermissionDeniedError')
-                    ? 'تم رفض إذن الكاميرا؛ اسمح بالوصول للكاميرا من إعدادات المتصفح.'
-                    : 'الكاميرا غير متاحة أو قيد الاستخدام في تطبيق آخر؛ اكتب رمز SKU يدوياً.';
-                setScanStatus(msg, 'err');
-                DS.toast(msg, 'err');
-                updateDebug({ val: '—', status: name || 'cam-error', count: 0 });
-            });
+            },
+            onDetected: function (sku, meta) {
+                updateDebug({ raw: meta.raw, sku: sku, ms: meta.ms });
+                searchSku(sku, true);
+            },
+            onNotFound: function (candidate, meta) {
+                setScanStatus('SKU غير موجود في طلباتك (' + candidate + ')', 'err');
+                updateDebug({ raw: candidate, sku: 'not_found', ms: meta.ms });
+            },
+            onDebug: function (info) {
+                updateDebug(info);
+            }
         });
+
+        if (startBtn) {
+            startBtn.addEventListener('click', function () {
+                if (scanner.isRunning()) { scanner.stop(); return; }
+                if (camWrap) { camWrap.hidden = false; }
+                loadKnownSkus();
+                scanner.start().catch(function () {});
+            });
+        }
+        if (torchBtn) {
+            torchBtn.addEventListener('click', function () {
+                torchOn = !torchOn;
+                scanner.setTorch(torchOn);
+                torchBtn.setAttribute('aria-pressed', torchOn ? 'true' : 'false');
+            });
+        }
+        if (zoomRange) {
+            zoomRange.addEventListener('input', function () {
+                scanner.setZoom(zoomRange.value);
+            });
+        }
+        if (videoEl) {
+            videoEl.addEventListener('click', function (ev) {
+                var rect = videoEl.getBoundingClientRect();
+                if (!rect.width || !rect.height) { return; }
+                var nx = Math.min(1, Math.max(0, (ev.clientX - rect.left) / rect.width));
+                var ny = Math.min(1, Math.max(0, (ev.clientY - rect.top) / rect.height));
+                scanner.tapToFocus(nx, ny);
+            });
+        }
     }
 })();

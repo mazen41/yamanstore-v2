@@ -345,6 +345,29 @@ function ds_normalize_sku(string $sku): string
     return mb_strtoupper((string)preg_replace('/\s+/u', '', trim($sku)), 'UTF-8');
 }
 
+function ds_list_owned_skus(PDO $db, int $ownerId): array
+{
+    if ($ownerId < 1) {
+        return [];
+    }
+    $stmt = $db->prepare("
+        SELECT DISTINCT UPPER(TRIM(i.sku)) AS sku
+        FROM delegate_order_items i
+        JOIN delegate_orders o ON o.id = i.delegate_order_id AND o.delegate_customer_id = ?
+        WHERE TRIM(COALESCE(i.sku, '')) <> ''
+        ORDER BY sku ASC
+    ");
+    $stmt->execute([$ownerId]);
+    $out = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $raw) {
+        $norm = ds_normalize_sku((string)$raw);
+        if ($norm !== '') {
+            $out[$norm] = true;
+        }
+    }
+    return array_keys($out);
+}
+
 function ds_find_owned_lines_by_sku(PDO $db, int $ownerId, string $sku): array
 {
     $sku = ds_normalize_sku($sku);

@@ -44,7 +44,8 @@ function ds_page_start(string $title, string $backHref = 'index.php', string $bo
     <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;600;700;800&display=swap"></noscript>
     <link rel="stylesheet" href="../../assets/css/delegate_sorting.css">
     <script src="../../assets/js/delegate_sorting.js" defer></script>
-<script src="../../assets/js/delegate_live.js" defer></script>
+    <script src="../../assets/js/sku_scanner.js" defer></script>
+    <script src="../../assets/js/delegate_live.js" defer></script>
     <script src="../../assets/js/arabic_validation.js" defer></script>
 </head>
 <body class="ds-body <?php echo ds_h($bodyClass); ?>">

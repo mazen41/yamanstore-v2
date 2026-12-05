@@ -53,8 +53,14 @@ const byId = {
     dsScanStatus: makeEl('p', 'dsScanStatus'),
     dsScanDebug: makeEl('div', 'dsScanDebug'),
     dsScanStart: makeEl('button', 'dsScanStart'),
-    dsCamScan: makeEl('button', 'dsCamScan'),
+    dsTorchBtn: makeEl('button', 'dsTorchBtn'),
+    dsZoomWrap: makeEl('div', 'dsZoomWrap'),
+    dsZoomRange: makeEl('input', 'dsZoomRange'),
+    dsCamWrap: makeEl('div', 'dsCamWrap'),
     dsScanVideo: makeEl('video', 'dsScanVideo'),
+    dsScanGuide: makeEl('div', 'dsScanGuide'),
+    dsAutoSortToggle: makeEl('input', 'dsAutoSortToggle'),
+    dsSessionSortedCount: makeEl('strong', 'dsSessionSortedCount'),
     dsSortSelected: makeEl('button', 'dsSortSelected'),
     dsUnsortSelected: makeEl('button', 'dsUnsortSelected'),
 };
@@ -129,6 +135,12 @@ const sandbox = {
             return fn(url, opts);
         }
         const body = JSON.parse(opts.body);
+        if (url === 'ajax/list_skus.php') {
+            return Promise.resolve({
+                status: 200,
+                json: () => Promise.resolve({ success: true, skus: ['SK260714173256021956116'] }),
+            });
+        }
         const data = runRealPhpLookup(body);
         return Promise.resolve({
             status: 200,
@@ -141,9 +153,14 @@ windowObj.window = windowObj;
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(path.resolve(__dirname, '../assets/js/delegate_sorting.js'), 'utf8'), sandbox);
 windowObj.DelegateSorting = sandbox.window.DelegateSorting;
+vm.runInContext(fs.readFileSync(path.resolve(__dirname, '../assets/js/sku_scanner.js'), 'utf8'), sandbox);
+windowObj.YamanSkuScanner = sandbox.window.YamanSkuScanner;
 vm.runInContext(fs.readFileSync(path.resolve(__dirname, '../assets/js/delegate_live.js'), 'utf8'), sandbox);
 
 (async () => {
+    await new Promise((r) => setTimeout(r, 20));
+    requests.length = 0;
+
     // 1. Submit lowercase + whitespace + newline SKU
     byId.dsScanSku.value = '  sk260714173256021956116 \n';
     byId.dsScanForm.dispatchEvent({ type: 'submit' });
@@ -160,13 +177,13 @@ vm.runInContext(fs.readFileSync(path.resolve(__dirname, '../assets/js/delegate_l
     assert(byId.dsScanResults.innerHTML.includes('DO-1'), 'Should render DO-1');
     assert(byId.dsScanResults.innerHTML.includes('DO-2'), 'Should render DO-2');
     assert(byId.dsScanResults.innerHTML.includes('DO-4'), 'Should render DO-4');
-    assert(byId.dsScanDebug.textContent.includes('val=SK260714173256021956116 | status=200 | results=3'), 'Debug line should show 3 results');
+    assert(byId.dsScanDebug.textContent.includes('sku: SK260714173256021956116') && byId.dsScanDebug.textContent.includes('results=3'), 'Debug line should show 3 results');
 
     // 2. Unknown SKU
     byId.dsScanSku.value = 'SK00000000';
     byId.dsScanForm.dispatchEvent({ type: 'submit' });
     await new Promise((r) => setTimeout(r, 30));
-    assert(byId.dsScanStatus.textContent.includes('لا توجد منتجات بهذا الرمز (SK00000000)'), 'Should show Arabic no-result message');
+    assert(byId.dsScanStatus.textContent.includes('SKU غير موجود في طلباتك (SK00000000)'), 'Should show Arabic no-result message');
     assert(byId.dsScanDebug.textContent.includes('results=0'));
 
     // 3. Session expired / CSRF 403
