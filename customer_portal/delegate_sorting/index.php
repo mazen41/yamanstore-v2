@@ -27,7 +27,7 @@ try {
     $remaining = max(0, $pieces - $sorted);
     $search = trim((string)($_GET['q'] ?? ''));
     $clients = ds_list_clients($db, $ownerId, $search);
-    ds_page_start('فرز عملائي', '../portal.php?' . $tq);
+    ds_page_start('العملاء', '../portal.php?' . $tq);
 } catch (Throwable $e) {
     ds_render_fatal_error($e);
 }

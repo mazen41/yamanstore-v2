@@ -1,5 +1,4 @@
 /* Delegate Sorting subsystem: mobile first, RTL, light and dark themes. */
-@import url('https://fonts.googleapis.com/css2?family=Tajawal:wght@400;600;700;800&display=swap');
 
 :root {
     --ds-bg: #f7f5f1;

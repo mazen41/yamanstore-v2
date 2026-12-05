@@ -40,6 +40,8 @@ function ds_page_start(string $title, string $backHref = 'index.php', string $bo
     <meta name="color-scheme" content="light dark">
     <title><?php echo ds_h($title); ?> · فرز عملائي</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;600;700;800&display=swap" media="print" onload="this.media='all'">
+    <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;600;700;800&display=swap"></noscript>
     <link rel="stylesheet" href="../../assets/css/delegate_sorting.css">
     <script src="../../assets/js/delegate_sorting.js" defer></script>
     <script src="../../assets/js/arabic_validation.js" defer></script>
