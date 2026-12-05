@@ -239,19 +239,23 @@
             renderScanResults(lines, sku);
 
             if (allowAutoSort && autoSortToggle && autoSortToggle.checked && lines.length) {
-                var firstUnsorted = null;
-                for (var i = 0; i < lines.length; i++) {
-                    if (Number(lines[i].is_sorted) === 0) { firstUnsorted = lines[i]; break; }
-                }
-                if (firstUnsorted) {
-                    var targetId = Number(firstUnsorted.id);
+                var unsortedLines = lines.filter(function (l) { return Number(l.is_sorted) === 0; });
+                if (unsortedLines.length === 1) {
+                    var targetLine = unsortedLines[0];
+                    var targetId = Number(targetLine.id);
                     DS.postJson('ajax/item_sort.php', { ids: [targetId], sorted: true }).then(function (sortRes) {
                         if (sortRes && sortRes.success) {
                             bumpSessionSorted(sortRes.changed || 1);
-                            showUndoToast('تم الفرز التلقائي: ' + firstUnsorted.order_number, [targetId]);
-                            searchSku(sku, false);
+                            showUndoToast('تم الفرز التلقائي: ' + targetLine.order_number, [targetId]);
+                            searchSku(sku, false).then(function () {
+                                setScanStatus('تم فرز السطر تلقائياً (' + targetLine.order_number + ')', 'ok');
+                            });
                         }
                     });
+                } else if (unsortedLines.length > 1) {
+                    var multiMsg = 'توجد عدة سطور مطابقة (' + unsortedLines.length + ') — اختر السطر المطلوب للفرز';
+                    setScanStatus(multiMsg, 'info');
+                    DS.toast(multiMsg, 'ok');
                 }
             }
             return lines;
@@ -265,14 +269,21 @@
             if (!res.success) { DS.toast(res.message || 'تعذر حفظ التغيير', 'err'); return; }
             bumpSessionSorted(sorted ? (res.changed || 0) : -(res.changed || 0));
             DS.toast(res.message, 'ok');
-            if (currentSku) { searchSku(currentSku, false); }
+            var doneStatus = ids.length > 1
+                ? (sorted ? 'تم فرز المحدد بنجاح' : 'تم إلغاء فرز المحدد')
+                : (sorted ? 'تم فرز السطر بنجاح' : 'تم إلغاء فرز السطر');
+            if (currentSku) {
+                searchSku(currentSku, false).then(function () { setScanStatus(doneStatus, 'ok'); });
+            } else {
+                setScanStatus(doneStatus, 'ok');
+            }
         });
     }
 
     if (scanForm) {
         scanForm.addEventListener('submit', function (event) {
             event.preventDefault();
-            searchSku(scanInput ? scanInput.value : '', false);
+            searchSku(scanInput ? scanInput.value : '', true);
         });
     }
 

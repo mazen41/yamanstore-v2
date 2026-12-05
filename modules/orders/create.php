@@ -154,11 +154,50 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         $addons_price = round((float)$raw_addons_price, 2);
     }
     if (!$cart_import) {
+        $manualCardRows = [];
+        $manualCardTotalYer = 0.0;
+        $manualCardPieces = 0;
+        if (!empty($submittedSheinItems)) {
+            $rateStmt = $db->query("SELECT setting_value FROM system_settings WHERE setting_key = 'exchange_rate_sar_yer' LIMIT 1");
+            $manualRate = max(0.0, (float)($rateStmt ? $rateStmt->fetchColumn() : 0));
+            if ($manualRate <= 0) $manualRate = 140.0;
+            foreach ($submittedSheinItems as $idx => $sRow) {
+                if (!is_array($sRow) || !empty($sRow['removed'])) continue;
+                $mName = trim((string)($sRow['name'] ?? ''));
+                $mSku = trim((string)($sRow['sku'] ?? $sRow['goods_sn'] ?? ''));
+                $mSar = is_numeric($sRow['unit_price_sar'] ?? null) ? round(max(0.0, (float)$sRow['unit_price_sar']), 2) : 0.0;
+                $mQty = max(1, (int)($sRow['quantity'] ?? 1));
+                if ($mName === '' && $mSku === '' && $mSar <= 0) continue;
+                if ($mName === '') $mName = $mSku !== '' ? ('SHEIN SKU ' . $mSku) : 'منتج يدوي';
+                $mYerUnit = round($mSar * $manualRate, 2);
+                $manualCardPieces += $mQty;
+                $manualCardTotalYer = round($manualCardTotalYer + ($mYerUnit * $mQty), 2);
+                $manualCardRows[] = [
+                    'upload_index' => (int)$idx,
+                    'sku' => $mSku,
+                    'goods_sn' => $mSku,
+                    'name' => $mName,
+                    'quantity' => $mQty,
+                    'price' => $mYerUnit,
+                    'total_price_override' => round($mYerUnit * $mQty, 2),
+                    'price_sar' => $mSar > 0 ? $mSar : null,
+                    'link' => '',
+                    'is_generic_manual' => ($mSku === ''),
+                ];
+            }
+        }
+        $shein_items = $manualCardRows;
+        if ($manualCardRows) {
+            $flatItemCount = min($maxOrderQuantity, max(1, $manualCardPieces));
+            if ((float)$flatOrderTotal <= 0 && $manualCardTotalYer > 0) {
+                $flatOrderTotal = $manualCardTotalYer;
+            }
+        }
         if (!is_numeric($flatOrderTotal) || !is_finite((float)$flatOrderTotal) || (float)$flatOrderTotal < 0 || (float)$flatOrderTotal > $maxOrderTotal) {
             $errors[] = 'تعذر حفظ الطلب بسبب تجاوز الحد المسموح لإجمالي الطلب أو عدد القطع.';
             $flatOrderTotal = 0;
         }
-        if (!is_numeric($submittedCartItems['item_count'] ?? null) || (int)$submittedCartItems['item_count'] < 1 || (int)$submittedCartItems['item_count'] > $maxOrderQuantity || (float)$submittedCartItems['item_count'] !== (float)(int)$submittedCartItems['item_count']) {
+        if (!$manualCardRows && (!is_numeric($submittedCartItems['item_count'] ?? null) || (int)$submittedCartItems['item_count'] < 1 || (int)$submittedCartItems['item_count'] > $maxOrderQuantity || (float)$submittedCartItems['item_count'] !== (float)(int)$submittedCartItems['item_count'])) {
             $errors[] = 'تعذر حفظ الطلب بسبب تجاوز الحد المسموح لإجمالي الطلب أو عدد القطع.';
             $flatItemCount = 1;
         }
@@ -288,7 +327,6 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 'short_note' => (string)($item['short_note'] ?? ''),
             ];
         }, $cart_import['items']);
-        $shein_items = yaman_shein_expand_order_lines($shein_items, $requestedSheinLineCount);
         foreach ($manualExtraRows as $mRow) {
             $shein_items[] = [
                 'sku' => $mRow['sku'],
@@ -1039,7 +1077,8 @@ $oldOrderNotes = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['notes'
 $oldCouponCode = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['coupon_code'] ?? '') : '';
 ?>
         <!-- Order Form -->
-        <form method="POST" id="orderForm" enctype="multipart/form-data" class="bg-white shadow rounded-lg overflow-hidden">
+        <form method="POST" id="orderForm" enctype="multipart/form-data" class="bg-white shadow rounded-lg overflow-hidden" novalidate>
+            <div id="createValidationBanner" class="hidden m-6 mb-0 p-4 rounded-lg border border-red-300 bg-red-50 text-red-800 font-bold text-sm" role="alert">تعذر الحفظ: تحقق من الحقول المظللة</div>
             <?php echo yaman_csrf_field(); ?>
             <div class="px-4 py-4 sm:px-6 border-b border-gray-200">
                 <h2 class="text-lg font-medium text-gray-900">بيانات الطلب</h2>
@@ -1167,11 +1206,11 @@ $oldCouponCode = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['coupon
                             </div>
 
                             <div id="automaticDiscountRow" class="hidden flex justify-between items-center bg-purple-50 p-2 rounded">
-                                <span class="font-semibold text-purple-700">الخصم التلقائي (%):</span>
+                                <span class="font-semibold text-purple-700">خصم نوع العميل (%):</span>
                                 <div class="flex items-center gap-2">
                                     <input type="number" name="automatic_discount_percentage" id="automaticDiscountPercentage" value="0" readonly class="form-input w-20 p-1 text-center dir-ltr font-semibold bg-gray-100 cursor-not-allowed">
                                     <span class="font-bold text-purple-700">
-                                        <span id="automaticDiscountAmount" class="bg-purple-200 px-3 py-1 rounded-md">0</span> ريال
+                                        -<span id="automaticDiscountAmount" class="bg-purple-200 px-3 py-1 rounded-md">0.00</span> ريال
                                     </span>
                                 </div>
                             </div>
@@ -1715,11 +1754,19 @@ document.addEventListener('DOMContentLoaded', () => {
                 } else if (v.rangeUnderflow) {
                     input.setCustomValidity(`قيمة ${label} يجب أن تكون أكبر من أو تساوي ${input.min}.`);
                 } else if (v.stepMismatch) {
-                    input.setCustomValidity(`يرجى إدخال قيمة صالحة لحقل ${label}.`);
+                    input.setCustomValidity(`قيمة ${label} يجب أن تكون بحد أقصى منزلتين عشريتين.`);
                 }
             };
             input.addEventListener('invalid', updateMsg);
             input.addEventListener('input', () => input.setCustomValidity(''));
+            if (input.step === '0.01') {
+                input.addEventListener('change', () => {
+                    if (input.value.trim() !== '' && Number.isFinite(Number(input.value))) {
+                        input.value = (Math.round((Number(input.value) + Number.EPSILON) * 100) / 100).toFixed(2);
+                        input.setCustomValidity('');
+                    }
+                });
+            }
         }
 
         applyArabicNumericValidity(quantityInput, 'عدد القطع');
@@ -1767,24 +1814,44 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     })();
 
+    document.addEventListener('yaman:shein-manual-only-change', event => {
+        if (sheinImportedQuantity !== null || !event.detail) return;
+        const quantityInput = document.querySelector('input[name="items[0][item_count]"]');
+        const totalInput = document.querySelector('input[name="items[0][total]"]');
+        if (quantityInput && event.detail.count > 0) quantityInput.value = String(event.detail.count);
+        if (totalInput && event.detail.totalYer > 0) totalInput.value = Number(event.detail.totalYer).toFixed(2);
+        updateTotals();
+    });
+
     document.addEventListener('yaman:shein-cart-change', event => {
         const quantityInput = document.querySelector('input[name="items[0][item_count]"]');
         const totalInput = document.querySelector('input[name="items[0][total]"]');
         if (event.detail) {
+            const wasManualOnly = sheinImportedQuantity === null;
             sheinImportedQuantity = Number(event.detail.item_count) || 0;
             sheinImportedTotalYer = Number(event.detail.cart_total_yer) || 0;
-            // Keep only manual rows the user actually filled in; auto-created empty rows
-            // and a quantity typed without any manual money/row data are discarded so the
-            // fetched cart overwrites them instead of being added on top.
-            const keptManualRows = manualExtraRows.filter(row => !isManualExtraRowEmpty(row));
-            if (keptManualRows.length === 0 && manualTotal <= 0) {
+            // If transitioning from manual mode with pre-entered manual money/qty, preserve it as manual rows
+            if (wasManualOnly && (manualTotal > 0 || (manualQtyTouched && manualQuantity > 0))) {
+                const preQty = Math.max(1, manualQuantity || 1);
+                const prePerRow = manualTotal > 0 ? Math.round((manualTotal / preQty) * 100) / 100 : 0;
+                const preRem = manualTotal > 0 ? Math.round((manualTotal - prePerRow * preQty) * 100) / 100 : 0;
                 manualExtraRows = [];
-                manualQuantity = 0;
-                manualTotal = 0;
-                manualQtyTouched = false;
+                for (let k = 0; k < preQty; k++) {
+                    const rowVal = k === 0 ? Math.round((prePerRow + preRem) * 100) / 100 : prePerRow;
+                    manualExtraRows.push({ name: 'منتج يدوي', sku: '', total: rowVal.toFixed(2) });
+                }
+                manualQuantity = manualExtraRows.length;
             } else {
-                manualExtraRows = keptManualRows;
-                manualQuantity = keptManualRows.length;
+                const keptManualRows = manualExtraRows.filter(row => !isManualExtraRowEmpty(row));
+                if (keptManualRows.length === 0 && manualTotal <= 0) {
+                    manualExtraRows = [];
+                    manualQuantity = 0;
+                    manualTotal = 0;
+                    manualQtyTouched = false;
+                } else {
+                    manualExtraRows = keptManualRows;
+                    manualQuantity = keptManualRows.length;
+                }
             }
             if (quantityInput) {
                 quantityInput.min = String(Math.max(1, sheinImportedQuantity));
@@ -1816,7 +1883,16 @@ document.addEventListener('DOMContentLoaded', () => {
             renderManualPieceRows();
             renderSheinProductGroups();
         }
-        updateTotals();
+        Promise.resolve(updateTotals()).then(() => {
+            if (event.detail) {
+                const couponEl = document.getElementById('coupon_code');
+                if (couponEl && couponEl.value.trim() !== '' && !appliedCoupon) {
+                    document.getElementById('applyCouponBtn')?.click();
+                } else if (couponEl && couponEl.value.trim() === '' && !appliedCoupon) {
+                    showCouponMessage('', 'success');
+                }
+            }
+        });
     });
 
     async function updateTotals() {
@@ -1880,10 +1956,11 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         }
 
+        const money = value => Number(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         automaticDiscountAmount = (subtotal * (currentDiscountPercentage / 100));
 
         if (automaticDiscountAmount > 0 && !appliedCoupon) {
-            document.getElementById('automaticDiscountAmount').textContent = Math.round(automaticDiscountAmount);
+            document.getElementById('automaticDiscountAmount').textContent = money(automaticDiscountAmount);
             automaticDiscountRow.classList.remove('hidden');
         } else {
             automaticDiscountRow.classList.add('hidden');
@@ -1899,7 +1976,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 couponDiscountAmount = Math.min(appliedCoupon.value, subtotal);
             }
             appliedCoupon.discount_amount = couponDiscountAmount;
-            document.getElementById('discountDisplay').textContent = Math.round(couponDiscountAmount);
+            document.getElementById('discountDisplay').textContent = money(couponDiscountAmount);
             document.getElementById('discountRow').classList.remove('hidden');
         } else {
             couponDiscountAmount = 0;
@@ -1914,7 +1991,6 @@ document.addEventListener('DOMContentLoaded', () => {
         const finalAmount = totals.total;
 
         document.getElementById('totalQuantity').textContent = totalQuantity;
-        const money = value => Number(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         document.getElementById('subtotalAmount').textContent = money(subtotal);
         const addonsDisplay = document.getElementById('addonsPriceDisplay');
         if (addonsDisplay) addonsDisplay.textContent = money(addonsPrice);
@@ -1929,11 +2005,18 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     document.getElementById('applyCouponBtn').addEventListener('click', function() {
-        const couponCode = document.getElementById('coupon_code').value.trim().toUpperCase();
+        const couponInput = document.getElementById('coupon_code');
+        const couponCode = couponInput.value.trim().toUpperCase();
         const subtotal = parseFloat(document.getElementById('subtotalAmount').textContent.replace(/,/g, '')) || 0;
         const customerId = document.getElementById('customer_id').value;
 
-        if (!couponCode) return showCouponMessage('يرجى إدخال كود الكوبون', 'error');
+        if (!couponCode) {
+            if (appliedCoupon) {
+                document.getElementById('removeCouponBtn')?.click();
+                return;
+            }
+            return showCouponMessage('يرجى إدخال كود الكوبون', 'error');
+        }
         if (!customerId) return showCouponMessage('يرجى اختيار العميل أولاً', 'error');
         if (subtotal === 0) return showCouponMessage('يرجى إضافة سلال أولاً', 'error');
 
@@ -1964,7 +2047,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
     document.getElementById('removeCouponBtn').addEventListener('click', function() {
         appliedCoupon = null;
-        document.getElementById('coupon_code').value = '';
+        const couponInput = document.getElementById('coupon_code');
+        couponInput.value = '';
+        couponInput.readOnly = false;
+        couponInput.classList.remove('bg-gray-100', 'cursor-not-allowed');
         document.getElementById('couponDetails').classList.add('hidden');
         document.getElementById('couponMessage').classList.add('hidden');
         renderSheinProductGroups();
@@ -1980,6 +2066,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function showCouponDetails(coupon) {
+        const couponInput = document.getElementById('coupon_code');
+        couponInput.readOnly = true;
+        couponInput.classList.add('bg-gray-100', 'cursor-not-allowed');
         document.getElementById('appliedCouponCode').textContent = coupon.code;
         let infoText = (coupon.type === 'percentage' || coupon.type === 'percent') ?
             `خصم ${coupon.value}%` :
@@ -2055,7 +2144,64 @@ document.addEventListener('DOMContentLoaded', () => {
         previewImages(input);
     });
 
-    document.getElementById('orderForm')?.addEventListener('submit', event => {
+    const createOrderForm = document.getElementById('orderForm');
+    const createBanner = document.getElementById('createValidationBanner');
+    function clearCreateInlineErrors() {
+        createOrderForm?.querySelectorAll('[data-create-field-error]').forEach(el => el.remove());
+        createOrderForm?.querySelectorAll('.border-red-500').forEach(el => el.classList.remove('border-red-500'));
+    }
+    function showCreateInlineError(el, msg) {
+        if (!el || !msg) return;
+        el.classList.add('border-red-500');
+        const anchor = (el.parentElement && el.parentElement.classList.contains('flex')) ? el.parentElement : el;
+        if (anchor.nextElementSibling?.matches?.('[data-create-field-error]')) {
+            anchor.nextElementSibling.textContent = msg;
+        } else {
+            const p = document.createElement('p');
+            p.setAttribute('data-create-field-error', '1');
+            p.className = 'text-xs font-semibold text-red-600 mt-1';
+            p.textContent = msg;
+            anchor.insertAdjacentElement('afterend', p);
+        }
+    }
+    createOrderForm?.addEventListener('input', e => {
+        const el = e.target;
+        if (el && typeof el.setCustomValidity === 'function') el.setCustomValidity('');
+        el?.classList?.remove('border-red-500');
+        const anchor = (el?.parentElement && el.parentElement.classList.contains('flex')) ? el.parentElement : el;
+        if (anchor?.nextElementSibling?.matches?.('[data-create-field-error]')) {
+            anchor.nextElementSibling.remove();
+        }
+        if (createBanner && !createOrderForm.querySelector(':invalid')) {
+            createBanner.classList.add('hidden');
+        }
+    });
+    createOrderForm?.addEventListener('invalid', e => {
+        const el = e.target;
+        if (!el || el.validationMessage === undefined) return;
+        if (el.validity.stepMismatch) {
+            el.setCustomValidity('القيمة يجب أن تكون بحد أقصى منزلتين عشريتين.');
+        } else if (el.validity.valueMissing && !el.validationMessage) {
+            el.setCustomValidity('هذا الحقل مطلوب.');
+        }
+    }, true);
+    createOrderForm?.addEventListener('submit', event => {
+        clearCreateInlineErrors();
+        if (createBanner) createBanner.classList.add('hidden');
+        if (!createOrderForm.checkValidity()) {
+            event.preventDefault();
+            if (createBanner) {
+                createBanner.textContent = 'تعذر الحفظ: تحقق من الحقول المظللة';
+                createBanner.classList.remove('hidden');
+            }
+            const invalids = Array.from(createOrderForm.querySelectorAll(':invalid'));
+            invalids.forEach(el => showCreateInlineError(el, el.validationMessage || 'يرجى إدخال قيمة صالحة.'));
+            if (invalids[0]) {
+                invalids[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
+                setTimeout(() => invalids[0].focus({ preventScroll: true }), 0);
+            }
+            return;
+        }
         const hasToken = !!(document.getElementById('sheinCartImportToken')?.value || '').trim();
         const liveSheinLines = document.querySelectorAll('#sheinProductGroups [data-shein-index], #sheinProductGroups [data-shein-manual-index]').length;
         const manualTotalVal = parseFloat(document.querySelector('input[name="items[0][total]"]')?.value || '0') || 0;
@@ -2064,7 +2210,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!window.confirm('لا توجد سطور منتجات في هذا الطلب. هل تريد المتابعة وحفظ الطلب؟')) {
                 event.preventDefault();
             }
-        } else if (!hasToken && manualTotalVal <= 0 && addonsVal <= 0) {
+        } else if (!hasToken && liveSheinLines === 0 && manualTotalVal <= 0 && addonsVal <= 0) {
             if (!window.confirm('إجمالي المنتجات صفر ولا توجد سطور مجلوبة. هل تريد حفظ الطلب؟')) {
                 event.preventDefault();
             }

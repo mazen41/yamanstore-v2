@@ -771,8 +771,12 @@
                 var name = (err && err.name) || '';
                 if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
                     onState('denied', 'تم رفض إذن الكاميرا. اسمح بالوصول من أيقونة القفل في شريط العنوان ← الكاميرا ← سماح، ثم أعد المحاولة.');
+                } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+                    onState('unavailable', 'لا توجد كاميرا متاحة على هذا الجهاز؛ استخدم حقل إدخال SKU يدوياً.');
+                } else if (name === 'NotReadableError' || name === 'TrackStartError') {
+                    onState('unavailable', 'الكاميرا قيد الاستخدام في تطبيق آخر؛ أغلقه ثم أعد المحاولة.');
                 } else {
-                    onState('unavailable', 'تعذر تشغيل الكاميرا (قد تكون قيد الاستخدام في تطبيق آخر)؛ استخدم الإدخال اليدوي.');
+                    onState('unavailable', 'تعذر تشغيل الكاميرا؛ استخدم الإدخال اليدوي.');
                 }
                 throw err;
             });

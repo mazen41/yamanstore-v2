@@ -233,7 +233,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
     }
 
     if ($error_message === '' && $original_items && isset($_POST['edit_total_pieces']) && $_POST['edit_total_pieces'] !== '') {
-        $postedTotalPieces = (int)$_POST['edit_total_pieces'];
+        $postedTotalPieces = max(0, min(10000, (int)$_POST['edit_total_pieces']));
         $fetchedPiecesCount = 0;
         $currentPiecesCount = 0;
         $genericManualIdx = null;
@@ -1153,7 +1153,7 @@ include '../../includes/header.php';
                                             </td>
                                             <td class="p-2" data-label="ملاحظة"><input type="text" name="damaged_items[<?php echo $index; ?>][notes]" value="<?php echo htmlspecialchars((string)($item['notes'] ?? '')); ?>" class="form-input text-sm" placeholder="ملاحظة اختيارية"></td>
                                             <td class="p-2 text-center" data-label="حذف">
-                                                <button type="button" class="btn-delete-row" onclick="removeModificationRow(this)" title="حذف" disabled aria-label="لا يمكن حذف سجل محفوظ">&#10005;</button>
+                                                <button type="button" class="btn-delete-row" onclick="removeModificationRow(this)" title="حذف" aria-label="حذف السطر التالف">&#10005;</button>
                                             </td>
                                         </tr>
                                         <?php endforeach; ?>
@@ -1667,6 +1667,17 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
         if (manualOverrideActive) syncHiddenManualFields();
+        const piecesEl = document.getElementById('edit_total_pieces_input');
+        const liveLineQty = Array.from(document.querySelectorAll('#items-container .item-quantity'))
+            .reduce((sum, input) => sum + Math.max(0, parseInt(input.value, 10) || 0), 0);
+        const typedPieces = piecesEl ? (parseInt(piecesEl.value, 10) || 0) : liveLineQty;
+        const extraPlaceholderCount = typedPieces - liveLineQty;
+        if (extraPlaceholderCount > 5 || (liveLineQty > 0 && extraPlaceholderCount / liveLineQty > 0.2)) {
+            if (!window.confirm(`سيتم إضافة ${extraPlaceholderCount} سطر فارغ بقيمة صفر. هل تريد المتابعة؟`)) {
+                event.preventDefault();
+                return;
+            }
+        }
         const itemRowCount = document.querySelectorAll('#items-container .item-row').length;
         const isFlatOrder = !!document.querySelector('input[name="flat_item_count"]');
         if (itemRowCount === 0 && !isFlatOrder) {
@@ -1882,12 +1893,32 @@ function addModificationRow(source = null) {
 }
 
 function removeModificationRow(button) {
-    button.closest('.modification-row').remove();
-    if (document.querySelectorAll('.modification-row').length === 0) {
-        document.getElementById('modification-table-body').innerHTML =
-            `<tr id="no-damaged-row"><td colspan="5" class="py-8 text-center text-gray-500 text-sm">لا توجد منتجات تالفة مضافة.</td></tr>`;
+    const row = button.closest('tr');
+    if (!row) return;
+    if (!window.confirm('هل تريد حذف هذا الخصم التالف؟')) return;
+    row.remove();
+    const tbody = document.getElementById('modification-table-body');
+    const remaining = Array.from(tbody.querySelectorAll('.modification-row'));
+    remaining.forEach((tr, idx) => {
+        tr.querySelectorAll('input[name], select[name]').forEach(el => {
+            el.name = el.name.replace(/damaged_items\[\d+\]/, `damaged_items[${idx}]`);
+        });
+    });
+    modificationIndex = remaining.length;
+    if (remaining.length === 0) {
+        tbody.innerHTML = `<tr id="no-damaged-row"><td colspan="5" class="py-8 text-center text-gray-500 text-sm">لا توجد منتجات تالفة مضافة.</td></tr>`;
     }
     if (!manualOverrideActive) updateAllTotals();
+    let toast = document.getElementById('editModToast');
+    if (!toast) {
+        toast = document.createElement('div');
+        toast.id = 'editModToast';
+        toast.className = 'fixed bottom-4 left-4 z-50 rounded-lg bg-emerald-700 text-white px-4 py-2 text-sm font-semibold shadow-lg';
+        document.body.appendChild(toast);
+    }
+    toast.textContent = 'تم حذف السطر التالف';
+    toast.classList.remove('hidden');
+    setTimeout(() => toast.classList.add('hidden'), 2500);
 }
 
 </script>

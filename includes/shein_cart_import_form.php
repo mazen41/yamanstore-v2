@@ -41,11 +41,11 @@ $sheinFlatBasketLabel = $sheinFlatBasketLabel ?? $sheinBasketLabel;
         <div>الإجمالي الأساسي المستخدم للطلب: <strong id="sheinEffectiveTotalYer">0.00</strong> YER</div>
         <p class="sm:col-span-3 text-xs text-gray-500">قد لا يتضمن رابط المشاركة كميات المنتجات؛ راجع الكمية لكل سطر قبل الحفظ.</p>
     </div>
-    <div data-shein-only class="flex flex-wrap items-center justify-between gap-2">
+    <div <?php echo $sheinAllowManualRows ? '' : 'data-shein-only '; ?>class="flex flex-wrap items-center justify-between gap-2">
         <span id="sheinLineCounter" class="text-sm font-semibold text-gray-700" aria-live="polite"></span>
         <button type="button" id="sheinAddManualRow" class="<?php echo $sheinAllowManualRows ? '' : 'hidden '; ?>rounded-lg border border-purple-300 bg-white px-3 py-1.5 text-sm font-semibold text-purple-700 hover:bg-purple-50 disabled:cursor-not-allowed disabled:opacity-50" title="إضافة سطر منتج">
             <i class="fas fa-plus ml-1"></i> إضافة منتج
         </button>
     </div>
-    <div id="sheinProductGroups" data-shein-only class="space-y-3"></div>
+    <div id="sheinProductGroups" <?php echo $sheinAllowManualRows ? '' : 'data-shein-only '; ?>class="space-y-3"></div>
 </section>

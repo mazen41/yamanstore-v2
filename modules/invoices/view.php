@@ -310,6 +310,16 @@ include '../../includes/header.php';
                         <div class="flex justify-between"><span class="text-gray-500">تاريخ الاستحقاق:</span> <span
                                 class="font-medium text-gray-800"><?php echo date('d M, Y', strtotime($invoice['due_date'])); ?></span>
                         </div>
+                        <?php
+                        $invJournalId = 0;
+                        if (!empty($invoice['order_id'])) {
+                            $jeStmt = $db->prepare("SELECT id FROM journal_entries WHERE source_module = 'orders' AND source_id = ? AND NOT EXISTS (SELECT 1 FROM journal_entries rev WHERE rev.source_module = 'orders_reversal' AND rev.source_id = journal_entries.id) ORDER BY id DESC LIMIT 1");
+                            $jeStmt->execute([(int)$invoice['order_id']]);
+                            $invJournalId = (int)$jeStmt->fetchColumn();
+                        }
+                        if ($invJournalId > 0): ?>
+                        <div class="flex justify-between"><span class="text-gray-500">القيد المحاسبي:</span> <span class="font-medium text-emerald-700">#<?php echo $invJournalId; ?> (مرحل)</span></div>
+                        <?php endif; ?>
                     </div>
                 </div>
 

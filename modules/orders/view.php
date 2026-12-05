@@ -560,7 +560,6 @@ include '../../includes/header.php';
                     <div class="card-header"><h3 class="card-title text-green-700"><i class="fas fa-file-invoice-dollar"></i> الملخص المالي</h3></div>
                     <div class="card-body space-y-3">
                         <div class="info-row"><span class="info-label">المجموع الفرعي</span><span class="info-value dir-ltr"><?php echo yaman_format_amount((float)$order['subtotal_amount'], 2); ?> ريال يمني</span></div>
-                        <?php if ($isSheinBasketOrder): ?><div class="info-row text-purple-700"><span class="info-label text-purple-700">تعديل SHEIN</span><span class="info-value dir-ltr"><?php echo yaman_format_amount($sheinSubtotalAdjustment, 2); ?> ريال يمني</span></div><?php endif; ?>
                         <?php if ($order['automatic_discount_amount'] > 0): ?>
                             <div class="info-row text-amber-600"><span class="info-label text-amber-600">خصم تلقائي (<?php echo floatval($order['automatic_discount_percentage']); ?>%)</span><span class="info-value dir-ltr">-<?php echo yaman_format_amount((float)$order['automatic_discount_amount'], 2); ?> ريال يمني</span></div>
                         <?php endif; ?>
@@ -585,6 +584,12 @@ include '../../includes/header.php';
                             <div class="flex justify-between items-center text-sm text-green-600"><span>المدفوع</span><span class="dir-ltr"><?php echo yaman_format_amount((float)$order['paid_amount'], 2); ?> ريال يمني</span></div>
                             <div class="flex justify-between items-center text-sm text-red-600 font-semibold mt-1"><span>المتبقي</span><span class="dir-ltr"><?php echo yaman_format_amount($order_remaining_display, 2); ?> ريال يمني</span></div>
                         </div>
+                        <?php if ($isSheinBasketOrder && abs($sheinSubtotalAdjustment) > 0.009): ?>
+                            <div class="mt-2 rounded-lg border border-purple-200 bg-purple-50 px-3 py-2 text-xs text-purple-800 flex justify-between items-center">
+                                <span>معلومة: فرق حساب SHEIN (غير مضاف للمجموع)</span>
+                                <span class="font-semibold dir-ltr"><?php echo yaman_format_amount($sheinSubtotalAdjustment, 2); ?> ريال يمني</span>
+                            </div>
+                        <?php endif; ?>
                     </div>
                 </div>
 
