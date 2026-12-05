@@ -609,6 +609,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $oldPortalCoupon = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['coupon_code'] ?? '') : '';
 $oldPortalPaid = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['paid_amount'] ?? '') : '';
 $oldPortalNotes = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['notes'] ?? '') : '';
+// Re-render after a validation error: recompute the applied coupon from its code so the
+// discount, final total and minimum on screen match what the server will charge.
+$portalCouponState = null;
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && trim($oldPortalCoupon) !== '') {
+    $renderCouponCode = strtoupper(trim($oldPortalCoupon));
+    $renderCouponData = getCouponDiscount($db, $renderCouponCode, (float)($subtotal_amount ?? 0), $customer_id);
+    if ((float)($renderCouponData['discount_amount'] ?? 0) > 0) {
+        $portalCouponState = ['code' => $renderCouponCode, 'amount' => round((float)$renderCouponData['discount_amount'], 2), 'percent' => ''];
+    }
+}
 ?>
             <form method="POST" enctype="multipart/form-data" class="p-6 sm:p-8 space-y-8">
                 <?php echo yaman_csrf_field(); ?>
@@ -804,6 +814,7 @@ $oldPortalNotes = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['notes
     </div>
 
 <script src="../assets/js/order_totals.js"></script>
+<script src="../assets/js/arabic_validation.js"></script>
 <script>
     const customerTypeIdForDiscount = <?php echo json_encode($customer_type_id_for_discount); ?>;
     const customerTypeName = <?php echo json_encode($customer_type_name); ?>;
@@ -814,6 +825,7 @@ $oldPortalNotes = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['notes
     // Removed itemCounter and related functions as "Add another product" button is removed.
     let currentCouponDiscountAmount = 0;
     let currentCouponDisplayPercentage = '';
+    const initialCouponState = <?php echo json_encode($portalCouponState, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
     let cachedAutomaticDiscountPercentage = 0;
     let cachedAutomaticDiscountAmount = 0;
     let lastSubtotalForDiscount = -1;
@@ -901,18 +913,21 @@ $oldPortalNotes = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['notes
         const rawTotal = totalEl && totalEl.value.trim() !== '' ? Number(totalEl.value) : 0;
         const rawPaid = paidEl && paidEl.value.trim() !== '' ? Number(paidEl.value) : 0;
         let invalidMsg = '';
+        let paidMissing = false;
         if (qtyEl && qtyEl.value.trim() !== '' && (!Number.isFinite(rawQty) || rawQty < 1 || rawQty > 500 || Math.floor(rawQty) !== rawQty)) {
             invalidMsg = 'عدد القطع يجب أن يكون رقماً صحيحاً بين 1 و 500.';
         } else if (totalEl && totalEl.value.trim() !== '' && (!Number.isFinite(rawTotal) || rawTotal < 0)) {
             invalidMsg = 'الإجمالي لا يمكن أن يكون سالباً.';
-        } else if (paidEl && paidEl.value.trim() !== '' && (!Number.isFinite(rawPaid) || rawPaid < 0)) {
+        } else if (paidEl && paidEl.value.trim() === '') {
+            paidMissing = true;
+        } else if (paidEl && (!Number.isFinite(rawPaid) || rawPaid < 0)) {
             invalidMsg = 'المبلغ المدفوع لا يمكن أن يكون سالباً.';
         }
 
-        if (invalidMsg) {
+        if (invalidMsg || paidMissing) {
             if (validityErrEl) {
                 validityErrEl.textContent = invalidMsg;
-                validityErrEl.classList.remove('hidden');
+                validityErrEl.classList.toggle('hidden', !invalidMsg);
             }
             if (submitBtn) {
                 submitBtn.disabled = true;
@@ -1038,9 +1053,29 @@ $oldPortalNotes = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['notes
         document.getElementById('automaticDiscountAmountHidden').value = automaticDiscountAmount.toFixed(2);
         document.getElementById('automaticDiscountPercentageHidden').value = automaticDiscountPercentage.toFixed(2);
         document.getElementById('couponDiscountAmountHidden').value = currentCouponDiscountAmount.toFixed(2);
+
+        // Unit price preview (total / pieces), recalculated on every change and after a re-render.
+        const unitPreviewEl = document.querySelector('[data-unit-price-preview]');
+        if (unitPreviewEl) {
+            const previewQty = parseFloat(document.querySelector('input[name="items[0][item_count]"]')?.value) || 0;
+            const previewTotal = parseFloat(document.querySelector('input[name="items[0][total]"]')?.value) || 0;
+            unitPreviewEl.textContent = previewQty > 0 ? fmt(previewTotal / previewQty) : '0.00';
+        }
     }
 
     document.addEventListener('DOMContentLoaded', () => {
+        // Restore the applied coupon after a validation reload (amount recomputed on the server).
+        if (initialCouponState && Number(initialCouponState.amount) > 0) {
+            currentCouponDiscountAmount = Number(initialCouponState.amount);
+            currentCouponDisplayPercentage = initialCouponState.percent || '';
+            const restoredCode = document.getElementById('coupon_code');
+            const restoredMsg = document.getElementById('couponMessage');
+            if (restoredCode) restoredCode.classList.add('coupon-input-success');
+            if (restoredMsg) {
+                restoredMsg.textContent = 'تم تطبيق الكوبون ' + initialCouponState.code;
+                restoredMsg.classList.add('text-green-600');
+            }
+        }
         // No longer need to count existing items for itemCounter
         // const existingItems = document.querySelectorAll('.item-row');
         // if (existingItems.length > 0) {

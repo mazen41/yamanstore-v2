@@ -500,6 +500,7 @@ include '../../includes/header.php';
     </div>
 </template>
 
+<script src="../../assets/js/arabic_validation.js"></script>
 <div id="rejectModal" class="custom-modal">
     <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md m-4" id="modalContent">
         <h5 class="text-red-700 font-bold p-4 border-b">رفض الطلب</h5>

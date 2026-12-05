@@ -298,7 +298,7 @@ include '../../includes/header.php';
               <i class="fas fa-search"></i> بحث وفرز
             </button>
             <button id="btnSortGroup" type="button" class="s-btn s-btn-green" style="flex:1;">
-              <i class="fas fa-layer-group"></i> Sort
+              <i class="fas fa-layer-group"></i> فرز
             </button>
             <button id="btnClear" type="button" class="s-btn s-btn-muted s-btn-sm">
               <i class="fas fa-times"></i>
@@ -630,10 +630,10 @@ var STATUS_LABELS = {
   cancelled:'ملغى', returned:'مُرتجع', available:'متاح',
 };
 function statusLabel(s) { return STATUS_LABELS[s] || s || '—'; }
-function currency(n, cur) { return (parseFloat(n)||0).toLocaleString('ar-YE') + ' ' + (cur || 'ريال'); }
+function currency(n, cur) { return (parseFloat(n)||0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ' + (cur || 'ريال'); }
 function fmtDate(d) {
   if (!d) return '—';
-  try { return new Date(d).toLocaleDateString('ar-EG', { year:'numeric', month:'short', day:'numeric' }); }
+  try { return new Date(d).toLocaleDateString('en-GB', { year:'numeric', month:'short', day:'numeric' }); }
   catch(e) { return d; }
 }
 function escH(s) {

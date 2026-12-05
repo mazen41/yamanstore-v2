@@ -42,6 +42,7 @@ function ds_page_start(string $title, string $backHref = 'index.php', string $bo
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="stylesheet" href="../../assets/css/delegate_sorting.css">
     <script src="../../assets/js/delegate_sorting.js" defer></script>
+    <script src="../../assets/js/arabic_validation.js" defer></script>
 </head>
 <body class="ds-body <?php echo ds_h($bodyClass); ?>">
 <header class="ds-header">
