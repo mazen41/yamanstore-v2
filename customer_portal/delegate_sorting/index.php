@@ -47,7 +47,7 @@ try {
     <form method="get" style="flex:1;min-width:200px;display:flex;gap:8px">
         <input type="hidden" name="token" value="<?php echo ds_h($token); ?>">
         <label class="ds-stat" style="flex:1;padding:0;border:0;background:none">
-            <span class="sr-only" style="position:absolute;left:-9999px">بحث عن عميل</span>
+            <span class="sr-only">بحث عن عميل</span>
             <input class="ds-input" type="search" name="q" value="<?php echo ds_h($search); ?>" placeholder="ابحث باسم العميل أو الهاتف">
         </label>
         <button class="ds-btn ds-btn-ghost" type="submit">بحث</button>
