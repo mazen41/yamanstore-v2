@@ -19,10 +19,14 @@
     const formWarning = document.getElementById('sheinFormValidationMessage');
     const priceDifferenceWarning = document.getElementById('sheinPriceDifferenceWarning');
     const lineCounter = document.getElementById('sheinLineCounter');
+    const toggleProductsBtn = document.getElementById('sheinToggleProductsBtn');
     const canAddManualRows = panel.dataset.allowManualRows === '1';
+    const hideSummary = panel.dataset.hideSummary === '1';
+    const collapsibleProducts = panel.dataset.collapsibleProducts === '1';
     let importedCart = null;
     let appTotalManuallyEdited = false;
     let manualRows = [];
+    let productsExpanded = !collapsibleProducts;
 
     addRowButton.disabled = !canAddManualRows;
     if (!canAddManualRows) addRowButton.classList.add('hidden');
@@ -296,24 +300,43 @@
         });
     }
 
+    function syncProductsToggleUi() {
+        const hasAnyRows = Boolean(importedCart && importedCart.items.some(item => !item._removed)) || manualRows.length > 0;
+        if (toggleProductsBtn) {
+            toggleProductsBtn.classList.toggle('hidden', !hasAnyRows);
+            toggleProductsBtn.setAttribute('aria-expanded', productsExpanded ? 'true' : 'false');
+            const arrow = toggleProductsBtn.querySelector('[data-shein-toggle-arrow]');
+            const label = toggleProductsBtn.querySelector('[data-shein-toggle-label]');
+            if (arrow) arrow.classList.toggle('rotate-180', productsExpanded);
+            if (label) label.textContent = productsExpanded ? 'إخفاء المنتجات' : 'عرض المنتجات';
+        }
+        rows.classList.toggle('hidden', !hasAnyRows || (collapsibleProducts && !productsExpanded));
+    }
+
     function renderRows() {
         syncRequestedLineCount();
         captureManualFiles();
         rows.replaceChildren();
         if (importedCart) importedCart.items.forEach(renderImportedItem);
         manualRows.forEach(renderManualRow);
-        summary.classList.toggle('hidden', !importedCart);
+        summary.classList.toggle('hidden', hideSummary || !importedCart);
+        syncProductsToggleUi();
         recalculate();
     }
 
     function addManualRow() {
         if (!canAddManualRows) return;
         manualRows.push({ name: '', sku: '', unit_price_sar: '', quantity: '' });
+        if (collapsibleProducts) productsExpanded = true;
         requestedLineCount.value = String(importedCart ? importedCart.items.filter(item => !item._removed).length + manualRows.length : manualRows.length);
-        rows.classList.remove('hidden');
         renderRows();
         manualRows[manualRows.length - 1] && rows.querySelector(`[data-shein-manual-index="${manualRows.length - 1}"] .shein-item-name`)?.focus();
     }
+
+    toggleProductsBtn?.addEventListener('click', () => {
+        productsExpanded = !productsExpanded;
+        syncProductsToggleUi();
+    });
 
     rows.addEventListener('click', event => {
         const step = event.target.closest('.shein-quantity-step');
@@ -387,9 +410,9 @@
         setManualFieldsEnabled(!basketMode);
         panel.closest('form')?.querySelectorAll('[data-flat-mode-fields]').forEach(element => element.classList.toggle('hidden', basketMode));
         panel.querySelectorAll('[data-shein-only]').forEach(element => element.classList.toggle('hidden', !basketMode));
-        summary.classList.toggle('hidden', !importedCart);
-        lineCounter.closest('.flex')?.classList.toggle('hidden', !importedCart);
-        rows.classList.toggle('hidden', !importedCart && manualRows.length === 0);
+        summary.classList.toggle('hidden', hideSummary || !importedCart);
+        lineCounter.closest('.flex')?.classList.toggle('hidden', !importedCart && !canAddManualRows);
+        syncProductsToggleUi();
     }
 
     const form = panel.closest('form');
@@ -429,6 +452,7 @@
             data.link_cart_total_sar = Number(data.cart_total_sar);
             data.items.forEach(item => { item._fetched_quantity = Number(item.quantity) || 1; });
             importedCart = data;
+            if (collapsibleProducts) productsExpanded = false;
             requestedLineCount.value = String(data.items.filter(item => !item._removed).length + manualRows.length);
             renderRows();
             syncStructureMode();

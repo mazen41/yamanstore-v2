@@ -1182,7 +1182,7 @@ $oldCouponCode = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['coupon
                         </h3>
 
                         <div class="grid grid-cols-1 gap-4">
-                            <?php $sheinImportEndpoint = 'ajax/fetch_shein_cart.php'; $sheinImportUrlName = 'items[0][product_link]'; $sheinAllowManualRows = true; $sheinFlatBasketLabel = 'رابط السلة'; include '../../includes/shein_cart_import_form.php'; ?>
+                            <?php $sheinImportEndpoint = 'ajax/fetch_shein_cart.php'; $sheinImportUrlName = 'items[0][product_link]'; $sheinAllowManualRows = true; $sheinFlatBasketLabel = 'رابط السلة'; $sheinHideSummary = true; $sheinCollapsibleProducts = true; include '../../includes/shein_cart_import_form.php'; ?>
 
                             <div>
                                 <label class="block text-sm font-medium text-gray-700 mb-2">رابط إضافي</label>
