@@ -52,10 +52,15 @@
 
     function updateLineCounter() {
         const liveImported = importedCart?.items.filter(item => !item._removed) || [];
-        const importedSkuCount = liveImported.filter(item => String(item.goods_sn || '').trim() !== '').length;
-        const manualSkuCount = manualRows.filter(item => String(item.sku || '').trim() !== '').length;
-        const totalLines = liveImported.length + manualRows.length;
-        lineCounter.textContent = `SKU: ${importedSkuCount + manualSkuCount}/${totalLines}`;
+        const importedPieces = liveImported.reduce((sum, item) => sum + Math.max(1, parseInt(item.quantity, 10) || 1), 0);
+        const importedSkuCount = liveImported.reduce((sum, item) => sum + (String(item.goods_sn || '').trim() !== '' ? Math.max(1, parseInt(item.quantity, 10) || 1) : 0), 0);
+        const manualPieces = manualRows.reduce((sum, item) => {
+            const hasData = String(item.name || '').trim() !== '' || String(item.sku || '').trim() !== '' || (Number(item.unit_price_sar) || 0) > 0;
+            return sum + (hasData ? Math.max(1, parseInt(item.quantity, 10) || 1) : 1);
+        }, 0);
+        const manualSkuCount = manualRows.reduce((sum, item) => sum + (String(item.sku || '').trim() !== '' ? Math.max(1, parseInt(item.quantity, 10) || 1) : 0), 0);
+        const totalPieces = importedPieces + manualPieces;
+        lineCounter.textContent = `SKU: ${importedSkuCount + manualSkuCount}/${totalPieces}`;
     }
 
     function syncRequestedLineCount() {

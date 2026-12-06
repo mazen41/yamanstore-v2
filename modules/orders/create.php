@@ -818,28 +818,33 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                     $product_name = mb_substr($product_name, 0, 255, 'UTF-8');
                     $itemQuantity = max(1, (int)($shein_item['quantity'] ?? 1));
                     $itemUnitPrice = round((float)($shein_item['price'] ?? 0), 2);
+                    $unitRowsToInsert = $cart_import ? $itemQuantity : 1;
+                    $rowQuantity = $cart_import ? 1 : $itemQuantity;
+                    $rowTotalPrice = round($rowQuantity * $itemUnitPrice, 2);
 
-                    $shein_item_stmt->execute([
-                        $order_id,
-                        $product_name,
-                        $shein_product_id,
-                        $product_data['shein_sku'],
-                        $cart_import ? ($shein_item['image'] !== '' ? $shein_item['image'] : null) : $manualImagePath,
-                        $cart_import ? ($shein_item['color'] !== '' ? $shein_item['color'] : null) : null,
-                        $cart_import ? ($shein_item['size'] !== '' ? $shein_item['size'] : null) : null,
-                        $cart_import ? ($shein_item['details'] !== '' ? $shein_item['details'] : null) : null,
-                        $cart_import ? ($shein_item['seller_name'] !== '' ? mb_substr($shein_item['seller_name'], 0, 255, 'UTF-8') : null) : null,
-                        $cart_import ? ($shein_item['short_note'] !== '' ? mb_substr($shein_item['short_note'], 0, 255, 'UTF-8') : null) : null,
-                        $shein_item['price_sar'] ?? null,
-                        $cart_import ? $shein_item['imported_price_sar'] : null,
-                        $cart_import ? $shein_item['original_price_sar'] : null,
-                        $itemQuantity,
-                        $itemUnitPrice,
-                        round($itemQuantity * $itemUnitPrice, 2),
-                        $cart_import ? null : $notes,
-                        $product_data['link'] ?: null,
-                        'available',
-                    ]);
+                    for ($unitIdx = 0; $unitIdx < $unitRowsToInsert; $unitIdx++) {
+                        $shein_item_stmt->execute([
+                            $order_id,
+                            $product_name,
+                            $shein_product_id,
+                            $product_data['shein_sku'],
+                            $cart_import ? ($shein_item['image'] !== '' ? $shein_item['image'] : null) : $manualImagePath,
+                            $cart_import ? ($shein_item['color'] !== '' ? $shein_item['color'] : null) : null,
+                            $cart_import ? ($shein_item['size'] !== '' ? $shein_item['size'] : null) : null,
+                            $cart_import ? ($shein_item['details'] !== '' ? $shein_item['details'] : null) : null,
+                            $cart_import ? ($shein_item['seller_name'] !== '' ? mb_substr($shein_item['seller_name'], 0, 255, 'UTF-8') : null) : null,
+                            $cart_import ? ($shein_item['short_note'] !== '' ? mb_substr($shein_item['short_note'], 0, 255, 'UTF-8') : null) : null,
+                            $shein_item['price_sar'] ?? null,
+                            $cart_import ? $shein_item['imported_price_sar'] : null,
+                            $cart_import ? $shein_item['original_price_sar'] : null,
+                            $rowQuantity,
+                            $itemUnitPrice,
+                            $rowTotalPrice,
+                            $cart_import ? null : $notes,
+                            $product_data['link'] ?: null,
+                            'available',
+                        ]);
+                    }
                 }
             }
 
