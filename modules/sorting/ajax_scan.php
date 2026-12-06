@@ -55,6 +55,9 @@ try {
         case 'sort_purchase_group':
             handle_sort_purchase_group($db);
             break;
+        case 'list_products':
+            handle_list_products($db);
+            break;
         default:
             throw new InvalidArgumentException("إجراء غير معروف: $action");
     }
@@ -63,6 +66,101 @@ try {
     echo json_encode(['success' => false, 'message' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
 }
 exit();
+
+function handle_list_products(PDO $db): void
+{
+    $filter = trim((string)($_GET['filter'] ?? $_POST['filter'] ?? 'all'));
+    if (!in_array($filter, ['all', 'sorted', 'unsorted'], true)) {
+        $filter = 'all';
+    }
+    $q = trim((string)($_GET['q'] ?? $_POST['q'] ?? ''));
+    $purchaseGroupId = (int)($_GET['purchase_group_id'] ?? $_POST['purchase_group_id'] ?? 0);
+    $page = max(1, (int)($_GET['page'] ?? $_POST['page'] ?? 1));
+    $limit = 50;
+    $offset = ($page - 1) * $limit;
+
+    $whereParts = ["co.status != 'cancelled'"];
+    $params = [];
+    if ($purchaseGroupId > 0) {
+        $whereParts[] = "co.purchase_group_id = ?";
+        $params[] = $purchaseGroupId;
+    }
+    if ($q !== '') {
+        $like = '%' . $q . '%';
+        $whereParts[] = "(oi.product_name LIKE ? OR COALESCE(oi.shein_sku, '') LIKE ? OR CAST(co.order_number AS CHAR) LIKE ? OR COALESCE(c.name, '') LIKE ?)";
+        array_push($params, $like, $like, $like, $like);
+    }
+
+    $baseFrom = "
+        FROM order_items oi
+        INNER JOIN customer_orders co ON oi.order_id = co.id
+        LEFT JOIN customers c ON co.customer_id = c.id
+        LEFT JOIN shein_products sp ON oi.shein_product_id = sp.id
+    ";
+    $baseWhere = ' WHERE ' . implode(' AND ', $whereParts);
+
+    $countStmt = $db->prepare("
+        SELECT
+            COUNT(*) AS total_all,
+            COALESCE(SUM(CASE WHEN oi.status = 'scanned' THEN 1 ELSE 0 END), 0) AS total_sorted,
+            COALESCE(SUM(CASE WHEN COALESCE(oi.status, '') <> 'scanned' THEN 1 ELSE 0 END), 0) AS total_unsorted
+        {$baseFrom}
+        {$baseWhere}
+    ");
+    $countStmt->execute($params);
+    $countsRow = $countStmt->fetch(PDO::FETCH_ASSOC) ?: [];
+    $counts = [
+        'all' => (int)($countsRow['total_all'] ?? 0),
+        'sorted' => (int)($countsRow['total_sorted'] ?? 0),
+        'unsorted' => (int)($countsRow['total_unsorted'] ?? 0),
+    ];
+
+    $filterWhereParts = $whereParts;
+    if ($filter === 'sorted') {
+        $filterWhereParts[] = "oi.status = 'scanned'";
+    } elseif ($filter === 'unsorted') {
+        $filterWhereParts[] = "COALESCE(oi.status, '') <> 'scanned'";
+    }
+    $filterWhere = ' WHERE ' . implode(' AND ', $filterWhereParts);
+
+    $totalFiltered = $filter === 'all' ? $counts['all'] : ($filter === 'sorted' ? $counts['sorted'] : $counts['unsorted']);
+    $totalPages = max(1, (int)ceil($totalFiltered / $limit));
+    if ($page > $totalPages) {
+        $page = $totalPages;
+        $offset = ($page - 1) * $limit;
+    }
+
+    $rowsStmt = $db->prepare("
+        SELECT
+            oi.id,
+            oi.order_id,
+            oi.product_name,
+            oi.shein_sku,
+            COALESCE(NULLIF(oi.shein_image_url, ''), sp.image) AS image_url,
+            oi.quantity,
+            oi.status,
+            oi.sorted_at,
+            oi.created_at,
+            co.order_number,
+            c.name AS customer_name
+        {$baseFrom}
+        {$filterWhere}
+        ORDER BY oi.id DESC
+        LIMIT {$limit} OFFSET {$offset}
+    ");
+    $rowsStmt->execute($params);
+    $rows = $rowsStmt->fetchAll(PDO::FETCH_ASSOC);
+
+    echo json_encode([
+        'success' => true,
+        'filter' => $filter,
+        'page' => $page,
+        'total_pages' => $totalPages,
+        'total_rows' => $totalFiltered,
+        'counts' => $counts,
+        'rows' => $rows,
+    ], JSON_UNESCAPED_UNICODE);
+}
 
 // ═══════════════════════════════════════════════════════════════════════════
 // ACTION: SCAN

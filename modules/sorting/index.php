@@ -206,6 +206,45 @@ include '../../includes/header.php';
   .s-btn-sm { font-size: .74rem; }
   .sort-empty { padding: 44px 12px; }
 }
+
+.sort-table-section { max-width: 1420px; margin: 0 auto; padding: 0 28px 28px; }
+@media (max-width: 900px) { .sort-table-section { padding: 0 12px 16px; } }
+.sort-filter-tabs { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.sort-filter-tab {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 8px 14px; border-radius: 999px; font-size: .84rem; font-weight: 700;
+  border: 1px solid var(--sort-border); background: #fff; color: var(--sort-text);
+  cursor: pointer; transition: all .15s;
+}
+.sort-filter-tab:hover { border-color: var(--sort-accent); color: var(--sort-accent2); }
+.sort-filter-tab.active { background: var(--sort-accent); color: #fff; border-color: var(--sort-accent); box-shadow: 0 4px 12px rgba(59, 130, 246, .2); }
+.sort-filter-tab .cnt {
+  background: rgba(15, 23, 42, .08); color: inherit; border-radius: 999px;
+  padding: 1px 8px; font-size: .75rem; font-weight: 800;
+}
+.sort-filter-tab.active .cnt { background: rgba(255, 255, 255, .24); color: #fff; }
+.sort-table-toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+.sort-table-search {
+  min-width: 240px; flex: 1; max-width: 380px;
+  background: #fff; border: 1px solid var(--sort-border); border-radius: 12px;
+  padding: 9px 14px; font-size: .86rem; color: var(--sort-text); outline: none;
+}
+.sort-table-search:focus { border-color: var(--sort-accent); box-shadow: var(--sort-focus); }
+.sort-table-wrap { overflow-x: auto; border: 1px solid var(--sort-border); border-radius: 12px; }
+.sort-table { width: 100%; border-collapse: collapse; font-size: .85rem; background: #fff; }
+.sort-table th {
+  background: #f9fafb; color: var(--sort-muted); font-weight: 800; font-size: .78rem;
+  text-align: right; padding: 11px 12px; border-bottom: 1px solid var(--sort-border); white-space: nowrap;
+}
+.sort-table td { padding: 10px 12px; border-bottom: 1px solid #f1f5f9; vertical-align: middle; }
+.sort-table tr:last-child td { border-bottom: none; }
+.sort-table tr:hover td { background: #f8fafc; }
+.sort-prod-cell { display: flex; align-items: center; gap: 10px; min-width: 190px; }
+.sort-prod-thumb { width: 40px; height: 40px; border-radius: 8px; object-fit: cover; border: 1px solid var(--sort-border); background: #f3f4f6; flex-shrink: 0; }
+.sort-badge { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 999px; font-size: .75rem; font-weight: 800; white-space: nowrap; }
+.sort-badge.sorted { background: var(--sort-green-soft); color: #047857; }
+.sort-badge.unsorted { background: var(--sort-yellow-soft); color: #92400e; }
+.sort-pagination { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-top: 14px; font-size: .82rem; color: var(--sort-muted); }
 </style>
 
 
@@ -464,6 +503,62 @@ include '../../includes/header.php';
     </div>
 
   </div><!-- /sort-layout -->
+
+  <!-- All Products Table View -->
+  <div class="sort-table-section">
+    <div class="s-card">
+      <div class="s-card-head" style="flex-wrap:wrap;">
+        <h3><i class="fas fa-table" style="color:#3b82f6"></i> جميع المنتجات</h3>
+        <div class="sort-filter-tabs" id="productsFilterTabs">
+          <button type="button" class="sort-filter-tab active" data-filter="all">
+            الكل <span class="cnt" id="cntAll">0</span>
+          </button>
+          <button type="button" class="sort-filter-tab" data-filter="sorted">
+            منتجات مفروزه <span class="cnt" id="cntSorted">0</span>
+          </button>
+          <button type="button" class="sort-filter-tab" data-filter="unsorted">
+            غير مفروزه <span class="cnt" id="cntUnsorted">0</span>
+          </button>
+        </div>
+      </div>
+      <div class="s-card-body">
+        <div class="sort-table-toolbar">
+          <input id="tableSearchInput" type="text" class="sort-table-search" placeholder="ابحث باسم المنتج، SKU، رقم الطلب، أو العميل...">
+          <button type="button" id="btnRefreshTable" class="s-btn s-btn-muted s-btn-sm">
+            <i class="fas fa-sync-alt"></i> تحديث
+          </button>
+        </div>
+
+        <div class="sort-table-wrap">
+          <table class="sort-table">
+            <thead>
+              <tr>
+                <th>المنتج</th>
+                <th>SKU</th>
+                <th>رقم الطلب</th>
+                <th>العميل</th>
+                <th>الكمية</th>
+                <th>الحالة</th>
+                <th>تاريخ الإنشاء / الفرز</th>
+                <th>إجراء</th>
+              </tr>
+            </thead>
+            <tbody id="productsTableBody">
+              <tr><td colspan="8" style="text-align:center;padding:24px;color:var(--sort-muted);">جاري تحميل المنتجات...</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="sort-pagination">
+          <span id="tablePageInfo">—</span>
+          <div style="display:flex;gap:8px;">
+            <button type="button" id="tablePrevBtn" class="s-btn s-btn-muted s-btn-sm" disabled>السابق</button>
+            <button type="button" id="tableNextBtn" class="s-btn s-btn-muted s-btn-sm" disabled>التالي</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
 </div><!-- /sortApp -->
 
 <script>
@@ -546,6 +641,7 @@ async function doSortPurchaseGroup() {
     showMsg(data.message || 'تم فرز المجموعة بنجاح', 'success');
     updateHeaderCounts(data.counts || {});
     beep('success');
+    if (typeof loadProductsTable === 'function') loadProductsTable();
   } catch (err) {
     showMsg(err.message || 'حدث خطأ أثناء الفرز', 'error'); beep('error');
   } finally {
@@ -592,6 +688,7 @@ async function doScan(rawValue, selectedItemId) {
     if (!data.already_scanned && data.next_item) setNextPreview(data.next_item);
     else if (data.all_done) $('nextPreviewWrap').style.display = 'none';
     scanInput.value = '';
+    if (typeof loadProductsTable === 'function') loadProductsTable();
   } catch(err) {
     showMsg(err.message, 'error');
     beep('error');
@@ -754,6 +851,7 @@ async function doUnscan() {
       var pct = c.total_items > 0 ? Math.round(c.scanned_items / c.total_items * 100) : 0;
       $('progressBar').style.width    = pct + '%';
       $('progressText').textContent   = pct + '%';
+      if (typeof loadProductsTable === 'function') loadProductsTable();
     }
   } catch(e) { showMsg(e.message, 'error'); }
 }
@@ -939,7 +1037,153 @@ document.addEventListener('DOMContentLoaded', function() {
   scanInput.addEventListener('blur', function() {
     setTimeout(keepFocus, 150);
   });
+
+  initProductsTable();
 });
+
+const tableState = {
+  filter: 'all',
+  q: '',
+  page: 1,
+  totalPages: 1,
+  searchTimer: null,
+};
+
+function escHtml(val) {
+  return String(val ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' }[c]));
+}
+
+async function loadProductsTable() {
+  const tbody = $('productsTableBody');
+  if (!tbody) return;
+  try {
+    const qs = new URLSearchParams({
+      action: 'list_products',
+      filter: tableState.filter,
+      q: tableState.q,
+      page: String(tableState.page),
+      purchase_group_id: state.purchaseGroupId || '',
+    });
+    const res = await fetch('ajax_scan.php?' + qs.toString());
+    const data = await res.json();
+    if (!data.success) throw new Error(data.message || 'تعذر تحميل المنتجات');
+
+    const counts = data.counts || {};
+    if ($('cntAll')) $('cntAll').textContent = String(counts.all ?? 0);
+    if ($('cntSorted')) $('cntSorted').textContent = String(counts.sorted ?? 0);
+    if ($('cntUnsorted')) $('cntUnsorted').textContent = String(counts.unsorted ?? 0);
+
+    tableState.page = data.page || 1;
+    tableState.totalPages = data.total_pages || 1;
+    if ($('tablePageInfo')) {
+      $('tablePageInfo').textContent = `صفحة ${tableState.page} من ${tableState.totalPages} (إجمالي النتائج: ${data.total_rows ?? 0})`;
+    }
+    if ($('tablePrevBtn')) $('tablePrevBtn').disabled = tableState.page <= 1;
+    if ($('tableNextBtn')) $('tableNextBtn').disabled = tableState.page >= tableState.totalPages;
+
+    const rows = Array.isArray(data.rows) ? data.rows : [];
+    if (rows.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--sort-muted);">لا توجد منتجات مطابقة للفلتر الحالي.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = rows.map(r => {
+      const isSorted = r.status === 'scanned';
+      const sku = String(r.shein_sku || '').trim();
+      const img = r.image_url ? `<img src="${escHtml(r.image_url)}" alt="" class="sort-prod-thumb" loading="lazy">` : '<div class="sort-prod-thumb" style="display:grid;place-items:center;color:#9ca3af;"><i class="fas fa-box"></i></div>';
+      const ordNum = r.order_number ? `ORD-${escHtml(r.order_number)}` : `#${escHtml(r.order_id)}`;
+      const badge = isSorted
+        ? '<span class="sort-badge sorted"><i class="fas fa-check-circle"></i> مفروز</span>'
+        : '<span class="sort-badge unsorted"><i class="fas fa-clock"></i> غير مفروز</span>';
+      const dateStr = isSorted && r.sorted_at ? r.sorted_at : (r.created_at || '—');
+      let actionBtn = '<span style="color:var(--sort-muted);font-size:.76rem;">بدون SKU</span>';
+      if (isSorted) {
+        actionBtn = `<button type="button" class="s-btn s-btn-muted s-btn-sm tbl-unscan-btn" data-item-id="${Number(r.id)}">إلغاء الفرز</button>`;
+      } else if (sku !== '') {
+        actionBtn = `<button type="button" class="s-btn s-btn-primary s-btn-sm tbl-scan-btn" data-item-id="${Number(r.id)}" data-sku="${escHtml(sku)}">فرز</button>`;
+      }
+      return `<tr>
+        <td><div class="sort-prod-cell">${img}<span style="font-weight:700;">${escHtml(r.product_name || 'منتج')}</span></div></td>
+        <td style="font-family:'Courier New',monospace;direction:ltr;text-align:left;">${sku !== '' ? escHtml(sku) : '—'}</td>
+        <td><a href="../orders/view.php?id=${Number(r.order_id)}" style="color:var(--sort-accent2);font-weight:700;text-decoration:none;">${ordNum}</a></td>
+        <td>${escHtml(r.customer_name || '—')}</td>
+        <td style="font-weight:700;">${Number(r.quantity || 1)}</td>
+        <td>${badge}</td>
+        <td style="font-size:.78rem;color:var(--sort-muted);direction:ltr;text-align:right;">${escHtml(dateStr)}</td>
+        <td>${actionBtn}</td>
+      </tr>`;
+    }).join('');
+  } catch (err) {
+    tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;padding:24px;color:#b91c1c;">${escHtml(err.message || 'تعذر تحميل المنتجات')}</td></tr>`;
+  }
+}
+
+async function unscanFromTable(itemId) {
+  try {
+    const res = await fetch('ajax_scan.php', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'action=unscan&item_id=' + encodeURIComponent(String(itemId)),
+    });
+    const data = await res.json();
+    if (!data.success) throw new Error(data.message || 'تعذر إلغاء الفرز');
+    showMsg(data.message || 'تم إلغاء الفرز', 'warning');
+    updateHeaderCounts(data.counts || {});
+    loadProductsTable();
+  } catch (err) {
+    showMsg(err.message || 'حدث خطأ', 'error');
+  }
+}
+
+function initProductsTable() {
+  $('productsFilterTabs')?.addEventListener('click', e => {
+    const btn = e.target.closest('.sort-filter-tab');
+    if (!btn) return;
+    tableState.filter = btn.dataset.filter || 'all';
+    tableState.page = 1;
+    document.querySelectorAll('#productsFilterTabs .sort-filter-tab').forEach(b => b.classList.toggle('active', b === btn));
+    loadProductsTable();
+  });
+
+  $('tableSearchInput')?.addEventListener('input', e => {
+    clearTimeout(tableState.searchTimer);
+    tableState.searchTimer = setTimeout(() => {
+      tableState.q = (e.target.value || '').trim();
+      tableState.page = 1;
+      loadProductsTable();
+    }, 300);
+  });
+
+  $('btnRefreshTable')?.addEventListener('click', () => loadProductsTable());
+  $('tablePrevBtn')?.addEventListener('click', () => {
+    if (tableState.page > 1) { tableState.page--; loadProductsTable(); }
+  });
+  $('tableNextBtn')?.addEventListener('click', () => {
+    if (tableState.page < tableState.totalPages) { tableState.page++; loadProductsTable(); }
+  });
+
+  purchaseGroupSelect?.addEventListener('change', () => {
+    tableState.page = 1;
+    loadProductsTable();
+  });
+
+  $('productsTableBody')?.addEventListener('click', e => {
+    const scanBtn = e.target.closest('.tbl-scan-btn');
+    if (scanBtn) {
+      const sku = scanBtn.dataset.sku || '';
+      const itemId = Number(scanBtn.dataset.itemId || 0);
+      if (sku) doScan(sku, itemId);
+      return;
+    }
+    const unscanBtn = e.target.closest('.tbl-unscan-btn');
+    if (unscanBtn) {
+      const itemId = Number(unscanBtn.dataset.itemId || 0);
+      if (itemId > 0) unscanFromTable(itemId);
+    }
+  });
+
+  loadProductsTable();
+}
 </script>
 
 
