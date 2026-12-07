@@ -7,6 +7,9 @@ if (!isset($_SESSION['user_id'])) {
 
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
+require_once '../../includes/purchase_card_helpers.php';
+
+yamanEnsurePurchaseCardDeferredSchema($db);
 
 // Check permission
 if (!hasPermission($_SESSION['user_id'], 'purchase_cards', 'view')) {
@@ -38,6 +41,8 @@ $sql = "SELECT
     COALESCE(SUM(COALESCE(pb.grand_total_yer, pb.final_amount)), 0) as purchase_amount,
     pc.balance,
     pc.card_purchase_amount,
+    pc.deferred_discount_initial,
+    pc.deferred_discount_remaining,
     pc.created_at
 FROM purchase_cards pc
 LEFT JOIN purchase_baskets pb ON pc.id = pb.payment_source_id AND pb.payment_source_type = 'purchase_card'";
@@ -50,7 +55,7 @@ if (!empty($filter_search)) {
 }
 
 // Add GROUP BY since we're using aggregate function
-$sql .= " GROUP BY pc.id, pc.card_number, pc.card_name, pc.initial_balance, pc.balance, pc.card_purchase_amount, pc.created_at";
+$sql .= " GROUP BY pc.id, pc.card_number, pc.card_name, pc.initial_balance, pc.balance, pc.card_purchase_amount, pc.deferred_discount_initial, pc.deferred_discount_remaining, pc.created_at";
 
 // Add sorting
 $sort_direction = ($sort_order === 'asc') ? 'ASC' : 'DESC';
@@ -228,7 +233,9 @@ include '../../includes/header.php';
                                 <?php echo number_format($purchase_amount, 0, '', ''); ?> <?php echo $currency_symbol; ?>
                             </td>
                             <td class="px-6 py-4 whitespace-nowrap text-sm font-bold text-green-600">
-                                <?php echo number_format($current_balance, 0, '', ''); ?> <?php echo $currency_symbol; ?>
+                                <div><?php echo number_format($current_balance, 0, '', ''); ?> <?php echo $currency_symbol; ?></div>
+                                <?php $deferred_rem = (float)($item['deferred_discount_remaining'] ?? 0); ?>
+                                <div class="text-xs font-normal text-amber-700 mt-0.5">مؤجل متبقي: <?php echo number_format($deferred_rem, 2); ?> <?php echo $currency_symbol; ?></div>
                             </td>
                             <td class="px-6 py-4 whitespace-nowrap text-sm font-bold <?php echo ($profit >= 0) ? 'text-teal-600' : 'text-orange-600'; ?>">
                                 <?php echo number_format($profit, 0, '', ''); ?> <?php echo $currency_symbol; ?>

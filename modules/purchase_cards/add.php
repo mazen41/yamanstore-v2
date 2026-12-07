@@ -10,6 +10,7 @@ require_once '../../includes/check_permissions.php';
 require_once '../../includes/csrf.php';
 require_once '../../includes/accounting_functions.php';
 require_once '../../includes/account_helpers.php';
+require_once '../../includes/purchase_card_helpers.php';
 yaman_csrf_require_post();
 
 // Check permission
@@ -23,11 +24,20 @@ $page_title = 'إضافة بطاقات الشراء';
 $success_message = '';
 $error_message = '';
 
+$deferred_account_id = yamanEnsurePurchaseCardDeferredSchema($db);
+$paying_accounts = yamanGetCashAndBankAccountsForSelect($db);
+$paying_accounts_map = [];
+foreach ($paying_accounts as $pa) {
+    $paying_accounts_map[(int)$pa['id']] = $pa;
+}
+
 // Keep simple local variables to repopulate the form on validation errors
 $card_number = trim($_POST['card_number'] ?? '');
 $card_name = trim($_POST['card_name'] ?? '');
 $card_purchase_amount = $_POST['card_purchase_amount'] ?? '';
+$purchase_fee = $_POST['purchase_fee'] ?? '0';
 $initial_balance = $_POST['initial_balance'] ?? '';
+$paying_account_id = (int)($_POST['paying_account_id'] ?? 0);
 
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     yaman_setup_gate_response($db);
@@ -46,9 +56,18 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         $errors[] = 'يرجى إدخال مبلغ شراء البطاقة بقيمة أكبر من صفر';
     }
 
+    $purchase_fee_value = ($purchase_fee === '' || $purchase_fee === null) ? 0.0 : round(floatval($purchase_fee), 2);
+    if (!is_numeric($purchase_fee === '' ? '0' : $purchase_fee) || $purchase_fee_value < 0) {
+        $errors[] = 'رسوم شراء البطاقة يجب أن تكون صفراً أو أكبر';
+    }
+
     $initial_balance_value = floatval($initial_balance);
     if ($initial_balance === '' || $initial_balance_value < 0) {
         $errors[] = 'يرجى إدخال الرصيد المتاح للشراء (يمكن أن يساوي مبلغ الشراء أو أقل)';
+    }
+
+    if ($paying_account_id <= 0 || !isset($paying_accounts_map[$paying_account_id])) {
+        $errors[] = 'يرجى اختيار حساب الدفع';
     }
 
     if (empty($errors)) {
@@ -70,52 +89,84 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         try {
             // Insert new purchase card:
             // - card_purchase_amount = مبلغ شراء البطاقة
-            // - initial_balance     = الرصيد المتاح للشراء
-            // - purchase_amount     = 0 (يتم تحديثه عند استخدام البطاقة في الشراء)
-            // - balance             = initial_balance (الرصيد الحالي، يتناقص مع كل عملية شراء)
+            // - purchase_fee         = رسوم شراء البطاقة
+            // - initial_balance      = الرصيد المتاح للشراء (face value)
+            // - purchase_amount      = 0 (يتم تحديثه عند استخدام البطاقة في الشراء)
+            // - balance              = initial_balance (الرصيد الحالي، يتناقص مع كل عملية شراء)
+            // - deferred_discount_*  = الفرق بين الرصيد الأولي ومبلغ الشراء (يُعترف به عند الاستهلاك)
+            $deferred_discount_initial = round(max(0.0, $initial_balance_value - $card_purchase_amount_value), 2);
+            $total_paid_from_account = round($card_purchase_amount_value + $purchase_fee_value, 2);
+
             $db->beginTransaction();
-            $stmt = $db->prepare("INSERT INTO purchase_cards (card_number, card_name, card_purchase_amount, initial_balance, purchase_amount, balance, created_at) VALUES (?, ?, ?, ?, 0, ?, NOW())");
+            $stmt = $db->prepare("INSERT INTO purchase_cards (card_number, card_name, card_purchase_amount, purchase_fee, paying_account_id, initial_balance, purchase_amount, balance, deferred_discount_initial, deferred_discount_remaining, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, NOW())");
             $stmt->execute([
                 $card_number,
                 $card_name,
                 $card_purchase_amount_value,
+                $purchase_fee_value,
+                $paying_account_id,
                 $initial_balance_value,
-                $initial_balance_value
+                $initial_balance_value,
+                $deferred_discount_initial,
+                $deferred_discount_initial,
             ]);
             $card_id = (int)$db->lastInsertId();
 
             $asset_id = (int)(get_accounting_setting($db, 'default_purchase_card_asset_id') ?: 0);
             $cash_id = (int)(get_accounting_setting($db, 'default_cash_account_id') ?: 0);
-            if (!$asset_id || get_account_type($db, $asset_id) !== 'asset' || !$cash_id || get_account_type($db, $cash_id) !== 'asset') {
-                throw new Exception('اربط حساب أصل بطاقات الشراء وحساب الصندوق قبل إنشاء البطاقة.');
+            if (!$asset_id || get_account_type($db, $asset_id) !== 'asset') {
+                throw new Exception('اربط حساب أصل بطاقات الشراء (1400) قبل إنشاء البطاقة.');
             }
-            yamanPostCashMovement($db, $card_purchase_amount_value, 'out', 'شراء بطاقة مشتريات ' . $card_number, (int)$_SESSION['user_id']);
-            $lines = [];
-            if ($initial_balance_value > 0) {
-                $lines[] = ['account_id' => $asset_id, 'type' => 'debit', 'amount' => $initial_balance_value];
+            if (get_account_type($db, $paying_account_id) !== 'asset') {
+                throw new Exception('حساب الدفع المحدد يجب أن يكون حساب أصل نشط.');
             }
-            if ($initial_balance_value > $card_purchase_amount_value) {
-                $rebate = $db->query("SELECT id FROM accounts WHERE code = '4900' AND type = 'revenue' AND is_active = 1 LIMIT 1")->fetchColumn();
-                if (!$rebate) throw new Exception('حساب رصيد المكافأة 4900 غير موجود. طبّق ترحيل الحسابات الافتراضية.');
-                $lines[] = ['account_id' => (int)$rebate, 'type' => 'credit', 'amount' => $initial_balance_value - $card_purchase_amount_value];
-            } elseif ($card_purchase_amount_value > $initial_balance_value) {
-                $fee = $db->query("SELECT id FROM accounts WHERE code = '5300' AND type = 'expense' AND is_active = 1 LIMIT 1")->fetchColumn();
-                if (!$fee) throw new Exception('حساب رسوم بطاقات الشراء 5300 غير موجود. طبّق ترحيل الحسابات الافتراضية.');
-                $lines[] = ['account_id' => (int)$fee, 'type' => 'debit', 'amount' => $card_purchase_amount_value - $initial_balance_value];
+
+            $fee_account_id = (int)$db->query("SELECT id FROM accounts WHERE code = '5300' AND type = 'expense' AND is_active = 1 LIMIT 1")->fetchColumn();
+            if (($purchase_fee_value > 0 || $card_purchase_amount_value > $initial_balance_value) && !$fee_account_id) {
+                throw new Exception('حساب رسوم بطاقات الشراء 5300 غير موجود. طبّق ترحيل الحسابات الافتراضية.');
             }
-            if ($card_purchase_amount_value > 0) {
-                $lines[] = ['account_id' => $cash_id, 'type' => 'credit', 'amount' => $card_purchase_amount_value];
+
+            if ($cash_id > 0 && $paying_account_id === $cash_id && $total_paid_from_account > 0) {
+                yamanPostCashMovement($db, $total_paid_from_account, 'out', 'شراء بطاقة مشتريات ' . $card_number, (int)$_SESSION['user_id']);
+            } elseif ($total_paid_from_account > 0) {
+                $bankLinkCol = bankChartLinkColumn($db);
+                if ($bankLinkCol !== null) {
+                    $bankRowStmt = $db->prepare("SELECT id, current_balance, currency FROM bank_accounts WHERE `$bankLinkCol` = ? AND is_active = 1 ORDER BY id LIMIT 1 FOR UPDATE");
+                    $bankRowStmt->execute([$paying_account_id]);
+                    $bankRow = $bankRowStmt->fetch(PDO::FETCH_ASSOC);
+                    if ($bankRow) {
+                        $bankNative = yamanBaseToCurrency($db, $total_paid_from_account, (string)($bankRow['currency'] ?: 'YER'));
+                        $bankBefore = (float)$bankRow['current_balance'];
+                        $bankAfter = round($bankBefore - $bankNative, 3);
+                        $db->prepare("UPDATE bank_accounts SET current_balance = ?, updated_at = NOW() WHERE id = ?")->execute([$bankAfter, (int)$bankRow['id']]);
+                        $db->prepare("INSERT INTO bank_account_transactions (account_id, transaction_type, amount, balance_before, balance_after, description, created_by) VALUES (?, 'withdrawal', ?, ?, ?, ?, ?)")
+                            ->execute([(int)$bankRow['id'], $bankNative, $bankBefore, $bankAfter, 'شراء بطاقة مشتريات ' . $card_number, (int)$_SESSION['user_id']]);
+                    }
+                }
             }
+
+            $lines = yamanBuildPurchaseCardCreateJournalLines(
+                $asset_id,
+                $paying_account_id,
+                $fee_account_id,
+                $deferred_account_id,
+                $initial_balance_value,
+                $card_purchase_amount_value,
+                $purchase_fee_value
+            );
             create_journal_entry($db, date('Y-m-d'), 'شراء بطاقة مشتريات ' . $card_number, $lines, 'purchase_card', $card_id, (int)$_SESSION['user_id']);
             $db->commit();
 
             $success_message = 'تم إضافة البطاقة بنجاح';
 
-            // Reset form fields after success
+            // Refresh balances in picker and reset form fields after success
+            $paying_accounts = yamanGetCashAndBankAccountsForSelect($db);
             $card_number = '';
             $card_name = '';
             $card_purchase_amount = '';
+            $purchase_fee = '0';
             $initial_balance = '';
+            $paying_account_id = 0;
         } catch (PDOException $e) {
             if ($db->inTransaction()) $db->rollBack();
             error_log('Purchase card creation failed: ' . $e->getMessage());
@@ -183,6 +234,31 @@ include '../../includes/header.php';
                        class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500" 
                        placeholder="0.00" required>
                 <p class="text-xs text-gray-500 mt-1">هذا هو الرصيد المتاح للاستخدام في الشراء (يمكن أن يساوي مبلغ شراء البطاقة أو أقل).</p>
+            </div>
+
+            <!-- Paying Account (حساب الدفع) -->
+            <div>
+                <label for="paying_account_id" class="block text-sm font-medium text-gray-700 mb-2">حساب الدفع <span class="text-red-500">*</span></label>
+                <select id="paying_account_id" name="paying_account_id" required
+                        class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white">
+                    <option value="">-- اختر حساب الدفع --</option>
+                    <?php foreach ($paying_accounts as $pa): ?>
+                        <option value="<?php echo (int)$pa['id']; ?>" <?php echo ((int)$pa['id'] === $paying_account_id) ? 'selected' : ''; ?>>
+                            <?php echo htmlspecialchars($pa['code'] . ' - ' . $pa['name'] . ' (الرصيد: ' . number_format((float)$pa['current_balance'], 2) . ' ' . ($pa['currency'] ?: 'YER') . ')'); ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+                <p class="text-xs text-gray-500 mt-1">الحساب النقدي أو البنكي الذي سيتم خصم مبلغ شراء البطاقة والرسوم منه.</p>
+            </div>
+
+            <!-- Card Purchase Fee (رسوم شراء البطاقة) -->
+            <div>
+                <label for="purchase_fee" class="block text-sm font-medium text-gray-700 mb-2">رسوم شراء البطاقة (ر.ي)</label>
+                <input type="number" step="0.01" min="0" id="purchase_fee" name="purchase_fee"
+                       value="<?php echo htmlspecialchars($purchase_fee); ?>"
+                       class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                       placeholder="0.00">
+                <p class="text-xs text-gray-500 mt-1">اختياري (الافتراضي 0). يُسجل مديناً في حساب 5300 رسوم بطاقات الشراء.</p>
             </div>
 
             <div class="flex gap-4">

@@ -23,6 +23,7 @@ require_once '../../config/database.php';
 require_once '../../includes/phone_utils.php';
 require_once '../../includes/accounting_functions.php';
 require_once '../../includes/account_helpers.php';
+require_once '../../includes/purchase_card_helpers.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/csrf.php';
 yaman_csrf_require_post();
@@ -230,6 +231,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
         // ** FIX END **
         $basket_id = $db->lastInsertId();
 
+        $deferred_account_id = yamanEnsurePurchaseCardDeferredSchema($db);
+        $amount_to_deduct = ($final_price_override !== null && $final_price_override > 0) ? $final_price_override : $final_total;
+        $locked_card = null;
+        $recognized_deferred = 0.0;
+        $card_new_balance = 0.0;
+        $card_new_deferred_remaining = 0.0;
+
         // ===================================================================
         // START: ACCOUNTING LOGIC (RUNS FOR LOCKED BASKETS)
         // ===================================================================
@@ -258,8 +266,28 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
                 $credit_account_id = resolveBankChartAccountId($db, (int)$payment_source_id);
                 if (get_account_type($db, $credit_account_id) !== 'asset') throw new Exception('الحساب البنكي غير مربوط بحساب أصل.');
                 $bank_ledger_balance_before = getChartAccountBalance($db, $credit_account_id, 'asset');
-            } elseif ($payment_source_type === 'purchase_card') {
+            } elseif ($payment_source_type === 'purchase_card' && $payment_source_id) {
                 $credit_account_id = $purchase_card_asset_id;
+                if ($amount_to_deduct > 0) {
+                    $card_stmt = $db->prepare("SELECT balance, initial_balance, purchase_amount, deferred_discount_initial, deferred_discount_remaining FROM purchase_cards WHERE id = ? FOR UPDATE");
+                    $card_stmt->execute([$payment_source_id]);
+                    $locked_card = $card_stmt->fetch(PDO::FETCH_ASSOC);
+                    if (!$locked_card) {
+                        throw new Exception('بطاقة الشراء المحددة غير صالحة.');
+                    }
+                    if ((float)$locked_card['balance'] < $amount_to_deduct) {
+                        throw new Exception('الرصيد في بطاقة الشراء غير كافٍ. الرصيد الحالي: ' . $locked_card['balance']);
+                    }
+                    $card_new_balance = round((float)$locked_card['balance'] - $amount_to_deduct, 2);
+                    $recognized_deferred = yamanCalculateDeferredDiscountRecognition(
+                        (float)$amount_to_deduct,
+                        (float)($locked_card['initial_balance'] ?? 0),
+                        (float)($locked_card['deferred_discount_initial'] ?? 0),
+                        (float)($locked_card['deferred_discount_remaining'] ?? 0),
+                        $card_new_balance
+                    );
+                    $card_new_deferred_remaining = round(max(0.0, (float)($locked_card['deferred_discount_remaining'] ?? 0) - $recognized_deferred), 2);
+                }
             }
 
             $description = "إثبات مشتريات للسلة رقم " . ($basket_code ?: "#$basket_id");
@@ -271,6 +299,14 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
             if ($shipping_cost > 0) {
                 if (empty($shipping_expense_id)) throw new Exception('اربط حساب مصروف شحن المشتريات قبل حفظ السلة.');
                 $entry_items[] = ['account_id' => $shipping_expense_id, 'type' => 'debit', 'amount' => $shipping_cost];
+            }
+            if ($recognized_deferred > 0) {
+                $rebate_account_id = (int)$db->query("SELECT id FROM accounts WHERE code = '4900' AND type = 'revenue' AND is_active = 1 LIMIT 1")->fetchColumn();
+                if (!$rebate_account_id) {
+                    throw new Exception('حساب خصومات ومكافآت الموردين 4900 غير موجود.');
+                }
+                $entry_items[] = ['account_id' => $deferred_account_id, 'type' => 'debit', 'amount' => $recognized_deferred];
+                $entry_items[] = ['account_id' => $rebate_account_id, 'type' => 'credit', 'amount' => $recognized_deferred];
             }
 
             create_journal_entry(
@@ -285,7 +321,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
 
         } catch (Exception $acc_e) {
             error_log("Accounting entry failed for Basket ID $basket_id: " . $acc_e->getMessage());
-            throw new Exception('تعذر تسجيل القيد المحاسبي للسلة. راجع ربط الحسابات ثم أعد المحاولة.');
+            throw new Exception($acc_e->getMessage() ?: 'تعذر تسجيل القيد المحاسبي للسلة. راجع ربط الحسابات ثم أعد المحاولة.');
         }
         // ===================================================================
         // END: ACCOUNTING LOGIC
@@ -293,23 +329,14 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
 
         // --- Handle payment deduction ---
         if ($payment_source_type && $payment_source_id) {
-            $amount_to_deduct = ($final_price_override !== null && $final_price_override > 0) ? $final_price_override : $final_total;
             if ($amount_to_deduct > 0) {
                 if ($payment_source_type == 'purchase_card') {
-                    $card_stmt = $db->prepare("SELECT balance, purchase_amount FROM purchase_cards WHERE id = ? FOR UPDATE");
-                    $card_stmt->execute([$payment_source_id]);
-                    $card = $card_stmt->fetch(PDO::FETCH_ASSOC);
-                    if (!$card)
-                        throw new Exception('بطاقة الشراء المحددة غير صالحة.');
-                    if ($card['balance'] < $amount_to_deduct)
-                        throw new Exception('الرصيد في بطاقة الشراء غير كافٍ. الرصيد الحالي: ' . $card['balance']);
+                    $balance_before = (float)$locked_card['balance'];
+                    $new_balance = $card_new_balance;
+                    $new_purchase_amount = ($locked_card['purchase_amount'] ?? 0) + $amount_to_deduct;
 
-                    $balance_before = $card['balance'];
-                    $new_balance = $balance_before - $amount_to_deduct;
-                    $new_purchase_amount = ($card['purchase_amount'] ?? 0) + $amount_to_deduct;
-
-                    $update_card = $db->prepare("UPDATE purchase_cards SET balance = ?, purchase_amount = ? WHERE id = ?");
-                    $update_card->execute([$new_balance, $new_purchase_amount, $payment_source_id]);
+                    $update_card = $db->prepare("UPDATE purchase_cards SET balance = ?, purchase_amount = ?, deferred_discount_remaining = ? WHERE id = ?");
+                    $update_card->execute([$new_balance, $new_purchase_amount, $card_new_deferred_remaining, $payment_source_id]);
 
                     $txn_stmt = $db->prepare("
                         INSERT INTO purchase_card_transactions 
@@ -362,7 +389,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
 
 // Get data for dropdowns
 try {
-    $purchase_cards = $db->query("SELECT id, card_number, card_name, balance FROM purchase_cards ORDER BY card_name")->fetchAll(PDO::FETCH_ASSOC);
+    yamanEnsurePurchaseCardDeferredSchema($db);
+    $purchase_cards = $db->query("SELECT id, card_number, card_name, balance, deferred_discount_remaining FROM purchase_cards ORDER BY card_name")->fetchAll(PDO::FETCH_ASSOC);
 } catch (PDOException $e) {
     $purchase_cards = [];
 }
@@ -908,7 +936,7 @@ include '../../includes/header.php';
                                             <?php foreach ($purchase_cards as $card): ?>
                                                 <option value="<?php echo $card['id']; ?>"
                                                     data-balance="<?php echo $card['balance']; ?>">
-                                                    <?php echo htmlspecialchars($card['card_name'] . ' (' . $card['card_number'] . ') - Balance: ' . number_format($card['balance'], 2) . ' YER'); ?>
+                                                    <?php echo htmlspecialchars($card['card_name'] . ' (' . $card['card_number'] . ') - الرصيد: ' . number_format($card['balance'], 2) . ' YER | المؤجل المتبقي: ' . number_format((float)($card['deferred_discount_remaining'] ?? 0), 2) . ' YER'); ?>
                                                 </option>
                                             <?php endforeach; ?>
                                         </select>

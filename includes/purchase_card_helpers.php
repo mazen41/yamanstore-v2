@@ -1,0 +1,134 @@
+<?php
+
+require_once __DIR__ . '/account_helpers.php';
+
+/**
+ * Ensure the deferred purchase-card reward liability account (2400) and
+ * supporting purchase_cards columns exist. Returns the liability account ID.
+ */
+function yamanEnsurePurchaseCardDeferredSchema(PDO $db): int
+{
+    static $cachedAccountId = null;
+    static $schemaChecked = false;
+
+    if (!$schemaChecked) {
+        $cols = $db->query("SHOW COLUMNS FROM purchase_cards")->fetchAll(PDO::FETCH_COLUMN);
+        $alters = [];
+        if (!in_array('purchase_fee', $cols, true)) {
+            $alters[] = "ADD COLUMN purchase_fee DECIMAL(15,2) NOT NULL DEFAULT 0.00 AFTER card_purchase_amount";
+        }
+        if (!in_array('paying_account_id', $cols, true)) {
+            $alters[] = "ADD COLUMN paying_account_id INT NULL AFTER purchase_fee";
+        }
+        if (!in_array('deferred_discount_initial', $cols, true)) {
+            $alters[] = "ADD COLUMN deferred_discount_initial DECIMAL(15,2) NOT NULL DEFAULT 0.00 AFTER balance";
+        }
+        if (!in_array('deferred_discount_remaining', $cols, true)) {
+            $alters[] = "ADD COLUMN deferred_discount_remaining DECIMAL(15,2) NOT NULL DEFAULT 0.00 AFTER deferred_discount_initial";
+        }
+        if ($alters) {
+            $db->exec("ALTER TABLE purchase_cards " . implode(', ', $alters));
+        }
+        $schemaChecked = true;
+    }
+
+    if ($cachedAccountId !== null) {
+        return $cachedAccountId;
+    }
+
+    $stmt = $db->prepare("SELECT id FROM accounts WHERE code = '2400' AND type = 'liability' AND is_active = 1 LIMIT 1");
+    $stmt->execute();
+    $accountId = (int)$stmt->fetchColumn();
+
+    if ($accountId <= 0) {
+        $nameStmt = $db->prepare("SELECT id FROM accounts WHERE name = ? AND type = 'liability' AND is_active = 1 LIMIT 1");
+        $nameStmt->execute(['إيرادات مؤجلة - مكافآت بطاقات الشراء']);
+        $accountId = (int)$nameStmt->fetchColumn();
+    }
+
+    if ($accountId <= 0) {
+        $insert = $db->prepare("INSERT INTO accounts (code, name, type, parent_id, is_active, created_at) VALUES (?, ?, 'liability', NULL, 1, NOW())");
+        $insert->execute(['2400', 'إيرادات مؤجلة - مكافآت بطاقات الشراء']);
+        $accountId = (int)$db->lastInsertId();
+    }
+
+    if ($accountId <= 0) {
+        throw new RuntimeException('تعذر تهيئة حساب إيرادات مؤجلة - مكافآت بطاقات الشراء (2400).');
+    }
+
+    $cachedAccountId = $accountId;
+    return $cachedAccountId;
+}
+
+/**
+ * Return active cash and bank chart accounts (1000, 12xx) with current ledger balances.
+ */
+function yamanGetCashAndBankAccountsForSelect(PDO $db): array
+{
+    $all = getAccountsForSelect($db);
+    return array_values(array_filter($all, static function (array $account): bool {
+        if (($account['type'] ?? '') !== 'asset') {
+            return false;
+        }
+        $code = normalizeArabicDigits((string)($account['code'] ?? ''));
+        return $code === '1000' || strpos($code, '12') === 0;
+    }));
+}
+
+/**
+ * Build balanced journal entry lines when purchasing a purchase card.
+ */
+function yamanBuildPurchaseCardCreateJournalLines(
+    int $assetId,
+    int $payingAccountId,
+    int $feeAccountId,
+    int $deferredAccountId,
+    float $faceValue,
+    float $pricePaid,
+    float $fee
+): array {
+    $faceValue = round(max(0.0, $faceValue), 2);
+    $pricePaid = round(max(0.0, $pricePaid), 2);
+    $fee = round(max(0.0, $fee), 2);
+    $totalPaid = round($pricePaid + $fee, 2);
+    $deferredAmount = round(max(0.0, $faceValue - $pricePaid), 2);
+    $excessPaid = round(max(0.0, $pricePaid - $faceValue), 2);
+    $totalFeeDebit = round($fee + $excessPaid, 2);
+
+    $lines = [];
+    if ($faceValue > 0) {
+        $lines[] = ['account_id' => $assetId, 'type' => 'debit', 'amount' => $faceValue];
+    }
+    if ($totalFeeDebit > 0) {
+        $lines[] = ['account_id' => $feeAccountId, 'type' => 'debit', 'amount' => $totalFeeDebit];
+    }
+    if ($totalPaid > 0) {
+        $lines[] = ['account_id' => $payingAccountId, 'type' => 'credit', 'amount' => $totalPaid];
+    }
+    if ($deferredAmount > 0) {
+        $lines[] = ['account_id' => $deferredAccountId, 'type' => 'credit', 'amount' => $deferredAmount];
+    }
+    return $lines;
+}
+
+/**
+ * Calculate the deferred supplier discount to recognize when a purchase card
+ * is consumed in a basket payment.
+ */
+function yamanCalculateDeferredDiscountRecognition(
+    float $amountSpent,
+    float $originalFaceValue,
+    float $deferredInitial,
+    float $deferredRemaining,
+    float $newBalance
+): float {
+    if ($amountSpent <= 0 || $originalFaceValue <= 0 || $deferredInitial <= 0 || $deferredRemaining <= 0) {
+        return 0.0;
+    }
+    $deferredRemaining = round($deferredRemaining, 2);
+    if ($newBalance <= 0.009) {
+        return $deferredRemaining;
+    }
+    $proportional = round(($amountSpent / $originalFaceValue) * $deferredInitial, 2);
+    return min($deferredRemaining, max(0.0, $proportional));
+}
