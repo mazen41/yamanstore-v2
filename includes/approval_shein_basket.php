@@ -58,12 +58,16 @@ function yaman_approval_store_shein_items(PDO $db, int $approvalId, array $cartI
         $db->beginTransaction();
     }
     try {
-        $existingStmt = $db->prepare('SELECT id, total, is_manual_line FROM order_approval_items WHERE approval_id = ?');
+        $existingStmt = $db->prepare('SELECT id, item_count, total, is_manual_line FROM order_approval_items WHERE approval_id = ?');
         $existingStmt->execute([$approvalId]);
         $approvedTotal = 0.0;
+        $enteredPieces = 0;
+        $hasNonManualRows = false;
         foreach ($existingStmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
             if (empty($row['is_manual_line'])) {
+                $hasNonManualRows = true;
                 $approvedTotal += (float)$row['total'];
+                $enteredPieces += max(1, (int)($row['item_count'] ?? 1));
             }
         }
         $approvedTotal = round($approvedTotal, 2);
@@ -135,6 +139,16 @@ function yaman_approval_store_shein_items(PDO $db, int $approvalId, array $cartI
                 $line['qty'],
                 round((float)$line['share'], 2),
             ]);
+        }
+
+        $fetchedPieces = array_sum(array_map(static fn(array $l): int => (int)$l['qty'], $lines));
+        if ($hasNonManualRows && $enteredPieces > $fetchedPieces) {
+            $extraPieces = $enteredPieces - $fetchedPieces;
+            $extraStmt = $db->prepare('
+                INSERT INTO order_approval_items (approval_id, product_link, additional_link, item_count, total, notes, is_manual_line)
+                VALUES (?, ?, NULL, ?, 0.00, \'\', 0)
+            ');
+            $extraStmt->execute([$approvalId, $basketLink, $extraPieces]);
         }
 
         $db->prepare('UPDATE order_approvals SET shein_exchange_rate_sar_yer = ? WHERE id = ?')

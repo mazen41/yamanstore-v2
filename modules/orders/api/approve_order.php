@@ -311,6 +311,9 @@ try {
     ");
     $manual_shein_line_stmt = $db->prepare("\n        INSERT INTO order_items (order_id, product_name, shein_sku, shein_image_url, quantity, unit_price, total_price, notes, product_link, product_status)\n        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'available')\n    ");
 
+    $declaredTotalPieces = max(0, intval($_POST['declared_total_pieces'] ?? 0));
+    $totalInsertedPieces = 0;
+
     foreach ($final_data['items'] as $key => $item_data) {
         $qty = max(1, intval($item_data['item_count'] ?? 1));
         $total = floatval($item_data['total'] ?? 0);
@@ -327,25 +330,31 @@ try {
             $unit_price = $savedUnitYer > 0 && abs(round($savedUnitYer * $qty, 2) - $total) < 0.011
                 ? $savedUnitYer
                 : ($qty > 0 ? round($total / $qty, 2) : 0);
-            $shein_item_stmt->execute([
-                $order_id,
-                mb_substr($product_name, 0, 255, 'UTF-8'),
-                $storedItem['shein_sku'],
-                $storedItem['shein_image_url'] ?: null,
-                $storedItem['shein_color'] ?: null,
-                $storedItem['shein_size'] ?: null,
-                $storedItem['shein_details'] ?: null,
-                $storedItem['shein_store_name'] ?: null,
-                $storedItem['shein_short_note'] ?: null,
-                $storedItem['unit_price_sar'] ?? null,
-                $storedItem['shein_imported_unit_price_sar'] ?? $storedItem['unit_price_sar'] ?? null,
-                $storedItem['shein_original_unit_price_sar'] ?? null,
-                $qty,
-                $unit_price,
-                round($total, 2),
-                $item_notes,
-                $prod_link_val
-            ]);
+            $remainingSheinTotal = round($total, 2);
+            for ($u = 1; $u <= $qty; $u++) {
+                $rowTotal = ($u === $qty) ? round($remainingSheinTotal, 2) : round($unit_price, 2);
+                $remainingSheinTotal = round($remainingSheinTotal - $rowTotal, 2);
+                $shein_item_stmt->execute([
+                    $order_id,
+                    mb_substr($product_name, 0, 255, 'UTF-8'),
+                    $storedItem['shein_sku'],
+                    $storedItem['shein_image_url'] ?: null,
+                    $storedItem['shein_color'] ?: null,
+                    $storedItem['shein_size'] ?: null,
+                    $storedItem['shein_details'] ?: null,
+                    $storedItem['shein_store_name'] ?: null,
+                    $storedItem['shein_short_note'] ?: null,
+                    $storedItem['unit_price_sar'] ?? null,
+                    $storedItem['shein_imported_unit_price_sar'] ?? $storedItem['unit_price_sar'] ?? null,
+                    $storedItem['shein_original_unit_price_sar'] ?? null,
+                    1,
+                    $rowTotal,
+                    $rowTotal,
+                    $item_notes,
+                    $prod_link_val
+                ]);
+                $totalInsertedPieces++;
+            }
             $db->prepare("UPDATE order_approval_items SET product_link = ?, item_count = ?, total = ?, notes = ?, additional_link = ? WHERE id = ? AND approval_id = ?")
                 ->execute([$prod_link_val, $qty, round($total, 2), $item_notes, $additional_link_val, $storedItem['id'], $approval_id]);
             continue;
@@ -371,6 +380,7 @@ try {
             ]);
             $db->prepare("UPDATE order_approval_items SET product_link = ?, item_count = ?, total = ?, notes = ?, additional_link = ? WHERE id = ? AND approval_id = ?")
                 ->execute([$prod_link_val, $qty, round($total, 2), $item_notes, $additional_link_val, $storedItem['id'], $approval_id]);
+            $totalInsertedPieces += $qty;
             continue;
         }
 
@@ -400,16 +410,35 @@ try {
                 $item_notes,
                 $prod_link_val
             ]);
+            $totalInsertedPieces++;
         }
 
-        $approval_item_insert_stmt->execute([
-            $approval_id,
-            $prod_link_val,
-            $qty,
-            $total,
-            $item_notes,
-            $additional_link_val // NEW: Insert additional link
-        ]);
+        if (!$hasStoredSheinItems) {
+            $approval_item_insert_stmt->execute([
+                $approval_id,
+                $prod_link_val,
+                $qty,
+                $total,
+                $item_notes,
+                $additional_link_val // NEW: Insert additional link
+            ]);
+        }
+    }
+
+    if ($declaredTotalPieces > $totalInsertedPieces) {
+        $extraCount = $declaredTotalPieces - $totalInsertedPieces;
+        $fallbackName = $primary_order_link !== '' ? $primary_order_link : 'قطعة إضافية';
+        for ($ex = 0; $ex < $extraCount; $ex++) {
+            $item_stmt->execute([
+                $order_id,
+                $fallbackName,
+                1,
+                0.0,
+                0.0,
+                '',
+                $primary_order_link
+            ]);
+        }
     }
     
     // --- 9. Preserve original approval images and copy them to the approved order. ---

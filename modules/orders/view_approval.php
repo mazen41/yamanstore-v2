@@ -252,11 +252,19 @@ include '../../includes/header.php';
                     <!-- END Order Approval Images Card -->
 
                     <div class="glass-card p-6 animate-entry delay-2">
-                         <div class="flex justify-between items-center mb-4">
+                         <div class="flex flex-wrap justify-between items-center gap-3 mb-4">
                             <h3 class="text-lg font-bold text-gray-800"><i class="fas fa-box-open mr-2 text-primary-gold"></i> المنتجات المطلوبة</h3>
-                       
+                            <button type="button" id="toggleApprovalItemsBtn" class="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm font-semibold text-gray-700 hover:bg-gray-50" aria-expanded="false">
+                                <i class="fas fa-chevron-down transition-transform duration-200" data-approval-toggle-arrow></i>
+                                <span data-approval-toggle-label>عرض المنتجات (<?php echo count($items); ?>)</span>
+                            </button>
                         </div>
-                        <div id="itemsContainer" class="space-y-4">
+                        <?php $totalEnteredPieces = array_sum(array_map(static fn($it) => max(1, (int)($it['item_count'] ?? 1)), $items)); ?>
+                        <div class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
+                            <label for="declaredTotalPieces" class="text-sm font-bold text-gray-800">عدد القطع المطلوب (المدخل):</label>
+                            <input type="number" id="declaredTotalPieces" name="declared_total_pieces" value="<?php echo (int)$totalEnteredPieces; ?>" min="1" max="10000" class="modern-input w-32 text-center font-bold" required>
+                        </div>
+                        <div id="itemsContainer" class="space-y-4 hidden">
                             <?php foreach($items as $i => $item): ?>
                             <div class="item-card item-row" data-index="<?php echo $i; ?>">
                                 <div class="item-card-header">
@@ -809,6 +817,19 @@ include '../../includes/header.php';
     });
 
     document.addEventListener('DOMContentLoaded', () => {
+        const toggleItemsBtn = document.getElementById('toggleApprovalItemsBtn');
+        const itemsContainer = document.getElementById('itemsContainer');
+        if (toggleItemsBtn && itemsContainer) {
+            toggleItemsBtn.addEventListener('click', () => {
+                const isHidden = itemsContainer.classList.toggle('hidden');
+                const expanded = !isHidden;
+                toggleItemsBtn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+                const arrow = toggleItemsBtn.querySelector('[data-approval-toggle-arrow]');
+                const label = toggleItemsBtn.querySelector('[data-approval-toggle-label]');
+                if (arrow) arrow.classList.toggle('rotate-180', expanded);
+                if (label) label.textContent = (expanded ? 'إخفاء المنتجات' : 'عرض المنتجات') + ' (<?php echo count($items); ?>)';
+            });
+        }
         // Move the modals to <body>: inside the approval card a fixed overlay can be clipped or mispositioned.
         ['approveModal', 'rejectModal'].forEach(id => {
             const modalEl = document.getElementById(id);
