@@ -2,19 +2,11 @@
 session_start();
 
 require_once __DIR__ . '/../config/database.php';
-require_once __DIR__ . '/../includes/csrf.php';
-require_once __DIR__ . '/../includes/order_totals.php';
-require_once __DIR__ . '/portal_helpers.php';
-yaman_csrf_require_post();
 
 // --- 1. Customer Authentication via Token ---
 $token = $_GET['token'] ?? '';
 if (empty($token)) {
-    http_response_code(401);
-    $errorTitle = 'رابط الدخول غير صالح';
-    $errorHint = 'اطلب من مرسل رابط البوابة إرسال رابط جديد.';
-    require __DIR__ . '/sorting_error_card.php';
-    exit;
+    die('Invalid access link. Please use the link provided to you.');
 }
 
 $stmt = $db->prepare("
@@ -27,11 +19,7 @@ $stmt->execute([$token]);
 $customer = $stmt->fetch(PDO::FETCH_ASSOC);
 
 if (!$customer) {
-    http_response_code(401);
-    $errorTitle = 'رابط الدخول غير صالح';
-    $errorHint = 'اطلب من مرسل رابط البوابة إرسال رابط جديد.';
-    require __DIR__ . '/sorting_error_card.php';
-    exit;
+    die('Invalid or expired link. Please contact support.');
 }
 
 $customer_id = $customer['id'];
@@ -41,13 +29,6 @@ $customer_type_id_for_discount = $customer['customer_type_id_from_table'] ?? nul
 $customer_type_name = htmlspecialchars($customer['customer_type_name'] ?? '');
 
 $allow_no_deposit = $customer['allow_no_deposit_orders'] ?? 0;
-$exchange_rate_sar_yer_for_ui = 0.0;
-try {
-    $exchangeRateStmt = $db->query("SELECT setting_value FROM system_settings WHERE setting_key = 'exchange_rate_sar_yer' LIMIT 1");
-    $exchange_rate_sar_yer_for_ui = max(0.0, (float)$exchangeRateStmt->fetchColumn());
-} catch (PDOException $e) {
-    error_log('Could not load SAR to YER exchange rate for portal order form: ' . $e->getMessage());
-}
 
 // Fetch company phone from system settings
 $company_phone_stmt = $db->prepare("SELECT setting_value FROM system_settings WHERE setting_key = 'company_phone'");
@@ -71,7 +52,66 @@ if (strlen($clean_phone) < 10 && !empty($clean_phone) && substr($clean_phone, 0,
 $whatsapp_number = $clean_phone; 
 
 $order_success_data = $_SESSION['order_success_data'] ?? null;
-unset($_SESSION['order_success_data']);
+unset($_SESSION['order_success_data']); 
+
+// --- Function to get tiered discount ---
+function getTieredCustomerDiscount($db, $customer_type_id, $amount, $currency = 'YER') {
+    $discount_percentage = 0;
+    $tier_info = 'لا يوجد خصم';
+
+    if (empty($customer_type_id) || $amount <= 0) {
+        return ['discount_percentage' => 0, 'tier_info' => $tier_info];
+    }
+
+    $typeStmt = $db->prepare("SELECT is_active FROM customer_types WHERE id = ?");
+    $typeStmt->execute([$customer_type_id]);
+    $type = $typeStmt->fetch(PDO::FETCH_ASSOC);
+
+    if (!$type || (isset($type['is_active']) && (int)$type['is_active'] === 0)) {
+        return ['discount_percentage' => 0, 'tier_info' => 'نوع العميل غير نشط'];
+    }
+
+    $stmt = $db->prepare("
+        SELECT min_amount, max_amount, discount_percentage
+        FROM customer_type_discount_tiers
+        WHERE customer_type_id = ?
+        ORDER BY min_amount ASC
+    ");
+    $stmt->execute([$customer_type_id]);
+    $tiers = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    
+    if (empty($tiers)) {
+        return ['discount_percentage' => 0, 'tier_info' => 'لا توجد مستويات خصم لهذا النوع'];
+    }
+
+    $applicable_tier = null;
+    usort($tiers, function($a, $b) {
+        return floatval($b['min_amount']) - floatval($a['min_amount']);
+    });
+    
+    foreach ($tiers as $tier) {
+        $min = floatval($tier['min_amount']);
+        $max = $tier['max_amount'];
+        
+        if ($amount >= $min) {
+            if ($max === null || $max === '' || floatval($max) == 0 || $amount <= floatval($max)) {
+                $applicable_tier = $tier;
+                break;
+            }
+        }
+    }
+
+    if ($applicable_tier) {
+        $discount_percentage = floatval($applicable_tier['discount_percentage']);
+        $min_display = number_format(round($applicable_tier['min_amount']), 0);
+        $max_val_display = $applicable_tier['max_amount'];
+        $max_display = ($max_val_display !== null && $max_val_display !== '' && floatval($max_val_display) > 0) ? number_format(round($max_val_display), 0) : 'غير محدود';
+        
+        $tier_info = "خصم {$discount_percentage}% (الطلب بين {$min_display} و {$max_display} {$currency})";
+    }
+
+    return ['discount_percentage' => $discount_percentage, 'tier_info' => $tier_info];
+}
 
 // --- Function to get coupon discount ---
 function getCouponDiscount($db, $coupon_code, $total_amount, $customer_id) {
@@ -84,19 +124,11 @@ function getCouponDiscount($db, $coupon_code, $total_amount, $customer_id) {
 
     try {
         $coupon_code = strtoupper(trim($coupon_code));
-        $coupon_columns = $db->query('DESCRIBE coupons')->fetchAll(PDO::FETCH_COLUMN);
-        $start_column = in_array('start_date', $coupon_columns, true) ? 'start_date' : (in_array('valid_from', $coupon_columns, true) ? 'valid_from' : null);
-        $end_column = in_array('end_date', $coupon_columns, true) ? 'end_date' : (in_array('valid_to', $coupon_columns, true) ? 'valid_to' : null);
-        if (!$start_column || !$end_column) return ['discount_amount' => 0, 'message' => 'تعذر التحقق من فترة صلاحية الكوبون'];
-        $start_expression = in_array('start_date', $coupon_columns, true) && in_array('valid_from', $coupon_columns, true)
-            ? 'COALESCE(c.start_date, c.valid_from)' : 'c.`' . $start_column . '`';
-        $end_expression = in_array('end_date', $coupon_columns, true) && in_array('valid_to', $coupon_columns, true)
-            ? 'COALESCE(c.end_date, c.valid_to)' : 'c.`' . $end_column . '`';
-        $stmt = $db->prepare("SELECT c.*, {$start_expression} AS starts_on, {$end_expression} AS ends_on FROM coupons c WHERE UPPER(coupon_code) = ? AND is_active = 1");
+        $stmt = $db->prepare("SELECT * FROM coupons WHERE UPPER(coupon_code) = ? AND is_active = 1");
         $stmt->execute([$coupon_code]);
         $coupon = $stmt->fetch(PDO::FETCH_ASSOC);
 
-        if (!$coupon || $current_date < $coupon['starts_on'] || $current_date > $coupon['ends_on'] || $total_amount < $coupon['min_order_amount']) {
+        if (!$coupon || $current_date < $coupon['start_date'] || $current_date > $coupon['end_date'] || $total_amount < $coupon['min_order_amount']) {
             return ['discount_amount' => 0, 'message' => 'كوبون غير صالح أو منتهي الصلاحية'];
         }
 
@@ -134,67 +166,50 @@ function getCouponDiscount($db, $coupon_code, $total_amount, $customer_id) {
 $page_title = 'إرسال طلب للموافقة';
 $error_message = '';
 $success_message = '';
-$uploadedManualImages = [];
 
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     $items = $_POST['items'] ?? [];
     $notes = trim($_POST['notes'] ?? '');
     
     $coupon_code = strtoupper(trim($_POST['coupon_code'] ?? ''));
-    $rawPaidStr = trim((string)($_POST['paid_amount'] ?? ''));
-    $paid_amount = 0;
-    $errors = [];
+    $paid_amount = floatval($_POST['paid_amount'] ?? 0);
+    
+    $clean_items = array_filter($items, function($item) {
+        // Ensure that at least one of product_link or additional_link exists and item_count > 0, and total > 0
+        return ((floatval($item['total'] ?? 0) > 0) || !empty(trim($item['product_link'] ?? '')) || !empty(trim($item['additional_link'] ?? ''))) && (intval($item['item_count'] ?? 0) > 0);
+    });
+    $items = $clean_items;
 
-    $firstItem = is_array($items) && isset($items[0]) && is_array($items[0]) ? $items[0] : [];
-    $pDescOrLink = trim((string)($firstItem['product_link'] ?? ''));
-    $pAdditionalLink = trim((string)($firstItem['additional_link'] ?? ''));
-    $rawCountStr = trim((string)($firstItem['item_count'] ?? ''));
-    $rawTotalStr = trim((string)($firstItem['total'] ?? ''));
-
-    if ($pDescOrLink === '') {
-        $errors[] = 'يرجى إدخال وصف المنتج أو الرابط.';
-    }
-
-    $itemCountInt = 0;
-    if ($rawCountStr === '' || !preg_match('/^\d+$/', $rawCountStr) || (int)$rawCountStr < 1 || (int)$rawCountStr > 500) {
-        $errors[] = 'إجمالي القطع يجب أن يكون رقماً صحيحاً بين 1 و 500.';
+    $errors =[];
+    if (empty($items)) {
+        $errors[] = 'يرجى إضافة منتج واحد على الأقل (الرابط إلزامي، السعر إلزامي، وإجمالي القطع إلزامي ويجب أن يكون أكبر من صفر).';
     } else {
-        $itemCountInt = (int)$rawCountStr;
-    }
-
-    $itemTotalInt = 0;
-    if ($rawTotalStr === '' || !preg_match('/^\d+$/', $rawTotalStr) || (int)$rawTotalStr <= 0) {
-        $errors[] = 'الإجمالي بالريال اليمني يجب أن يكون رقماً صحيحاً بدون كسور عشرية وأكبر من صفر.';
-    } else {
-        $itemTotalInt = (int)$rawTotalStr;
-    }
-
-    $items = [[
-        'product_link' => $pDescOrLink,
-        'additional_link' => $pAdditionalLink,
-        'item_count' => $itemCountInt,
-        'total' => $itemTotalInt,
-        'notes' => '',
-    ]];
-
-    if ($rawPaidStr !== '') {
-        if (!preg_match('/^\d+$/', $rawPaidStr)) {
-            $errors[] = 'المبلغ المدفوع يجب أن يكون رقماً صحيحاً بدون كسور عشرية.';
-        } else {
-            $paid_amount = (int)$rawPaidStr;
+        foreach ($items as $index => $item) {
+            if (empty(trim($item['product_link'] ?? '')) && empty(trim($item['additional_link'] ?? ''))) {
+                 $errors[] = 'المنتج ' . ($index + 1) . ': رابط المنتج أو رابط إضافي إلزامي.';
+            }
+            if (intval($item['item_count'] ?? 0) <= 0) {
+                $errors[] = 'المنتج ' . ($index + 1) . ': إجمالي القطع إلزامي ويجب أن يكون أكبر من صفر.';
+            }
+             if (floatval($item['total'] ?? 0) <= 0) {
+                $errors[] = 'المنتج ' . ($index + 1) . ': الإجمالي إلزامي ويجب أن يكون أكبر من صفر.';
+            }
         }
     }
-
+    
     if (!$allow_no_deposit) {
         if (empty($_FILES['payment_proof']['name'])) {
             $errors[] = 'يرجى إرفاق إثبات الدفع.';
         }
-        if ($rawPaidStr === '' || $paid_amount <= 0) {
+        if ($paid_amount <= 0) {
             $errors[] = 'يرجى إدخال المبلغ المدفوع.';
         }
     }
 
-    $subtotal_amount = (float)$itemTotalInt;
+    $subtotal_amount = 0;
+    foreach ($items as $item) {
+        $subtotal_amount += floatval($item['total'] ?? 0);
+    }
     
     $discount_result = getTieredCustomerDiscount($db, $customer_type_id_for_discount, $subtotal_amount, $customer_currency);
     $calculated_automatic_discount_percentage = $discount_result['discount_percentage'];
@@ -212,31 +227,16 @@ if ($coupon_discount_amount > 0) {
     $calculated_automatic_discount_percentage = 0;
     $calculated_automatic_discount_amount = 0;
 }
-    $portalDiscountSum = max(0, (float)$calculated_automatic_discount_amount) + max(0, (float)$coupon_discount_amount);
-    $portalFinalTotal = round(max(0, (float)$subtotal_amount - $portalDiscountSum), 2);
-    $portalTotals = [
-        'subtotal' => round(max(0, (float)$subtotal_amount), 2),
-        'automatic_discount' => round(max(0, (float)$calculated_automatic_discount_amount), 2),
-        'coupon_discount' => round(max(0, (float)$coupon_discount_amount), 2),
-        'final_total' => $portalFinalTotal,
-        'minimum_deposit_exact' => round($portalFinalTotal / 4, 2),
-        'minimum_deposit' => (int)ceil($portalFinalTotal / 4),
-    ];
-$total_after_discounts = $portalTotals['final_total'];
-$final_amount = $portalTotals['final_total'];
+$total_after_discounts = $subtotal_amount - $calculated_automatic_discount_amount - $coupon_discount_amount;
+    if ($total_after_discounts < 0) $total_after_discounts = 0; 
+
+    $final_amount = $total_after_discounts; 
     
-    $finalCents = (int)round($portalTotals['final_total'] * 100);
-    $paidCents = (int)round($paid_amount * 100);
     if (!$allow_no_deposit) {
-        // Exact comparison in integer minor units (no rounding of the total or the 25% minimum).
-        $minimumCentsTimesFour = $finalCents; // paid >= final / 4  <=>  paid * 4 >= final
-        if ($paidCents * 4 < $minimumCentsTimesFour) {
-            $minimumDisplay = number_format($portalTotals['final_total'] / 4, 2, '.', ',');
-            $errors[] = 'المبلغ المدفوع يجب أن يكون على الأقل ربع قيمة الطلب (' . $minimumDisplay . ' ' . $customer_currency . ').';
+        $required_payment = $final_amount / 4;
+        if ($paid_amount < $required_payment) {
+            $errors[] = 'المبلغ المدفوع يجب أن يكون على الأقل ربع قيمة الطلب (' . number_format($required_payment, 0) . ' ' . $customer_currency . ').';
         }
-    }
-    if ($paidCents > $finalCents) {
-        $errors[] = 'المبلغ المدفوع لا يمكن أن يتجاوز قيمة الطلب (' . number_format($portalTotals['final_total'], 2, '.', ',') . ' ' . $customer_currency . ').';
     }
 
     if (!empty($errors)) {
@@ -246,7 +246,7 @@ $final_amount = $portalTotals['final_total'];
             $db->beginTransaction();
 
             $payment_proof_path = null;
-            if (isset($_FILES['payment_proof']) && $_FILES['payment_proof']['error'] === UPLOAD_ERR_OK) {
+            if (!$allow_no_deposit && isset($_FILES['payment_proof']) && $_FILES['payment_proof']['error'] === UPLOAD_ERR_OK) {
                 $upload_dir = '../uploads/payment_proofs/';
                 if (!is_dir($upload_dir)) {
                     mkdir($upload_dir, 0755, true);
@@ -256,7 +256,6 @@ $final_amount = $portalTotals['final_total'];
                 
                 if (move_uploaded_file($_FILES['payment_proof']['tmp_name'], $upload_dir . $new_filename)) {
                     $payment_proof_path = 'uploads/payment_proofs/' . $new_filename;
-                    $uploadedManualImages[] = $upload_dir . $new_filename;
                 } else {
                     throw new Exception('فشل رفع ملف إثبات الدفع.');
                 }
@@ -281,25 +280,22 @@ $final_amount = $portalTotals['final_total'];
                 $customer_currency,
                 $calculated_automatic_discount_percentage, 
                 $calculated_automatic_discount_amount, 
-                $total_after_discounts
+                $total_after_discounts 
             ]);
-            $approval_id = (int)$db->lastInsertId();
-            if ($approval_id <= 0) {
-                throw new Exception('تعذر حفظ طلب الموافقة في قاعدة البيانات.');
-            }
+            $approval_id = $db->lastInsertId();
 
             $item_stmt = $db->prepare("
-                INSERT INTO order_approval_items (approval_id, product_link, additional_link, item_count, total, notes)
+                INSERT INTO order_approval_items (approval_id, product_link, additional_link, item_count, total, notes) 
                 VALUES (?, ?, ?, ?, ?, ?)
             ");
             foreach ($items as $item) {
                 $item_stmt->execute([
                     $approval_id,
                     trim($item['product_link'] ?? ''),
-                    trim($item['additional_link'] ?? ''),
+                    trim($item['additional_link'] ?? ''), 
                     intval($item['item_count'] ?? 0),
                     floatval($item['total'] ?? 0),
-                    trim($item['notes'] ?? '')
+                    trim($item['notes'] ?? '') 
                 ]);
             }
 
@@ -312,35 +308,35 @@ $final_amount = $portalTotals['final_total'];
                 if (!is_dir($upload_dir_approval_images)) {
                     mkdir($upload_dir_approval_images, 0755, true);
                 }
+                
                 $image_insert_stmt = $db->prepare("
                     INSERT INTO order_approvals_images (approval_id, image_path, image_name, image_type, image_size, display_order) 
                     VALUES (?, ?, ?, ?, ?, ?)
                 ");
+
                 foreach ($_FILES['order_approval_images']['name'] as $key => $filename) {
                     if ($_FILES['order_approval_images']['error'][$key] === UPLOAD_ERR_OK) {
                         $file_tmp = $_FILES['order_approval_images']['tmp_name'][$key];
                         $file_type = $_FILES['order_approval_images']['type'][$key];
                         $file_size = $_FILES['order_approval_images']['size'][$key];
+
                         $file_ext = pathinfo($filename, PATHINFO_EXTENSION);
                         $new_filename = 'approval_' . $approval_id . '_' . $customer_id . '_' . time() . '_' . $key . '.' . $file_ext;
-                        $dest = $upload_dir_approval_images . $new_filename;
-                        if (move_uploaded_file($file_tmp, $dest)) {
-                            $uploadedManualImages[] = $dest;
+                        
+                        if (move_uploaded_file($file_tmp, $upload_dir_approval_images . $new_filename)) {
                             $image_insert_stmt->execute([
-                                $approval_id,
-                                'uploads/order_approval_images/' . $new_filename,
-                                $filename,
-                                $file_type,
-                                $file_size,
+                                $approval_id, 
+                                'uploads/order_approval_images/' . $new_filename, 
+                                $filename, 
+                                $file_type, 
+                                $file_size, 
                                 $key
                             ]);
-                        } else {
-                            throw new Exception('فشل رفع إحدى الصور التوضيحية.');
                         }
                     }
                 }
             }
-
+            
             $notification_message = "تم استلام طلب جديد للموافقة من العميل: " . htmlspecialchars($customer['name']);
             if ($allow_no_deposit) $notification_message .= " (طلب بدون دفع مسبق)";
 
@@ -350,7 +346,6 @@ $final_amount = $portalTotals['final_total'];
             $notif_stmt->execute([$customer_id, $approval_id, $notification_message]);
 
             $db->commit();
-            $uploadedManualImages = [];
             
             // ========================================================
             // جلب البيانات الإضافية للقالب الذكي للواتساب
@@ -445,9 +440,6 @@ $final_amount = $portalTotals['final_total'];
             if ($db->inTransaction()) {
                 $db->rollBack();
             }
-            foreach ($uploadedManualImages as $uploadedPath) {
-                if ($uploadedPath && is_file($uploadedPath)) @unlink($uploadedPath);
-            }
             $error_message = 'حدث خطأ: ' . $e->getMessage();
         }
     }
@@ -486,71 +478,46 @@ $final_amount = $portalTotals['final_total'];
                 </div>
             <?php endif; ?>
 
-<?php
-$oldPortalProductLink = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['items'][0]['product_link'] ?? '') : '';
-$oldPortalAdditionalLink = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['items'][0]['additional_link'] ?? '') : '';
-$oldPortalItemCount = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['items'][0]['item_count'] ?? '') : '';
-$oldPortalItemTotal = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['items'][0]['total'] ?? '') : '';
-$oldPortalCoupon = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['coupon_code'] ?? '') : '';
-$oldPortalPaid = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['paid_amount'] ?? '') : '';
-$oldPortalNotes = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['notes'] ?? '') : '';
-// Re-render after a validation error: recompute the applied coupon from its code so the
-// discount, final total and minimum on screen match what the server will charge.
-$portalCouponState = null;
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && trim($oldPortalCoupon) !== '') {
-    $renderCouponCode = strtoupper(trim($oldPortalCoupon));
-    $renderCouponData = getCouponDiscount($db, $renderCouponCode, (float)($subtotal_amount ?? 0), $customer_id);
-    if ((float)($renderCouponData['discount_amount'] ?? 0) > 0) {
-        $portalCouponState = ['code' => $renderCouponCode, 'amount' => round((float)$renderCouponData['discount_amount'], 2), 'percent' => ''];
-    }
-}
-?>
-            <form method="POST" id="portalOrderForm" enctype="multipart/form-data" class="p-6 sm:p-8 space-y-8" novalidate>
-                <?php echo yaman_csrf_field(); ?>
-                <div id="portalFormErrorBanner" class="hidden rounded-lg border border-red-300 bg-red-50 p-4 text-sm font-bold text-red-800" role="alert"></div>
+            <form method="POST" enctype="multipart/form-data" class="p-6 sm:p-8 space-y-8">
                 <!-- Hidden inputs -->
                 <input type="hidden" name="automatic_discount_amount" id="automaticDiscountAmountHidden" value="0">
                 <input type="hidden" name="automatic_discount_percentage" id="automaticDiscountPercentageHidden" value="0">
                 <input type="hidden" name="coupon_discount_amount" id="couponDiscountAmountHidden" value="0">
                 
                 <!-- Order Items Section -->
-                <div class="p-6 border border-gray-200 rounded-lg space-y-5">
+                <div class="p-6 border border-gray-200 rounded-lg">
                     <h3 class="text-lg font-bold text-gray-800 mb-4"><i class="fas fa-shopping-basket mr-2 text-blue-500"></i>تفاصيل الطلب</h3>
                     <div id="itemsContainer">
-                        <div id="portalManualFields" class="space-y-4 item-row">
+                        <div class="space-y-4 item-row">
                             <div>
-                                <label for="portalProductLink" class="block text-sm font-medium text-gray-700 mb-1">وصف المنتج أو الرابط *</label>
-                                <input type="text" id="portalProductLink" name="items[0][product_link]" value="<?php echo htmlspecialchars($oldPortalProductLink, ENT_QUOTES, 'UTF-8'); ?>" class="w-full p-2 border border-gray-300 rounded-md" placeholder="أدخل وصف المنتج أو رابط المنتج" required>
+                                <label class="block text-sm font-medium text-gray-700 mb-1">وصف المنتج / الرابط *</label>
+                                <input type="text" name="items[0][product_link]" class="w-full p-2 border border-gray-300 rounded-md" placeholder="مثال: رابط السلة أو اسم المنتج" required>
                             </div>
                             
                             <div>
-                                <label for="portalAdditionalLink" class="block text-sm font-medium text-gray-700 mb-1">رابط إضافي (اختياري)</label>
-                                <input type="text" id="portalAdditionalLink" name="items[0][additional_link]" value="<?php echo htmlspecialchars($oldPortalAdditionalLink, ENT_QUOTES, 'UTF-8'); ?>" class="w-full p-2 border border-gray-300 rounded-md" placeholder="رابط آخر للمنتج">
+                                <label class="block text-sm font-medium text-gray-700 mb-1">رابط إضافي للمنتج (اختياري)</label>
+                                <input type="text" name="items[0][additional_link]" class="w-full p-2 border border-gray-300 rounded-md" placeholder="رابط آخر للمنتج">
                             </div>
 
-                            <div class="manual-order-item grid grid-cols-1 sm:grid-cols-2 gap-4 rounded-lg border border-gray-200 p-3">
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div>
-                                    <label for="portalItemCount" class="block text-sm font-medium text-gray-700 mb-1">إجمالي القطع *</label>
-                                    <div class="flex items-center gap-2">
-                                        <button type="button" data-quantity-step="-1" class="rounded border px-3 py-2" aria-label="تقليل الكمية">−</button>
-                                        <input type="number" id="portalItemCount" name="items[0][item_count]" value="<?php echo htmlspecialchars($oldPortalItemCount, ENT_QUOTES, 'UTF-8'); ?>" min="1" max="500" step="1" inputmode="numeric" class="w-full p-2 border border-gray-300 rounded-md item-quantity text-center" oninput="updateTotals()" required>
-                                        <button type="button" data-quantity-step="1" class="rounded border px-3 py-2" aria-label="زيادة الكمية">+</button>
-                                    </div>
-                                    <p class="mt-1 text-xs text-gray-500">سعر القطعة المحسوب: <span data-unit-price-preview>0.00</span> <?php echo htmlspecialchars($customer_currency); ?></p>
+                                    <label class="block text-sm font-medium text-gray-700 mb-1">إجمالي القطع *</label>
+                                    <input type="number" name="items[0][item_count]" min="1" class="w-full p-2 border border-gray-300 rounded-md item-quantity" oninput="updateTotals()" required>
                                 </div>
                                 <div>
-                                    <label for="portalItemTotal" class="block text-sm font-medium text-gray-700 mb-1">الإجمالي (<?php echo htmlspecialchars($customer_currency); ?>) *</label>
-                                    <input type="number" id="portalItemTotal" name="items[0][total]" value="<?php echo htmlspecialchars($oldPortalItemTotal, ENT_QUOTES, 'UTF-8'); ?>" min="1" step="1" inputmode="numeric" class="w-full p-2 border border-gray-300 rounded-md item-total-input" oninput="updateTotals()" required>
-                                    <p class="mt-1 text-xs text-gray-500">أدخل المبلغ بالريال اليمني بأرقام صحيحة فقط (بدون كسور عشرية).</p>
+                                    <label class="block text-sm font-medium text-gray-700 mb-1">الإجمالي <?php echo htmlspecialchars($customer_currency); ?> *</label>
+                                    <input type="number" name="items[0][total]" min="0" step="1" class="w-full p-2 border border-gray-300 rounded-md item-total-input" oninput="updateTotals()" required>
                                 </div>
                             </div>
                         </div>
                     </div>
+                    
+                    <!-- تم حذف زر "إضافة منتج آخر" هنا -->
 
-                    <div class="pt-4 border-t border-gray-200">
+                    <div class="mt-6 pt-6 border-t border-gray-200">
                         <label for="order_approval_images" class="block text-sm font-medium text-gray-700 mb-1"><i class="fas fa-images mr-2 text-indigo-500"></i>صور توضيحية للطلب (اختياري)</label>
-                        <p class="text-xs text-gray-500 mb-2">يمكنك رفع عدة صور توضيحية للمنتج أو الطلب.</p>
-                        <input type="file" id="order_approval_images" name="order_approval_images[]" multiple accept="image/*" data-max-files="50" class="w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100" onchange="previewImages(this)">
+                        <p class="text-xs text-gray-500 mb-2">يمكنك رفع عدة صور للمنتجات أو الطلب.</p>
+                        <input type="file" id="order_approval_images" name="order_approval_images[]" multiple data-max-files="50" class="w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100" onchange="previewImages(this)">
                         <div id="imagePreviewContainer" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4 mt-4 hidden"></div>
                     </div>
                 </div>
@@ -565,41 +532,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && trim($oldPortalCoupon) !== '') {
                             <div>
                                 <label for="coupon_code" class="block text-sm font-medium text-gray-700 mb-1">كود الكوبون (اختياري)</label>
                                 <div class="flex items-center space-x-2 rtl:space-x-reverse">
-                                    <input type="text" id="coupon_code" name="coupon_code" value="<?php echo htmlspecialchars($oldPortalCoupon, ENT_QUOTES, 'UTF-8'); ?>" class="flex-grow p-2 border border-gray-300 rounded-md uppercase" placeholder="أدخل الكود إن وجد">
+                                    <input type="text" id="coupon_code" name="coupon_code" class="flex-grow p-2 border border-gray-300 rounded-md uppercase" placeholder="أدخل الكود إن وجد">
                                     <button type="button" onclick="applyCoupon()" class="px-4 py-2 bg-indigo-500 text-white font-semibold rounded-md hover:bg-indigo-600 transition">تطبيق</button>
                                     <button type="button" id="cancelCouponBtn" onclick="cancelCoupon()" class="hidden px-4 py-2 bg-red-500 text-white font-semibold rounded-md hover:bg-red-600 transition whitespace-nowrap"><i class="fas fa-times ml-1"></i>إلغاء الكوبون</button>
                                 </div>
                                 <p id="couponMessage" class="mt-1 text-sm text-gray-600"></p>
                             </div>
 
-                            <?php if ($allow_no_deposit): ?>
-                                <div class="p-3 bg-green-50 text-green-700 border border-green-200 rounded-lg text-sm">
-                                    <i class="fas fa-check-circle ml-1"></i> مسموح لك برفع الطلب بدون دفع مسبق (عربون)؛ يمكنك ترك المبلغ المدفوع 0 وإثبات الدفع اختياري.
+                            <?php if (!$allow_no_deposit): ?>
+                                <div>
+                                    <label for="paid_amount" class="block text-sm font-medium text-gray-700 mb-1">المبلغ المدفوع *</label>
+                                    <input type="number" id="paid_amount" name="paid_amount" min="0" step="1" class="w-full p-2 border border-gray-300 rounded-md" required oninput="updateTotals()">
+                                    <p class="text-xs text-gray-500 mt-1">يجب أن يكون ربع الإجمالي على الأقل: <strong id="requiredPayment">0</strong> <?php echo htmlspecialchars($customer_currency); ?></p>
+                                    <p class="text-xs text-red-500 mt-1">ملاحظة: مبلغ الريال السعودي يتم ضربه بـ 140.</p>
+                                </div>
+
+                                <div>
+                                    <label for="payment_proof" class="block text-sm font-medium text-gray-700 mb-1">إرفاق إثبات الدفع *</label>
+                                    <input type="file" id="payment_proof" name="payment_proof" class="w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100" required onchange="previewPaymentProof(this)">
+                                    <div id="paymentProofPreview" class="mt-4 hidden"></div>
+                                </div>
+                            <?php else: ?>
+                                <div class="p-4 bg-green-50 text-green-700 border border-green-200 rounded-lg">
+                                    <i class="fas fa-check-circle mr-2"></i> مسموح لك برفع الطلب بدون دفع مسبق (عربون).
                                 </div>
                             <?php endif; ?>
 
                             <div>
-                                <label for="paid_amount" class="block text-sm font-medium text-gray-700 mb-1">المبلغ المدفوع <?php echo $allow_no_deposit ? '(اختياري)' : '*'; ?></label>
-                                <input type="number" id="paid_amount" name="paid_amount" value="<?php echo htmlspecialchars($oldPortalPaid !== '' ? $oldPortalPaid : ($allow_no_deposit ? '0' : ''), ENT_QUOTES, 'UTF-8'); ?>" min="0" step="1" inputmode="numeric" class="w-full p-2 border border-gray-300 rounded-md" <?php echo $allow_no_deposit ? '' : 'required'; ?> oninput="updateTotals()">
-                                <?php if (!$allow_no_deposit): ?>
-                                    <p class="text-xs text-gray-500 mt-1">يجب أن يكون ربع الإجمالي على الأقل (أرقام صحيحة فقط): <strong id="requiredPayment">0</strong> <?php echo htmlspecialchars($customer_currency); ?></p>
-                                <?php else: ?>
-                                    <p class="text-xs text-gray-500 mt-1">لا يوجد حد أدنى للمبلغ المدفوع (أرقام صحيحة فقط، ويمكن تركه 0).</p>
-                                <?php endif; ?>
-                            </div>
-
-                            <div>
-                                <label for="payment_proof" class="block text-sm font-medium text-gray-700 mb-1">إثبات الدفع <?php echo $allow_no_deposit ? '(اختياري)' : '*'; ?></label>
-                                <input type="file" id="payment_proof" name="payment_proof" class="w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100" <?php echo $allow_no_deposit ? '' : 'required'; ?> onchange="previewPaymentProof(this)">
-                                <div id="paymentProofPreview" class="mt-4 hidden"></div>
-                                <?php if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($error_message)): ?>
-                                <p class="mt-2 text-sm font-semibold text-amber-700">يرجى إعادة إرفاق إثبات الدفع فقط؛ بقية البيانات محفوظة كما هي.</p>
-                                <?php endif; ?>
-                            </div>
-
-                            <div>
                                 <label for="notes" class="block text-sm font-medium text-gray-700 mb-1">ملاحظات إضافية</label>
-                                <textarea id="notes" name="notes" rows="3" class="w-full p-2 border border-gray-300 rounded-md" placeholder="أضف أي ملاحظات تخص الطلب هنا..."><?php echo htmlspecialchars($oldPortalNotes, ENT_QUOTES, 'UTF-8'); ?></textarea>
+                                <textarea id="notes" name="notes" rows="3" class="w-full p-2 border border-gray-300 rounded-md" placeholder="أضف أي ملاحظات تخص الطلب هنا..."></textarea>
                             </div>
                         </div>
                     </div>
@@ -648,10 +609,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && trim($oldPortalCoupon) !== '') {
                                         <span>المتبقي</span>
                                         <span class="whitespace-nowrap" dir="ltr"><span id="remainingDisplay">0</span> <?php echo htmlspecialchars($customer_currency); ?></span>
                                     </div>
-                                    <p class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-2.5">
-                                        ملاحظة: المبلغ بالريال السعودي يُضرب في 140 للتحويل إلى الريال اليمني<?php echo $exchange_rate_sar_yer_for_ui > 0 ? ' (سعر الصرف الحالي: 1 SAR = ' . number_format($exchange_rate_sar_yer_for_ui, 2, '.', ',') . ' YER)' : ''; ?>.
-                                    </p>
-                                    <div id="portalFormValidityError" class="hidden rounded-lg border border-red-300 bg-red-50 p-2.5 text-xs font-semibold text-red-700" role="alert"></div>
                                 </div>
                             </div>
                         </div>
@@ -695,8 +652,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && trim($oldPortalCoupon) !== '') {
         </div>
     </div>
 
-<script src="../assets/js/order_totals.js"></script>
-<script src="../assets/js/arabic_validation.js"></script>
 <script>
     const customerTypeIdForDiscount = <?php echo json_encode($customer_type_id_for_discount); ?>;
     const customerTypeName = <?php echo json_encode($customer_type_name); ?>;
@@ -707,7 +662,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && trim($oldPortalCoupon) !== '') {
     // Removed itemCounter and related functions as "Add another product" button is removed.
     let currentCouponDiscountAmount = 0;
     let currentCouponDisplayPercentage = '';
-    const initialCouponState = <?php echo json_encode($portalCouponState, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
     let cachedAutomaticDiscountPercentage = 0;
     let cachedAutomaticDiscountAmount = 0;
     let lastSubtotalForDiscount = -1;
@@ -781,53 +735,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && trim($oldPortalCoupon) !== '') {
     }
 
     function fmt(value) {
-        return (Number(value) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        return Math.round(Number(value) || 0).toLocaleString('en-US');
     }
 
     async function updateTotals() {
-        const qtyEl = document.querySelector('input[name="items[0][item_count]"]');
-        const totalEl = document.querySelector('.item-total-input');
-        const paidEl = document.getElementById('paid_amount');
-        const validityErrEl = document.getElementById('portalFormValidityError');
-
-        const qtyStr = qtyEl ? qtyEl.value.trim() : '';
-        const totalStr = totalEl ? totalEl.value.trim() : '';
-        const paidStr = paidEl ? paidEl.value.trim() : '';
-        const rawQty = qtyStr !== '' ? Number(qtyStr) : 1;
-        const rawTotal = totalStr !== '' ? Number(totalStr) : 0;
-        const rawPaid = paidStr !== '' ? Number(paidStr) : 0;
-        let invalidMsg = '';
-        if (qtyStr !== '' && (!/^\d+$/.test(qtyStr) || rawQty < 1 || rawQty > 500)) {
-            invalidMsg = 'إجمالي القطع يجب أن يكون رقماً صحيحاً بين 1 و 500.';
-        } else if (totalStr !== '' && (!/^\d+$/.test(totalStr) || rawTotal <= 0)) {
-            invalidMsg = 'الإجمالي يجب أن يكون رقماً صحيحاً بدون كسور عشرية وأكبر من صفر.';
-        } else if (paidStr !== '' && !/^\d+$/.test(paidStr)) {
-            invalidMsg = 'المبلغ المدفوع يجب أن يكون رقماً صحيحاً بدون كسور عشرية.';
-        }
-
-        if (invalidMsg) {
-            if (validityErrEl) {
-                validityErrEl.textContent = invalidMsg;
-                validityErrEl.classList.remove('hidden');
-            }
-            document.getElementById('subtotalDisplay').textContent = '0.00';
-            document.getElementById('automaticDiscountDisplay').textContent = '0.00';
-            document.getElementById('finalTotal').textContent = '0.00';
-            document.getElementById('paidDisplay').textContent = '0.00';
-            document.getElementById('remainingDisplay').textContent = '0.00';
-            const reqEl = document.getElementById('requiredPayment');
-            if (reqEl) reqEl.textContent = '0.00';
-            return;
-        }
-
-        if (validityErrEl) {
-            validityErrEl.textContent = '';
-            validityErrEl.classList.add('hidden');
-        }
-
         let subtotal = 0;
         document.querySelectorAll('.item-total-input').forEach(input => {
-            subtotal += Math.max(0, parseFloat(input.value) || 0);
+            subtotal += parseFloat(input.value) || 0;
         });
 
         let automaticDiscountPercentage = 0;
@@ -882,23 +796,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && trim($oldPortalCoupon) !== '') {
         
         let paidVal = 0;
         let requiredPayment = 0;
-        const paidAmountInput = document.getElementById('paid_amount');
-        if (paidAmountInput) {
-            paidVal = Math.max(0, parseInt(paidAmountInput.value, 10) || 0);
-            if (!allowNoDeposit) {
-                requiredPayment = window.yamanCalculateMinimumDeposit(finalAmount);
+
+        if (!allowNoDeposit) {
+            const paidAmountInput = document.getElementById('paid_amount');
+            if (paidAmountInput) {
+                paidVal = parseFloat(paidAmountInput.value) || 0;
+                requiredPayment = finalAmount / 4;
+                
                 if (paidVal < requiredPayment && paidVal > 0) {
                     paidAmountInput.classList.remove('border-gray-300', 'border-green-500');
-                    paidAmountInput.classList.add('border-red-500');
+                    paidAmountInput.classList.add('border-red-500'); 
                 } else if (paidVal >= requiredPayment && paidVal > 0) {
                     paidAmountInput.classList.remove('border-gray-300', 'border-red-500');
-                    paidAmountInput.classList.add('border-green-500');
+                    paidAmountInput.classList.add('border-green-500'); 
                 } else {
-                    paidAmountInput.classList.remove('border-red-500', 'border-green-500');
-                    paidAmountInput.classList.add('border-gray-300');
+                     paidAmountInput.classList.remove('border-red-500', 'border-green-500');
+                     paidAmountInput.classList.add('border-gray-300'); 
                 }
+                
                 const reqEl = document.getElementById('requiredPayment');
-                if (reqEl) reqEl.textContent = fmt(requiredPayment);
+                if(reqEl) reqEl.textContent = fmt(requiredPayment);
             }
         }
 
@@ -923,29 +840,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && trim($oldPortalCoupon) !== '') {
         document.getElementById('automaticDiscountAmountHidden').value = automaticDiscountAmount.toFixed(2);
         document.getElementById('automaticDiscountPercentageHidden').value = automaticDiscountPercentage.toFixed(2);
         document.getElementById('couponDiscountAmountHidden').value = currentCouponDiscountAmount.toFixed(2);
-
-        // Unit price preview (total / pieces), recalculated on every change and after a re-render.
-        const unitPreviewEl = document.querySelector('[data-unit-price-preview]');
-        if (unitPreviewEl) {
-            const previewQty = parseFloat(document.querySelector('input[name="items[0][item_count]"]')?.value) || 0;
-            const previewTotal = parseFloat(document.querySelector('input[name="items[0][total]"]')?.value) || 0;
-            unitPreviewEl.textContent = previewQty > 0 ? fmt(previewTotal / previewQty) : '0.00';
-        }
     }
 
     document.addEventListener('DOMContentLoaded', () => {
-        // Restore the applied coupon after a validation reload (amount recomputed on the server).
-        if (initialCouponState && Number(initialCouponState.amount) > 0) {
-            currentCouponDiscountAmount = Number(initialCouponState.amount);
-            currentCouponDisplayPercentage = initialCouponState.percent || '';
-            const restoredCode = document.getElementById('coupon_code');
-            const restoredMsg = document.getElementById('couponMessage');
-            if (restoredCode) restoredCode.classList.add('coupon-input-success');
-            if (restoredMsg) {
-                restoredMsg.textContent = 'تم تطبيق الكوبون ' + initialCouponState.code;
-                restoredMsg.classList.add('text-green-600');
-            }
-        }
         // No longer need to count existing items for itemCounter
         // const existingItems = document.querySelectorAll('.item-row');
         // if (existingItems.length > 0) {
@@ -963,9 +860,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && trim($oldPortalCoupon) !== '') {
         
         updateTotals(); 
 
-        const orderForm = document.getElementById('portalOrderForm');
+        const orderForm = document.querySelector('form[method="POST"]');
         if (orderForm) {
-            // Submit validation is handled in the unified handler below.
+            orderForm.addEventListener('submit', function() {
+                const submitBtn = document.getElementById('submitOrderBtn');
+                if (submitBtn) {
+                    submitBtn.disabled = true;
+                    submitBtn.classList.add('opacity-60', 'cursor-not-allowed');
+                    submitBtn.innerHTML = '<i class="fas fa-spinner fa-spin ml-2"></i> جاري رفع الصور وإرسال الطلب...';
+                }
+            });
         }
 
         if (orderSuccessData && orderSuccessData.success) {
@@ -1049,134 +953,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && trim($oldPortalCoupon) !== '') {
     function closeWhatsappModal() {
         document.getElementById('whatsappSuccessModal').classList.add('hidden');
     }
-
-    document.addEventListener('DOMContentLoaded', () => {
-        const formEl = document.getElementById('portalOrderForm');
-        const bannerEl = document.getElementById('portalFormErrorBanner');
-        const descInput = document.getElementById('portalProductLink');
-        const qtyInput = document.getElementById('portalItemCount');
-        const totalInput = document.getElementById('portalItemTotal');
-        const paidInput = document.getElementById('paid_amount');
-        const proofInput = document.getElementById('payment_proof');
-
-        function setFieldInlineError(el, msg) {
-            if (!el) return;
-            const anchor = (el.parentElement && el.parentElement.classList.contains('flex')) ? el.parentElement : el;
-            const existing = anchor.nextElementSibling && anchor.nextElementSibling.matches('[data-portal-field-error]')
-                ? anchor.nextElementSibling
-                : null;
-            if (!msg) {
-                if (existing) existing.remove();
-                el.classList.remove('border-red-500');
-                return;
-            }
-            el.classList.add('border-red-500');
-            if (existing) {
-                existing.textContent = msg;
-            } else {
-                const p = document.createElement('p');
-                p.setAttribute('data-portal-field-error', '1');
-                p.className = 'mt-1 text-xs font-semibold text-red-600';
-                p.textContent = msg;
-                anchor.insertAdjacentElement('afterend', p);
-            }
-        }
-
-        function clearAllErrors() {
-            [descInput, qtyInput, totalInput, paidInput, proofInput].forEach(el => setFieldInlineError(el, ''));
-            if (bannerEl) {
-                bannerEl.textContent = '';
-                bannerEl.classList.add('hidden');
-            }
-            const validityErrEl = document.getElementById('portalFormValidityError');
-            if (validityErrEl) {
-                validityErrEl.textContent = '';
-                validityErrEl.classList.add('hidden');
-            }
-        }
-
-        formEl?.querySelectorAll('input, select, textarea').forEach(el => {
-            if (el.type === 'hidden') return;
-            const onEdit = () => {
-                setFieldInlineError(el, '');
-                if (bannerEl) bannerEl.classList.add('hidden');
-            };
-            el.addEventListener('input', onEdit);
-            el.addEventListener('change', onEdit);
-        });
-
-        formEl?.addEventListener('submit', e => {
-            clearAllErrors();
-            const failures = [];
-
-            const descVal = (descInput?.value || '').trim();
-            if (!descVal) {
-                failures.push({ el: descInput, msg: 'يرجى إدخال وصف المنتج أو الرابط.' });
-            }
-
-            const qtyStr = (qtyInput?.value || '').trim();
-            const qtyNum = Number(qtyStr);
-            if (!qtyStr || !/^\d+$/.test(qtyStr) || qtyNum < 1 || qtyNum > 500) {
-                failures.push({ el: qtyInput, msg: 'إجمالي القطع يجب أن يكون رقماً صحيحاً بين 1 و 500.' });
-            }
-
-            const totalStr = (totalInput?.value || '').trim();
-            const totalNum = Number(totalStr);
-            if (!totalStr || !/^\d+$/.test(totalStr) || totalNum <= 0) {
-                failures.push({ el: totalInput, msg: 'الإجمالي بالريال اليمني يجب أن يكون رقماً صحيحاً بدون كسور عشرية وأكبر من صفر.' });
-            }
-
-            const finalText = document.getElementById('finalTotal')?.textContent?.replace(/,/g, '') || '0';
-            const finalAmount = Math.max(0, parseFloat(finalText) || 0);
-            const paidStr = (paidInput?.value || '').trim();
-            const paidNum = paidStr === '' ? 0 : Number(paidStr);
-
-            if (paidStr !== '' && !/^\d+$/.test(paidStr)) {
-                failures.push({ el: paidInput, msg: 'المبلغ المدفوع يجب أن يكون رقماً صحيحاً بدون كسور عشرية.' });
-            } else if (!allowNoDeposit) {
-                if (paidStr === '' || paidNum <= 0) {
-                    failures.push({ el: paidInput, msg: 'يرجى إدخال المبلغ المدفوع.' });
-                } else if (Math.round(paidNum * 100) * 4 < Math.round(finalAmount * 100)) {
-                    const minReq = window.yamanCalculateMinimumDeposit(finalAmount);
-                    failures.push({ el: paidInput, msg: `المبلغ المدفوع يجب أن يكون على الأقل ربع قيمة الطلب (${fmt(minReq)} ${customerCurrency}).` });
-                } else if (Math.round(paidNum * 100) > Math.round(finalAmount * 100)) {
-                    failures.push({ el: paidInput, msg: `المبلغ المدفوع لا يمكن أن يتجاوز قيمة الطلب (${fmt(finalAmount)} ${customerCurrency}).` });
-                }
-                if (!proofInput?.files || proofInput.files.length === 0) {
-                    failures.push({ el: proofInput, msg: 'يرجى إرفاق إثبات الدفع.' });
-                }
-            } else if (paidStr !== '' && Math.round(paidNum * 100) > Math.round(finalAmount * 100)) {
-                failures.push({ el: paidInput, msg: `المبلغ المدفوع لا يمكن أن يتجاوز قيمة الطلب (${fmt(finalAmount)} ${customerCurrency}).` });
-            }
-
-            if (failures.length > 0) {
-                e.preventDefault();
-                failures.forEach(f => setFieldInlineError(f.el, f.msg));
-                const first = failures[0];
-                if (bannerEl) {
-                    bannerEl.textContent = first.msg;
-                    bannerEl.classList.remove('hidden');
-                }
-                const validityErrEl = document.getElementById('portalFormValidityError');
-                if (validityErrEl) {
-                    validityErrEl.textContent = first.msg;
-                    validityErrEl.classList.remove('hidden');
-                }
-                first.el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                setTimeout(() => first.el?.focus({ preventScroll: true }), 0);
-                return;
-            }
-
-            const submitBtn = document.getElementById('submitOrderBtn');
-            if (submitBtn) {
-                submitBtn.disabled = true;
-                submitBtn.classList.add('opacity-60', 'cursor-not-allowed');
-                submitBtn.innerHTML = '<i class="fas fa-spinner fa-spin ml-2"></i> جاري رفع الصور وإرسال الطلب...';
-            }
-        });
-
-        if (typeof updateTotals === 'function') updateTotals();
-    });
 </script>
 </body>
 </html>
