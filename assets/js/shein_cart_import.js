@@ -144,6 +144,10 @@
             originalSar += lineOriginalSar;
             card.querySelector('.shein-line-sar').textContent = formatMoney(lineSar);
             card.querySelector('.shein-line-yer').textContent = formatMoney(lineYer);
+            const totalSarInput = card.querySelector('.shein-item-total-sar');
+            if (totalSarInput && document.activeElement !== totalSarInput) {
+                totalSarInput.value = lineSar.toFixed(2);
+            }
             card.querySelector('.shein-cart-yer-line').textContent = `${formatMoney(lineYer)} YER`;
             const discount = card.querySelector('.shein-discount-badge');
             discount.textContent = `−${discountPercent}%`;
@@ -175,6 +179,10 @@
             originalSar += lineSar;
             card.querySelector('.shein-line-sar').textContent = formatMoney(lineSar);
             card.querySelector('.shein-line-yer').textContent = formatMoney(lineYer);
+            const totalSarInput = card.querySelector('.shein-item-total-sar');
+            if (totalSarInput && document.activeElement !== totalSarInput) {
+                totalSarInput.value = lineSar.toFixed(2);
+            }
             card.querySelector('.shein-cart-yer-line').textContent = `${formatMoney(lineYer)} YER`;
         });
 
@@ -259,6 +267,10 @@
                 <span class="shein-price-edited hidden shein-cart-price-edited">edited</span>
                 <s class="shein-cart-original-price${original > Number(item.unit_price_sar) ? '' : ' hidden'}">${formatMoney(original)} SAR</s>
                 <span class="shein-cart-discount shein-discount-badge${discountPercent > 0 ? '' : ' hidden'}">−${discountPercent}%</span>
+            </div>
+            <div class="mt-1 flex items-center gap-2 text-xs text-gray-600">
+                <span>الإجمالي (SAR):</span>
+                <input type="number" min="0" step="0.01" inputmode="decimal" aria-label="إجمالي السطر بالريال السعودي" value="${(Number(item.unit_price_sar) * Math.max(1, parseInt(item.quantity, 10) || 1)).toFixed(2)}" class="shein-item-total-sar shein-cart-edit-price">
             </div>
             <div class="shein-cart-yer-line">${formatMoney(Number(item.unit_price_yer) * Number(item.quantity))} YER</div>
             <div class="font-mono text-xs text-gray-500" dir="ltr">SKU: ${escapeHtml(item.goods_sn || '')}</div>
@@ -376,10 +388,22 @@
                 if (event.target.matches('.shein-item-quantity')) item.quantity = event.target.value;
             }
         }
+        if (event.target.matches('.shein-item-total-sar')) {
+            const card = event.target.closest('[data-shein-index]');
+            if (card) {
+                const qty = Math.max(1, parseInt(card.querySelector('.shein-item-quantity')?.value, 10) || 1);
+                const totalVal = Math.max(0, Number(event.target.value) || 0);
+                const unitVal = Math.round(((totalVal / qty) + Number.EPSILON) * 100) / 100;
+                const priceInput = card.querySelector('.shein-item-price-sar');
+                if (priceInput) priceInput.value = unitVal.toFixed(2);
+            }
+            recalculate();
+            return;
+        }
         if (event.target.matches('.shein-item-quantity, .shein-item-price-sar, .shein-item-name, .shein-item-sku')) recalculate();
     });
     rows.addEventListener('change', event => {
-        if (event.target.matches('.shein-item-price-sar') && event.target.value.trim() !== '') {
+        if (event.target.matches('.shein-item-price-sar, .shein-item-total-sar') && event.target.value.trim() !== '') {
             const val = Math.max(0, Number(event.target.value) || 0);
             event.target.value = (Math.round((val + Number.EPSILON) * 100) / 100).toFixed(2);
             recalculate();

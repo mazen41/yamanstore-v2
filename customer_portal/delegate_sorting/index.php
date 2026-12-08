@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+ini_set('display_errors', '0');
 require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../includes/csrf.php';
 require_once __DIR__ . '/../../includes/delegate_sorting.php';
@@ -65,26 +66,13 @@ try {
     <a class="ds-btn ds-btn-primary" href="clients.php?<?php echo $tq; ?>&amp;new=1">إضافة عميل</a>
 </section>
 <?php else: ?>
-<div class="ds-clients">
-    <?php foreach ($clients as $c): $cs = (int)$c['sorted_pieces']; $cp = (int)$c['pieces']; ?>
-    <article class="ds-client-card">
-        <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
-            <div>
-                <div class="name"><?php echo ds_h($c['name']); ?></div>
-                <div class="meta"><?php echo $c['phone'] ? '<span class="ds-num">' . ds_h($c['phone']) . '</span>' : 'بدون هاتف'; ?></div>
-            </div>
-            <?php if ((int)$c['is_active'] !== 1): ?><span class="ds-badge danger">موقوف</span><?php endif; ?>
-        </div>
-        <div class="meta" style="margin-top:8px">الطلبات: <span class="ds-num"><?php echo (int)$c['orders_count']; ?></span> · القطع: <span class="ds-num"><?php echo $cp; ?></span></div>
-        <div style="margin-top:8px"><?php echo ds_progress_html($cs, $cp); ?></div>
-        <div class="actions">
-            <a class="ds-btn ds-btn-ghost" href="client.php?<?php echo $tq; ?>&amp;id=<?php echo (int)$c['id']; ?>">فتح</a>
-            <a class="ds-btn ds-btn-primary" href="order_new.php?<?php echo $tq; ?>&amp;client_id=<?php echo (int)$c['id']; ?>">طلب جديد</a>
-        </div>
-    </article>
-    <?php endforeach; ?>
-</div>
-
+<style>
+.ds-table-wrap { display: block !important; overflow-x: auto; -webkit-overflow-scrolling: touch; margin-top: 14px; border-radius: var(--ds-radius); border: 1px solid var(--ds-border); background: var(--ds-surface); }
+.ds-table { width: 100%; min-width: 680px; border-collapse: collapse; background: var(--ds-surface); }
+.ds-table th, .ds-table td { padding: 11px 12px; border-bottom: 1px solid var(--ds-border); text-align: right; white-space: nowrap; }
+.ds-table th { color: var(--ds-muted); font-size: .85rem; background: var(--ds-surface-2); }
+.ds-table tbody tr:last-child td { border-bottom: none; }
+</style>
 <div class="ds-table-wrap">
     <table class="ds-table">
         <thead><tr><th>الاسم</th><th>الهاتف</th><th>الطلبات</th><th>القطع</th><th>مفروز</th><th>آخر طلب</th><th>إجراءات</th></tr></thead>

@@ -19,9 +19,11 @@ function yaman_shein_basket_url_allowed(string $url): bool
 function yaman_approval_basket_link(array $rows): string
 {
     foreach ($rows as $row) {
-        $link = trim((string)($row['product_link'] ?? ''));
-        if ($link !== '' && yaman_shein_basket_url_allowed($link)) {
-            return $link;
+        foreach (['product_link', 'additional_link'] as $col) {
+            $link = trim((string)($row[$col] ?? ''));
+            if ($link !== '' && yaman_shein_basket_url_allowed($link)) {
+                return $link;
+            }
         }
     }
     return '';

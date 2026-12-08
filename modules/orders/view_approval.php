@@ -15,6 +15,7 @@ require_once '../../includes/csrf.php';
 require_once '../../includes/accounting_functions.php';
 require_once '../../includes/auto_generate_helpers.php';
 require_once '../../includes/status_helpers.php'; // Added for getOrderStatusBadge
+require_once '../../includes/approval_shein_basket.php';
 
 if (!canOpenOrderApprovalDetail($_SESSION['user_id'])) {
     $_SESSION['error_message'] = 'ليس لديك صلاحية لتعديل/الموافقة على الطلبات.';
@@ -52,6 +53,8 @@ if (!$approval || $approval['status'] !== 'pending') {
 $items_stmt = $db->prepare("SELECT * FROM order_approval_items WHERE approval_id = ?");
 $items_stmt->execute([$approval_id]);
 $items = $items_stmt->fetchAll(PDO::FETCH_ASSOC);
+$approvalBasketLink = yaman_approval_basket_link($items);
+$approvalSheinFetchedCount = count(array_filter($items, static fn($item) => !empty($item['shein_sku'])));
 
 if (empty($items)) {
     $items[] = ['product_link' => '', 'additional_link' => '', 'item_count' => 1, 'total' => 0, 'notes' => ''];
@@ -168,6 +171,19 @@ include '../../includes/header.php';
             </div>
         <?php endif; ?>
 
+        <?php if ($approvalBasketLink !== ''): ?>
+            <div id="approvalSheinFetchPanel" class="mb-6 rounded-xl border p-4 shadow-sm <?php echo $approvalSheinFetchedCount === 0 ? 'border-amber-300 bg-amber-50' : 'border-emerald-200 bg-emerald-50'; ?>">
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                    <div class="min-w-0">
+                        <div class="font-bold text-gray-800">تفاصيل المنتجات من الرابط</div>
+                        <div id="approvalSheinFetchStatus" class="text-sm text-gray-700"><?php echo $approvalSheinFetchedCount === 0 ? 'يمكنك جلب تفاصيل المنتجات من الرابط دون تغيير الأسعار أو الإجمالي.' : 'تم جلب وحفظ تفاصيل ' . $approvalSheinFetchedCount . ' منتج في هذا الطلب.'; ?></div>
+                        <div class="mt-1 max-w-xl truncate text-xs text-gray-500" dir="ltr"><?php echo htmlspecialchars($approvalBasketLink, ENT_QUOTES, 'UTF-8'); ?></div>
+                    </div>
+                    <button type="button" id="approvalSheinFetchBtn" class="rounded-lg bg-amber-500 px-4 py-2 font-semibold text-white hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-60"><i class="fas fa-cloud-download-alt ml-1"></i> جلب التفاصيل</button>
+                </div>
+            </div>
+        <?php endif; ?>
+
         <form method="POST" action="api/approve_order.php" id="approvalForm" enctype="multipart/form-data">
             <?php echo yaman_csrf_field(); ?>
             <input type="hidden" name="approval_id" value="<?php echo $approval_id; ?>">
@@ -250,6 +266,22 @@ include '../../includes/header.php';
                                     <div>
                                         <label class="block text-sm font-medium text-gray-700 mb-1">المنتج / الرابط الأول</label>
                                         <input type="text" name="items[<?php echo $i; ?>][product_link]" value="<?php echo htmlspecialchars($item['product_link'] ?? ''); ?>" class="modern-input" placeholder="رابط المنتج أو وصف">
+                                        <?php if (!empty($item['shein_sku'])): ?>
+                                            <?php
+                                                $approvalSheinImage = (string)($item['shein_image_url'] ?? '');
+                                                $approvalSheinHost = strtolower((string)parse_url($approvalSheinImage, PHP_URL_HOST));
+                                                $approvalSheinImageOk = parse_url($approvalSheinImage, PHP_URL_SCHEME) === 'https' && in_array($approvalSheinHost, ['img.ltwebstatic.com', 'img.shein.com'], true);
+                                            ?>
+                                            <div class="mt-2 flex items-start gap-3 rounded-lg bg-purple-50 p-2 text-xs text-gray-700">
+                                                <?php if ($approvalSheinImageOk): ?><img src="<?php echo htmlspecialchars($approvalSheinImage, ENT_QUOTES, 'UTF-8'); ?>" alt="<?php echo htmlspecialchars($item['shein_product_name'] ?? '', ENT_QUOTES, 'UTF-8'); ?>" class="h-16 w-16 rounded bg-white object-contain"><?php endif; ?>
+                                                <div>
+                                                    <strong><?php echo htmlspecialchars($item['shein_product_name'] ?? 'منتج SHEIN'); ?></strong>
+                                                    <div>SKU: <span dir="ltr"><?php echo htmlspecialchars($item['shein_sku']); ?></span></div>
+                                                    <?php if (!empty($item['shein_color']) || !empty($item['shein_size'])): ?><div><?php echo htmlspecialchars(trim(($item['shein_color'] ?? '') . ' / ' . ($item['shein_size'] ?? ''), ' /')); ?></div><?php endif; ?>
+                                                    <?php if (!empty($item['shein_details'])): ?><div>تفاصيل: <?php echo htmlspecialchars($item['shein_details']); ?></div><?php endif; ?>
+                                                </div>
+                                            </div>
+                                        <?php endif; ?>
                                     </div>
                                     <div>
                                         <label class="block text-sm font-medium text-gray-700 mb-1">الرابط الإضافي</label>
@@ -748,6 +780,33 @@ include '../../includes/header.php';
 
         form.submit();
     }
+
+    const approvalSheinCsrf = <?php echo json_encode(yaman_csrf_token()); ?>;
+    const approvalSheinBasketUrl = <?php echo json_encode($approvalBasketLink); ?>;
+    const approvalSheinId = <?php echo (int)$approval_id; ?>;
+    const approvalSheinAlreadyFetched = <?php echo (int)$approvalSheinFetchedCount; ?>;
+    document.getElementById('approvalSheinFetchBtn')?.addEventListener('click', async (event) => {
+        const btn = event.currentTarget;
+        const status = document.getElementById('approvalSheinFetchStatus');
+        if (approvalSheinAlreadyFetched > 0 && !confirm('تم جلب تفاصيل المنتجات مسبقاً. هل تريد إعادة الجلب؟')) {
+            return;
+        }
+        btn.disabled = true;
+        status.textContent = 'جارٍ جلب تفاصيل المنتجات من الرابط…';
+        try {
+            const headers = { 'Content-Type': 'application/json', 'X-CSRF-Token': approvalSheinCsrf };
+            const fetched = await fetch('ajax/fetch_shein_cart.php', { method: 'POST', headers, body: JSON.stringify({ url: approvalSheinBasketUrl }) });
+            const data = await fetched.json();
+            if (!fetched.ok || !data.success) throw new Error(data.message || 'تعذر جلب التفاصيل');
+            const saved = await fetch('ajax/save_approval_shein.php', { method: 'POST', headers, body: JSON.stringify({ approval_id: approvalSheinId, import_token: data.import_token }) });
+            const savedData = await saved.json();
+            if (!saved.ok || !savedData.success) throw new Error(savedData.message || 'تعذر حفظ تفاصيل المنتجات');
+            window.location.reload();
+        } catch (error) {
+            status.textContent = error.message || 'حدث خطأ أثناء الجلب';
+            btn.disabled = false;
+        }
+    });
 
     document.addEventListener('DOMContentLoaded', () => {
         // Move the modals to <body>: inside the approval card a fixed overlay can be clipped or mispositioned.
