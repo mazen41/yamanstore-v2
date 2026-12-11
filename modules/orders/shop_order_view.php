@@ -10,6 +10,7 @@ require_once '../../includes/formatting.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/csrf.php';
 require_once '../../includes/accounting_functions.php';
+require_once '../../includes/order_accounting_helpers.php';
 require_once '../../includes/account_helpers.php';
 require_once '../../includes/auto_generate_helpers.php';
 yaman_csrf_require_post();
@@ -150,6 +151,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') { // No global permission check here,
                         throw new Exception('إجمالي الطلب لا يطابق المنتجات والخصم والشحن والضريبة. أعد حساب الإجمالي قبل الاعتماد.');
                     }
                     $generated_order_number = generateOrderNumber($db);
+                    yaman_assert_customer_order_status($db, 'new');
                     $invoice_number = 'inv-' . date('Y') . '-' . str_pad((string)$generated_order_number, 4, '0', STR_PAD_LEFT);
                     $create_customer_order = $db->prepare("INSERT INTO customer_orders
                         (order_number, invoice_number, shop_order_id, customer_id, customer_type_id, customer_type_name,

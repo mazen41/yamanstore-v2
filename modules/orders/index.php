@@ -47,6 +47,7 @@ require_once '../../includes/csrf.php';
 require_once '../../includes/status_helpers.php';
 require_once '../../includes/shein_helpers.php';
 require_once '../../includes/sorting_status_helpers.php';
+require_once '../../includes/order_accounting_helpers.php';
 
 sheinEnsureSchema($db);
 
@@ -104,7 +105,7 @@ $sort_options = [
     'order_date' => 'o.order_date',
     'final_amount' => 'o.final_amount',
     'total_quantity' => 'total_quantity',
-    'remaining_amount' => '(o.final_amount - o.paid_amount)'
+    'remaining_amount' => "CASE WHEN LOWER(o.status) IN ('cancelled','canceled') OR o.status LIKE '%ملغ%' THEN 0 ELSE (o.final_amount - o.paid_amount) END"
 ];
 $sort_column = $sort_options[$sort_by] ?? 'o.created_at';
 $sort_direction = ($sort_dir === 'ASC') ? 'ASC' : 'DESC';
@@ -247,11 +248,11 @@ try {
         $params = array_merge($params, $searchParams);
     }
     if ($remaining_filter === 'has_remaining') {
-        $query .= " AND (o.final_amount - o.paid_amount) > 0.01";
-        $count_query .= " AND (o.final_amount - o.paid_amount) > 0.01";
+        $query .= " AND LOWER(o.status) NOT IN ('cancelled','canceled') AND o.status NOT LIKE '%ملغ%' AND (o.final_amount - o.paid_amount) > 0.01";
+        $count_query .= " AND LOWER(o.status) NOT IN ('cancelled','canceled') AND o.status NOT LIKE '%ملغ%' AND (o.final_amount - o.paid_amount) > 0.01";
     } elseif ($remaining_filter === 'fully_paid') {
-        $query .= " AND (o.final_amount - o.paid_amount) <= 0.01";
-        $count_query .= " AND (o.final_amount - o.paid_amount) <= 0.01";
+        $query .= " AND (LOWER(o.status) IN ('cancelled','canceled') OR o.status LIKE '%ملغ%' OR (o.final_amount - o.paid_amount) <= 0.01)";
+        $count_query .= " AND (LOWER(o.status) IN ('cancelled','canceled') OR o.status LIKE '%ملغ%' OR (o.final_amount - o.paid_amount) <= 0.01)";
     }
 
     // Get total count for pagination
@@ -296,7 +297,7 @@ try {
         $page_totals['total_damaged_sum'] += $order['damaged_amount']; // Add to sum
         $page_totals['total_amount_sum'] += $order['final_amount'];
         $page_totals['total_paid_sum'] += $order['paid_amount'];
-        $page_totals['total_remaining_sum'] += ($order['final_amount'] - $order['paid_amount']);
+        $page_totals['total_remaining_sum'] += yaman_order_remaining($order);
     }
 } catch (PDOException $e) {
     $error_message = 'حدث خطأ أثناء استرجاع الطلبات: ' . $e->getMessage();
@@ -540,6 +541,7 @@ include '../../includes/header.php';
 
 <div dir="rtl">
     <?php if ($success_message): ?><div class="alert alert-success"><i class="fas fa-check-circle"></i> <?php echo $success_message; ?></div><?php endif; ?>
+    <div id="orderDeleteBanner" class="hidden mx-5 mt-3 rounded-lg bg-green-100 px-4 py-3 font-semibold text-green-800" role="status" aria-live="polite"></div>
     <?php if ($error_message): ?><div class="alert alert-danger"><i class="fas fa-exclamation-circle"></i> <?php echo $error_message; ?></div><?php endif; ?>
     <?php
     if (!empty($_SESSION['whatsapp_pending'])):
@@ -691,7 +693,7 @@ include '../../includes/header.php';
                     <?php else: ?>
                         <?php foreach ($orders as $order):
                             $isCancelledOrder = in_array(strtolower((string)$order['status']), ['cancelled', 'canceled'], true);
-                            $remaining_amount = $isCancelledOrder ? 0.0 : ($order['final_amount'] - $order['paid_amount']);
+                            $remaining_amount = yaman_order_remaining($order);
                             // Determine if manual: if source_approval_id is empty, it's manual
                             $is_manual_order = empty($order['source_approval_id']);
                             $order_sorting_summary = getOrderSortingSummaryFromRow($order);
@@ -701,6 +703,7 @@ include '../../includes/header.php';
                                 <!-- Icon logic updated to use $is_manual_order -->
                                 <td>
                                     <strong><?php echo htmlspecialchars(formatOrderNumber($order['order_number'])); ?></strong>
+                                    <?php if ($isCancelledOrder): ?><span class="inline-flex rounded-full bg-red-100 px-2 py-0.5 text-xs font-bold text-red-700">ملغي</span><?php endif; ?>
                                     <?php if (!$is_manual_order): // If NOT manual, it's from portal ?>
                                         <i class="fas fa-globe" style="color: #3b82f6; margin-right: 5px; font-size: 13px;" title="تم إنشاؤه من بوابة العملاء (رقم الموافقة: <?php echo $order['source_approval_id']; ?>)"></i>
                                     <?php else: // If manual ?>
@@ -797,7 +800,7 @@ include '../../includes/header.php';
                                         <?php if ($can_add_order_skus): ?><a href="skus.php?order_id=<?php echo (int)$order['id']; ?>" class="action-icon" style="background: #dcfce7; color: #166534;" title="تعبئة SKU"><i class="fas fa-barcode"></i></a><?php endif; ?>
                                         <?php if ($can_edit_orders): ?><a href="edit.php?id=<?php echo $order['id']; ?>" class="action-icon" style="background: #fef3c7; color: #92400e;" title="تعديل"><i class="fas fa-edit"></i></a><?php endif; ?>
                                         <a href="print.php?id=<?php echo $order['id']; ?>" target="_blank" class="action-icon" style="background: #f3f4f6; color: #374151;" title="طباعة"><i class="fas fa-print"></i></a>
-                                        <?php if ($can_edit_orders): ?><button onclick="deleteOrder(<?php echo $order['id']; ?>, '<?php echo htmlspecialchars($order['order_number']); ?>')" class="action-icon" style="background: #fee2e2; color: #b91c1c; border: none;" title="إلغاء"><i class="fas fa-ban"></i></button><?php endif; ?>
+                                        <?php if (hasPermission($user_id, 'orders', 'delete')): ?><button onclick="deleteOrder(<?php echo $order['id']; ?>, '<?php echo htmlspecialchars($order['order_number']); ?>')" class="action-icon" style="background: #fee2e2; color: #b91c1c; border: none;" title="حذف نهائي"><i class="fas fa-ban"></i></button><?php endif; ?>
                                         <?php $phone_number = !empty($order['whatsapp_number']) ? $order['whatsapp_number'] : $order['mobile_number'];
                                         if (!empty($phone_number) && canView($user_id, 'whatsapp')): $whatsapp_url = '/modules/whatsapp/send.php?' . http_build_query(['customer_id' => $order['customer_id'], 'phone' => $phone_number, 'order_id' => $order['id']]); ?>
                                             <a href="<?php echo htmlspecialchars($whatsapp_url); ?>" class="action-icon" style="background: #25D366; color: white;" title="إرسال واتساب"><i class="fab fa-whatsapp"></i></a>
@@ -919,14 +922,15 @@ include '../../includes/header.php';
     </div>
 </div>
 
-<!-- Cancel order modal (preserves payment and accounting history) -->
+<!-- Permanent order deletion modal -->
 <div id="deleteModal" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 50; align-items: center; justify-content: center;">
     <div style="background: white; border-radius: 12px; padding: 30px; max-width: 400px; text-align: center;">
         <div style="width: 60px; height: 60px; background: #fee2e2; border-radius: 50%; display: flex; align-items: center; justify-content: center; margin: 0 auto 20px;"><i class="fas fa-exclamation-triangle" style="font-size: 30px; color: #ef4444;"></i></div>
-        <h3 style="font-size: 20px; margin-bottom: 10px;">تأكيد إلغاء الطلب</h3>
-        <p style="color: #6b7280; margin-bottom: 5px;">هل تريد إلغاء الطلب <strong id="orderNumberToDelete"></strong>؟</p>
-        <p style="color: #ef4444; font-size: 14px; margin-bottom: 20px;">سيبقى سجل الطلب والدفعات محفوظاً.</p>
-        <div style="display: flex; gap: 10px; justify-content: center;"><button id="confirmDeleteBtn" class="btn" style="background: #ef4444; color: white;">إلغاء الطلب</button><button onclick="closeDeleteModal()" class="btn btn-secondary">رجوع</button></div>
+        <h3 style="font-size: 20px; margin-bottom: 10px;">تأكيد الحذف النهائي</h3>
+        <p style="color: #6b7280; margin-bottom: 5px;">حذف الطلب <strong id="orderNumberToDelete"></strong> بمبلغ <strong id="orderAmountToDelete"></strong>؟</p>
+        <p style="color: #ef4444; font-size: 14px; margin-bottom: 20px;">حذف نهائي — لا يمكن التراجع.</p>
+        <div id="deleteOrderFeedback" class="hidden mb-3 rounded-lg p-3 text-sm"></div>
+        <div style="display: flex; gap: 10px; justify-content: center;"><button id="confirmDeleteBtn" class="btn" style="background: #ef4444; color: white;">حذف نهائي</button><button onclick="closeDeleteModal()" class="btn btn-secondary">رجوع</button></div>
     </div>
 </div>
 
@@ -1062,10 +1066,13 @@ include '../../includes/header.php';
     }
 
     let orderIdToDelete = null;
+    const orderDeleteAmounts = <?php echo json_encode(array_column($orders, 'final_amount', 'id')); ?>;
 
     function deleteOrder(orderId, orderNumber) {
         orderIdToDelete = orderId;
         document.getElementById('orderNumberToDelete').textContent = orderNumber;
+        document.getElementById('orderAmountToDelete').textContent = Number(orderDeleteAmounts[orderId] || 0).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2}) + ' ر.ي';
+        const feedback=document.getElementById('deleteOrderFeedback'); feedback.textContent=''; feedback.className='hidden mb-3 rounded-lg p-3 text-sm';
         document.getElementById('deleteModal').style.display = 'flex';
     }
 
@@ -1098,19 +1105,24 @@ include '../../includes/header.php';
     document.getElementById('confirmDeleteBtn').addEventListener('click', function() {
         if (!orderIdToDelete) return;
         this.disabled = true;
-        fetch('api/update_order_status.php', {
+        const feedback=document.getElementById('deleteOrderFeedback');
+        fetch('api/delete_order.php', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': orderStatusCsrfToken },
-            body: JSON.stringify({ order_id: orderIdToDelete, status: 'cancelled' })
-        }).then(res => res.json()).then(data => {
+            body: JSON.stringify({ order_id: orderIdToDelete })
+        }).then(async res => ({ok:res.ok,data:await res.json()})).then(({ok,data}) => {
             if (data.success) {
-                window.location.href = 'index.php?success=deleted';
+                const row=document.querySelector(`.order-select-cb[value="${Number(orderIdToDelete)}"]`)?.closest('tr'); row?.remove();
+                feedback.textContent=data.message||'تم حذف الطلب نهائياً'; feedback.className='mb-3 rounded-lg bg-green-100 p-3 text-sm text-green-800';
+                const banner=document.getElementById('orderDeleteBanner'); banner.textContent='تم حذف الطلب نهائياً'; banner.className='mx-5 mt-3 rounded-lg bg-green-100 px-4 py-3 font-semibold text-green-800';
+                this.disabled=true;
+                window.setTimeout(() => window.location.reload(), 500);
             } else {
-                alert('خطأ: ' + data.message);
+                feedback.textContent=data.message||'تعذر حذف الطلب'; feedback.className='mb-3 rounded-lg bg-red-100 p-3 text-sm text-red-800';
                 this.disabled = false;
             }
         }).catch(() => {
-            alert('حدث خطأ');
+            feedback.textContent='حدث خطأ أثناء حذف الطلب'; feedback.className='mb-3 rounded-lg bg-red-100 p-3 text-sm text-red-800';
             this.disabled = false;
         });
     });

@@ -13,6 +13,7 @@ require_once '../../../config/database.php';
 require_once '../../../includes/check_permissions.php';
 require_once '../../../includes/status_helpers.php';
 require_once '../../../includes/sorting_status_helpers.php';
+require_once '../../../includes/order_accounting_helpers.php';
 
 $page_title = 'عرض مجموعة الشراء';
 $group_id = intval($_GET['id'] ?? 0);
@@ -107,8 +108,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $order_id  = intval($_POST['order_id'] ?? 0);
                 $new_status = trim($_POST['status'] ?? '');
                 if ($order_id && $new_status) {
-                    $db->prepare("UPDATE customer_orders SET status = ? WHERE id = ?")->execute([$new_status, $order_id]);
-                    if (!empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) == 'xmlhttprequest') { header('Content-Type: application/json'); echo json_encode(['success' => true]); exit(); }
+                    if (!yaman_customer_order_status_exists($db, $new_status)) {
+                        $error_message = 'الحالة المحددة غير صالحة. اختر حالة موجودة في القائمة.';
+                        if (!empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) == 'xmlhttprequest') { header('Content-Type: application/json'); echo json_encode(['success' => false, 'message' => $error_message]); exit(); }
+                    } else {
+                        $db->beginTransaction();
+                        try {
+                            $lockOrder=$db->prepare('SELECT * FROM customer_orders WHERE id=? FOR UPDATE');
+                            $lockOrder->execute([$order_id]);
+                            $orderForStatus=$lockOrder->fetch(PDO::FETCH_ASSOC);
+                            if (!$orderForStatus) throw new RuntimeException('الطلب غير موجود.');
+                            yaman_assert_customer_order_status($db,$new_status);
+                            if ((string)$orderForStatus['status'] !== $new_status) {
+                                yaman_apply_order_status_accounting($db,$orderForStatus,$new_status,(int)$current_user_id);
+                                $db->prepare("UPDATE customer_orders SET status = ?, updated_at=NOW() WHERE id = ?")->execute([$new_status, $order_id]);
+                            }
+                            $db->commit();
+                        } catch (Throwable $statusError) {
+                            if ($db->inTransaction()) $db->rollBack();
+                            $error_message=($statusError instanceof InvalidArgumentException || $statusError instanceof DomainException)
+                                ? $statusError->getMessage() : 'تعذر تحديث حالة الطلب بسبب خطأ محاسبي أو تقني.';
+                            if (!empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) == 'xmlhttprequest') { header('Content-Type: application/json'); echo json_encode(['success' => false, 'message' => $error_message]); exit(); }
+                        }
+                        if (!empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) == 'xmlhttprequest') { header('Content-Type: application/json'); echo json_encode(['success' => true]); exit(); }
+                    }
                 }
                 header("Location: view.php?id=$group_id"); exit();
             }

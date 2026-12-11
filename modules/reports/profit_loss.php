@@ -31,13 +31,17 @@ foreach (['date_from' => 'date_from', 'date_to' => 'date_to'] as $k => $_) {
 }
 
 $error_message = '';
+$invalidMargin = false;
+$credit_expense_accounts = [];
 try {
     $pl = getProfitReport($db, $date_from, $date_to);
     $ledger_pl = yaman_ledger_profit_loss($db, $date_from, $date_to);
     $pl['revenue'] = $ledger_pl['revenue'];
     $pl['expenses'] = $ledger_pl['expenses'];
     $pl['net_profit'] = $ledger_pl['net_profit'];
-    $pl['margin'] = $pl['revenue'] > 0 ? ($pl['net_profit'] / $pl['revenue']) * 100 : 0;
+    $invalidMargin = $pl['revenue'] <= 0 || $pl['expenses'] < 0;
+    $pl['margin'] = !$invalidMargin ? ($pl['net_profit'] / $pl['revenue']) * 100 : null;
+    $credit_expense_accounts = $ledger_pl['credit_expense_accounts'] ?? [];
     // Basket values are shown as supporting information, not deducted outside the ledger.
     $pl['net_after_basket_cost'] = $pl['net_profit'];
     $basket_rows = getBasketProfitRows($db, $date_from, $date_to);
@@ -67,6 +71,7 @@ try {
     $basket_rows = [];
     $coupon_rows = [];
     $expenses_by_category = [];
+    $credit_expense_accounts = [];
 }
 
 // Reconciliation: each figure is produced by the shared function, so the pages must agree.
@@ -95,6 +100,17 @@ include '../../includes/header.php';
 
         <?php if ($error_message): ?>
         <div class="bg-red-100 border-r-4 border-red-500 text-red-700 p-4 rounded-lg"><?php echo htmlspecialchars($error_message); ?></div>
+        <?php endif; ?>
+
+        <?php if (!empty($credit_expense_accounts)): ?>
+        <div class="rounded-xl border border-red-300 bg-red-50 p-4 text-red-900" role="alert">
+            <h2 class="font-bold">تنبيه: توجد حسابات مصروفات برصيد دائن</h2>
+            <ul class="mt-2 list-inside list-disc text-sm">
+                <?php foreach ($credit_expense_accounts as $creditExpense): ?>
+                <li><?= htmlspecialchars((string)$creditExpense['code']) ?> — <?= htmlspecialchars((string)$creditExpense['name']) ?>: <?= fmt($creditExpense['credit_balance']) ?> ر.ي</li>
+                <?php endforeach; ?>
+            </ul>
+        </div>
         <?php endif; ?>
 
         <!-- Filter -->
@@ -140,7 +156,7 @@ include '../../includes/header.php';
             </div>
             <div class="bg-white rounded-2xl shadow-md p-5 border-r-4 border-amber-500">
                 <div class="text-sm font-semibold text-gray-600">هامش الربح</div>
-                <div class="text-2xl font-bold mt-1 <?php echo $pl['margin'] >= 0 ? 'text-emerald-600' : 'text-red-600'; ?>"><?php echo number_format($pl['margin'], 2); ?>%</div>
+                <div class="text-2xl font-bold mt-1 <?php echo $invalidMargin ? 'text-red-600' : ($pl['margin'] >= 0 ? 'text-emerald-600' : 'text-red-600'); ?>"><?php echo $invalidMargin ? '—' : number_format((float)$pl['margin'], 2) . '%'; ?></div>
                 <p class="text-xs text-gray-500 mt-2">صافي الربح ÷ الإيرادات</p>
             </div>
         </div>

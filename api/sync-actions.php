@@ -123,16 +123,6 @@ try {
             createSortingOrderCompleteNotification($db, $item, $userId);
         }
 
-        $orderStatusStmt = $db->prepare("SELECT status FROM customer_orders WHERE id = ? LIMIT 1");
-        $orderStatusStmt->execute([$item['order_id']]);
-        $orderStatus = (string)($orderStatusStmt->fetchColumn() ?: '');
-        $orderAlreadySorted = trim($orderStatus) === 'تم الفرز';
-
-        if ($allDone && !$orderAlreadySorted) {
-            $updateOrderStatusStmt = $db->prepare("UPDATE customer_orders SET status = 'تم الفرز', updated_at = NOW() WHERE id = ?");
-            $updateOrderStatusStmt->execute([$item['order_id']]);
-        }
-
         // Insert or update sorting_scans for user stats
         try {
             $scansStmt = $db->prepare("

@@ -8,6 +8,7 @@ header('Content-Type: application/json');
 
 require_once '../../../config/database.php';
 require_once '../../../includes/check_permissions.php';
+require_once '../../../includes/order_accounting_helpers.php';
 
 // --- 1. SECURITY & PERMISSIONS ---
 if (!isset($_SESSION['user_id'])) {
@@ -55,6 +56,7 @@ try {
     if (!$insert_stmt->execute([$status_key, $status_name_ar])) {
         throw new Exception('فشل في إضافة الحالة الجديدة إلى قاعدة البيانات.');
     }
+    yaman_assert_customer_order_status($db, $status_key);
     
     $update_stmt = $db->prepare("UPDATE customer_orders SET status = ? WHERE id = ?");
     if (!$update_stmt->execute([$status_key, $order_id])) {

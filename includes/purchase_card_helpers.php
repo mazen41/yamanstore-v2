@@ -26,6 +26,15 @@ function yamanEnsurePurchaseCardDeferredSchema(PDO $db): int
         if (!in_array('deferred_discount_remaining', $cols, true)) {
             $alters[] = "ADD COLUMN deferred_discount_remaining DECIMAL(15,2) NOT NULL DEFAULT 0.00 AFTER deferred_discount_initial";
         }
+        if (!in_array('closed_at', $cols, true)) {
+            $alters[] = "ADD COLUMN closed_at DATETIME NULL AFTER deferred_discount_remaining";
+        }
+        if (!in_array('rounding_writeoff_amount', $cols, true)) {
+            $alters[] = "ADD COLUMN rounding_writeoff_amount DECIMAL(15,2) NOT NULL DEFAULT 0.00 AFTER closed_at";
+        }
+        if (!in_array('deferred_release_amount', $cols, true)) {
+            $alters[] = "ADD COLUMN deferred_release_amount DECIMAL(15,2) NOT NULL DEFAULT 0.00 AFTER rounding_writeoff_amount";
+        }
         if ($alters) {
             $db->exec("ALTER TABLE purchase_cards " . implode(', ', $alters));
         }
@@ -107,6 +116,29 @@ function yamanBuildPurchaseCardCreateJournalLines(
     }
     if ($deferredAmount > 0) {
         $lines[] = ['account_id' => $deferredAccountId, 'type' => 'credit', 'amount' => $deferredAmount];
+    }
+    return $lines;
+}
+
+function yamanPurchaseCardCanRoundClose(float $faceValue, float $balance): bool
+{
+    $faceValue=round($faceValue,2);
+    $balance=round($balance,2);
+    return $faceValue>0 && $balance>=-0.009 && $balance<round($faceValue*0.01,2)-0.001;
+}
+
+function yamanBuildPurchaseCardCloseJournalLines(int $assetId, int $expenseId, int $deferredLiabilityId, int $revenueId, float $balance, float $deferred): array
+{
+    $balance=round(max(0.0,$balance),2);
+    $deferred=round(max(0.0,$deferred),2);
+    $lines=[];
+    if($balance>0.009){
+        $lines[]=['account_id'=>$expenseId,'type'=>'debit','amount'=>$balance];
+        $lines[]=['account_id'=>$assetId,'type'=>'credit','amount'=>$balance];
+    }
+    if($deferred>0.009){
+        $lines[]=['account_id'=>$deferredLiabilityId,'type'=>'debit','amount'=>$deferred];
+        $lines[]=['account_id'=>$revenueId,'type'=>'credit','amount'=>$deferred];
     }
     return $lines;
 }

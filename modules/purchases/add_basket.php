@@ -7,6 +7,7 @@ if (!isset($_SESSION['user_id'])) {
 
 require_once '../../config/database.php';
 require_once '../../includes/purchase_helpers.php';
+require_once '../../includes/order_accounting_helpers.php';
 
 $page_title = 'إنشاء سلة شراء جديدة';
 $error_message = '';
@@ -49,8 +50,11 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['save_basket'])) {
                 $item_stmt = $db->prepare("INSERT INTO basket_items (basket_id, order_id, quantity, unit_price, total_price, added_by) VALUES (?, ?, 1, ?, ?, ?)");
                 $item_stmt->execute([$basket_id, $order_id, $order['final_amount'], $order['final_amount'], $_SESSION['user_id']]);
                 
-                $update_order = $db->prepare("UPDATE customer_orders SET status = 'in_basket', basket_id = ? WHERE id = ?");
-                $update_order->execute([$basket_id, $order_id]);
+                if (yaman_customer_order_status_exists($db, 'in_basket')) {
+                    $db->prepare("UPDATE customer_orders SET status = 'in_basket', basket_id = ? WHERE id = ?")->execute([$basket_id, $order_id]);
+                } else {
+                    $db->prepare('UPDATE customer_orders SET basket_id = ? WHERE id = ?')->execute([$basket_id, $order_id]);
+                }
             }
         }
         

@@ -39,4 +39,18 @@ pc_assert(round($r1 + $r2 + $r3, 2) === 100.00, 'Sum of proportional recognition
 // 5. Legacy card with 0 deferred_remaining releases 0
 pc_assert(yamanCalculateDeferredDiscountRecognition(500.00, 1000.00, 0.00, 0.00, 500.00) === 0.00, 'Legacy card must release 0');
 
+// 6. Tiny remaining balances can be closed, while a 1% remainder cannot.
+pc_assert(yamanPurchaseCardCanRoundClose(500000.00, 1.20), 'A 1.20 remainder is below 1% of a 500,000 face value.');
+pc_assert(!yamanPurchaseCardCanRoundClose(500000.00, 5000.00), 'A remainder at 1% must stay open.');
+$closeLines = yamanBuildPurchaseCardCloseJournalLines(14, 53, 24, 49, 1.20, 0.12);
+pc_assert($closeLines === [
+    ['account_id'=>53,'type'=>'debit','amount'=>1.20],
+    ['account_id'=>14,'type'=>'credit','amount'=>1.20],
+    ['account_id'=>24,'type'=>'debit','amount'=>0.12],
+    ['account_id'=>49,'type'=>'credit','amount'=>0.12],
+], 'Card close must write the asset writeoff and deferred income release.');
+$closeDebits = array_sum(array_map(fn($l) => $l['type'] === 'debit' ? $l['amount'] : 0, $closeLines));
+$closeCredits = array_sum(array_map(fn($l) => $l['type'] === 'credit' ? $l['amount'] : 0, $closeLines));
+pc_assert(round($closeDebits,2) === round($closeCredits,2), 'Purchase card close journal must balance.');
+
 echo "Purchase card deferred discount checks passed.\n";

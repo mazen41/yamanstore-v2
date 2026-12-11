@@ -269,12 +269,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
             } elseif ($payment_source_type === 'purchase_card' && $payment_source_id) {
                 $credit_account_id = $purchase_card_asset_id;
                 if ($amount_to_deduct > 0) {
-                    $card_stmt = $db->prepare("SELECT balance, initial_balance, purchase_amount, deferred_discount_initial, deferred_discount_remaining FROM purchase_cards WHERE id = ? FOR UPDATE");
+                    $card_stmt = $db->prepare("SELECT balance, initial_balance, purchase_amount, deferred_discount_initial, deferred_discount_remaining, closed_at FROM purchase_cards WHERE id = ? FOR UPDATE");
                     $card_stmt->execute([$payment_source_id]);
                     $locked_card = $card_stmt->fetch(PDO::FETCH_ASSOC);
                     if (!$locked_card) {
                         throw new Exception('بطاقة الشراء المحددة غير صالحة.');
                     }
+                    if (!empty($locked_card['closed_at'])) throw new Exception('بطاقة الشراء مغلقة ولا يمكن استخدامها في سلة جديدة.');
                     if ((float)$locked_card['balance'] < $amount_to_deduct) {
                         throw new Exception('الرصيد في بطاقة الشراء غير كافٍ. الرصيد الحالي: ' . $locked_card['balance']);
                     }

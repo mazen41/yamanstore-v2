@@ -10,7 +10,9 @@ require_once '../../config/database.php';
 require_once '../../includes/accounting_setup.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/csrf.php';
+require_once '../../includes/purchase_card_helpers.php';
 yaman_csrf_require_post();
+yamanEnsurePurchaseCardDeferredSchema($db);
 if (!hasPermission($_SESSION['user_id'], 'purchase_cards', 'edit')) {
     http_response_code(403);
     exit('ليس لديك صلاحية لتحويل أرصدة بطاقات الشراء.');
@@ -37,7 +39,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             $db->beginTransaction();
 
             // Lock both cards in id order so concurrent cross-transfers cannot race.
-            $stmt = $db->prepare("SELECT id, card_number, balance, currency FROM purchase_cards WHERE id IN (?, ?) ORDER BY id FOR UPDATE");
+            $stmt = $db->prepare("SELECT id, card_number, balance, currency, closed_at FROM purchase_cards WHERE id IN (?, ?) ORDER BY id FOR UPDATE");
             $stmt->execute([$from_card_id, $to_card_id]);
             $locked_cards = $stmt->fetchAll(PDO::FETCH_ASSOC);
             $by_id = [];
@@ -45,6 +47,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             if (!isset($by_id[$from_card_id], $by_id[$to_card_id])) throw new Exception('إحدى البطاقتين غير موجودة.');
             $from_card = $by_id[$from_card_id];
             $to_card = $by_id[$to_card_id];
+            if (!empty($from_card['closed_at']) || !empty($to_card['closed_at'])) throw new Exception('لا يمكن التحويل من بطاقة مغلقة أو إليها.');
             if ($from_card['currency'] !== $to_card['currency']) throw new Exception('لا يمكن التحويل بين بطاقتين بعملتين مختلفتين.');
             if ($amount > (float)$from_card['balance']) throw new Exception('الرصيد في البطاقة المصدر غير كافٍ.');
             $from_after = (float)$from_card['balance'] - $amount;

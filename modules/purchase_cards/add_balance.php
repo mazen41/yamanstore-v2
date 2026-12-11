@@ -11,7 +11,9 @@ require_once '../../includes/check_permissions.php';
 require_once '../../includes/csrf.php';
 require_once '../../includes/accounting_functions.php';
 require_once '../../includes/account_helpers.php';
+require_once '../../includes/purchase_card_helpers.php';
 yaman_csrf_require_post();
+yamanEnsurePurchaseCardDeferredSchema($db);
 if (!hasPermission($_SESSION['user_id'], 'purchase_cards', 'edit')) {
     http_response_code(403);
     exit('ليس لديك صلاحية لتعديل بطاقات الشراء.');
@@ -55,9 +57,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $db->beginTransaction();
             
             // Update card balance
-            $card_lock = $db->prepare("SELECT balance FROM purchase_cards WHERE id = ? FOR UPDATE");
+            $card_lock = $db->prepare("SELECT balance, closed_at FROM purchase_cards WHERE id = ? FOR UPDATE");
             $card_lock->execute([$card_id]);
-            $balance_before = (float)$card_lock->fetchColumn();
+            $locked_card = $card_lock->fetch(PDO::FETCH_ASSOC);
+            if (!$locked_card) throw new Exception('البطاقة غير موجودة.');
+            if (!empty($locked_card['closed_at'])) throw new Exception('البطاقة مغلقة ولا يمكن إضافة رصيد إليها.');
+            $balance_before = (float)$locked_card['balance'];
             if ($balance_before < 0) throw new Exception('رصيد البطاقة غير صالح.');
             $new_balance = $balance_before + $amount;
             $update_stmt = $db->prepare("

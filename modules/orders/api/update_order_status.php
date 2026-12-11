@@ -13,6 +13,7 @@ require_once '../../../config/database.php';
 require_once '../../../includes/check_permissions.php';
 require_once '../../../includes/csrf.php';
 require_once '../../../includes/accounting_functions.php';
+require_once '../../../includes/order_accounting_helpers.php';
 yaman_csrf_require_post();
 
 // --- 1. SECURITY & PERMISSIONS ---
@@ -47,7 +48,7 @@ try {
     }
 
     // Validate the new status key and get its Arabic name at the same time
-    $stmt = $db->prepare("SELECT status_name_ar FROM customer_order_statuses WHERE status_key = ?");
+    $stmt = $db->prepare("SELECT status_name_ar FROM customer_order_statuses WHERE status_key = ? LIMIT 1");
     $stmt->execute([$new_status_key]);
     $new_status_name_ar = $stmt->fetchColumn();
     if (!$new_status_name_ar) {
@@ -58,7 +59,7 @@ try {
     $db->beginTransaction();
 
     // Get the current (old) status key from the main order table
-    $old_status_stmt = $db->prepare("SELECT status, order_number, paid_amount FROM customer_orders WHERE id = ? FOR UPDATE");
+    $old_status_stmt = $db->prepare("SELECT * FROM customer_orders WHERE id = ? FOR UPDATE");
     $old_status_stmt->execute([$order_id]);
     $order_row = $old_status_stmt->fetch(PDO::FETCH_ASSOC);
     if (!$order_row) throw new Exception('الطلب غير موجود.');
@@ -67,65 +68,7 @@ try {
     // Proceed only if the status is actually different
     if ($old_status_key !== $new_status_key) {
 
-        $is_cancellation = (bool)preg_match('/cancel|cancell|ملغ|إلغاء|الغاء/iu', $new_status_key . ' ' . $new_status_name_ar);
-        if ($is_cancellation) {
-            // Reverse the original order posting instead of deleting it, keeping
-            // the audit trail intact and preventing a cancelled invoice from
-            // remaining due. Collected funds become a customer credit balance.
-            $already_reversed = $db->prepare("SELECT id FROM journal_entries WHERE source_module = 'order_cancel_reversal' AND source_id = ? LIMIT 1 FOR UPDATE");
-            $already_reversed->execute([$order_id]);
-            $reversal_exists = (bool)$already_reversed->fetchColumn();
-
-            $original_lines = $db->prepare("SELECT jei.account_id, jei.type, jei.amount
-                FROM journal_entries je
-                JOIN journal_entry_items jei ON jei.entry_id = je.id
-                WHERE je.id = (
-                    SELECT active_entry.id
-                    FROM journal_entries active_entry
-                    WHERE active_entry.source_module = 'orders'
-                      AND active_entry.source_id = ?
-                      AND NOT EXISTS (
-                          SELECT 1 FROM journal_entries superseding
-                          WHERE superseding.source_module = 'orders_reversal'
-                            AND superseding.source_id = active_entry.id
-                      )
-                    ORDER BY active_entry.id DESC
-                    LIMIT 1
-                )");
-            $original_lines->execute([$order_id]);
-            $reversal_items = [];
-            foreach ($original_lines->fetchAll(PDO::FETCH_ASSOC) as $line) {
-                $reversal_items[] = [
-                    'account_id' => (int)$line['account_id'],
-                    'type' => $line['type'] === 'debit' ? 'credit' : 'debit',
-                    'amount' => (float)$line['amount'],
-                ];
-            }
-
-            $paid_amount = max(0, (float)$order_row['paid_amount']);
-            if ($paid_amount > 0.009 && !$reversal_exists) {
-                $ar_id = get_accounting_setting($db, 'default_accounts_receivable_id');
-                $customer_credit_id = get_accounting_setting($db, 'default_customer_deposit_liability_id');
-                if (empty($ar_id) || empty($customer_credit_id)) {
-                    throw new Exception('لا يمكن إلغاء طلب عليه دفعات قبل ربط حسابات العملاء المستحقة وحساب رصيد العميل في إعدادات المحاسبة.');
-                }
-                $reversal_items[] = ['account_id' => (int)$ar_id, 'type' => 'debit', 'amount' => $paid_amount];
-                $reversal_items[] = ['account_id' => (int)$customer_credit_id, 'type' => 'credit', 'amount' => $paid_amount];
-            }
-
-            if ($reversal_items && !$reversal_exists) {
-                create_journal_entry(
-                    $db,
-                    date('Y-m-d'),
-                    'عكس إلغاء الطلب #' . $order_row['order_number'],
-                    $reversal_items,
-                    'order_cancel_reversal',
-                    $order_id,
-                    $user_id
-                );
-            }
-            $db->prepare("UPDATE customer_invoices SET status = 'cancelled', updated_at = NOW() WHERE order_id = ?")->execute([$order_id]);
-        }
+        yaman_apply_order_status_accounting($db,$order_row,$new_status_key,(int)$user_id);
         
         // Step 1: Update the main `customer_orders` table.
         // THIS MUST USE THE `status_key` FOR THE APPLICATION TO WORK CORRECTLY.
@@ -161,6 +104,7 @@ try {
         if (!$history_stmt->execute([$order_id, $new_status_name_ar, $user_id, $note_text])) {
             throw new Exception('فشل تسجيل سجل الحالة.');
         }
+
     }
 
     // Commit the transaction

@@ -4,6 +4,7 @@ require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/csrf.php';
 require_once '../../includes/accounting_functions.php';
+require_once '../../includes/order_accounting_helpers.php';
 require_once '../../includes/auto_generate_helpers.php';
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     http_response_code(405);
@@ -140,7 +141,10 @@ try {
     $stmt = $db->prepare("UPDATE customer_orders SET subtotal = ?, subtotal_amount = ?, discount_amount = ?, additional_discount = ?, tax_amount = ?, shipping_cost = ?, final_amount = ?, total_amount = ?, notes = ?, updated_at = NOW() WHERE id = ?");
     $stmt->execute([$subtotal, $subtotal, $damaged_discount, $additional_discount, $tax_amount, $shipping_cost, $final_amount, $net_total, $_POST['notes'] ?? '', $order_id]);
 
-    reverse_latest_journal_entry_by_source($db, 'orders', $order_id, date('Y-m-d'), 'عكس القيد السابق لتعديل الطلب رقم ' . ($order_before['order_number'] ?? $order_id), (int)$_SESSION['user_id']);
+    $orderIsCancelled = yaman_order_is_cancelled($order_before);
+    if (!$orderIsCancelled) {
+        yaman_reverse_order_revenue($db, $order_id, date('Y-m-d'), 'عكس القيد السابق لتعديل الطلب رقم ' . ($order_before['order_number'] ?? $order_id), (int)$_SESSION['user_id']);
+    }
     $ar = get_accounting_setting($db, 'default_accounts_receivable_id');
     $sales = get_accounting_setting($db, 'default_sales_revenue_id');
     $discount = get_accounting_setting($db, 'default_sales_discount_id');
@@ -156,7 +160,9 @@ try {
     if ($damaged_discount + $additional_discount > 0) $journal_items[] = ['account_id' => (int)$discount, 'type' => 'debit', 'amount' => $damaged_discount + $additional_discount];
     if ($shipping_cost > 0) $journal_items[] = ['account_id' => (int)$shipping, 'type' => 'credit', 'amount' => $shipping_cost];
     if ($tax_amount > 0) $journal_items[] = ['account_id' => (int)$vat, 'type' => 'credit', 'amount' => $tax_amount];
-    create_journal_entry($db, date('Y-m-d'), 'تعديل إيراد الطلب رقم ' . ($order_before['order_number'] ?? $order_id), $journal_items, 'orders', $order_id, (int)$_SESSION['user_id']);
+    if (!$orderIsCancelled) {
+        create_journal_entry($db, date('Y-m-d'), 'تعديل إيراد الطلب رقم ' . ($order_before['order_number'] ?? $order_id), $journal_items, 'orders', $order_id, (int)$_SESSION['user_id']);
+    }
 
     $invoice_base = $net_total + $shipping_cost;
     $invoice_check = $db->prepare('SELECT id FROM customer_invoices WHERE order_id = ? LIMIT 1');

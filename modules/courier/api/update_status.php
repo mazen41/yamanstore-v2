@@ -23,6 +23,8 @@ try {
     log_it("User ID: " . $_SESSION['user_id']);
     
     require_once '../../../config/database.php';
+    require_once '../../../includes/order_accounting_helpers.php';
+    require_once '../../../includes/accounting_functions.php';
     
     // Get input
     $raw = file_get_contents('php://input');
@@ -54,12 +56,27 @@ try {
     log_it("Current status: " . $order['status']);
     
     // SIMPLE mapping
-    $new_status = ($action === 'deliver') ? 'completed' : 'معلق';
+    if ($action === 'deliver') {
+        $new_status = 'delivered';
+    } else {
+        $holdStmt=$db->prepare("SELECT status_key FROM customer_order_statuses WHERE status_name_ar='معلق' ORDER BY id LIMIT 1");
+        $holdStmt->execute();
+        $new_status=(string)($holdStmt->fetchColumn() ?: '');
+    }
+    if ($new_status === '' || !yaman_customer_order_status_exists($db,$new_status)) {
+        http_response_code(422);
+        die(json_encode(['success'=>false,'error'=>'حالة التسليم المطلوبة غير مهيأة ضمن حالات الطلبات.']));
+    }
     
     log_it("New status will be: $new_status (length: " . strlen($new_status) . ")");
     
     // Update - SIMPLE
     $db->beginTransaction();
+
+    $lockedStmt=$db->prepare('SELECT * FROM customer_orders WHERE id=? FOR UPDATE');
+    $lockedStmt->execute([$order_id]);
+    $order=$lockedStmt->fetch(PDO::FETCH_ASSOC);
+    if (!$order) throw new RuntimeException('الطلب غير موجود.');
     
     $sql = "UPDATE customer_orders SET status = ? WHERE id = ?";
     log_it("SQL: $sql");
@@ -75,6 +92,8 @@ try {
         log_it("SQL ERROR: " . json_encode($stmt->errorInfo()));
         throw new Exception("SQL Error: " . $stmt->errorInfo()[2]);
     }
+
+    if ((string)$order['status'] !== $new_status) yaman_apply_order_status_accounting($db,$order,$new_status,(int)$_SESSION['user_id']);
     
     // Save additional data
     if ($action === 'deliver') {

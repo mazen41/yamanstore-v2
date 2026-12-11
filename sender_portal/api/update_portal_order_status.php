@@ -4,6 +4,8 @@ ini_set('display_errors', 1);
 ini_set('display_startup_errors', 1);
 error_reporting(E_ALL);
 require_once '../../config/database.php'; // Adjust path if necessary
+require_once '../../includes/accounting_functions.php';
+require_once '../../includes/order_accounting_helpers.php';
 header('Content-Type: application/json');
 
 // --- Configuration ---
@@ -97,7 +99,7 @@ try {
     // This adds an extra layer of validation against invalid status keys.
     $status_stmt = $db->prepare("SELECT COUNT(*) FROM customer_order_statuses WHERE status_key = ?");
     $status_stmt->execute([$new_status]);
-    if ($status_stmt->fetchColumn() === '0') {
+    if ((int)$status_stmt->fetchColumn() === 0) {
         http_response_code(400);
         echo json_encode(['success' => false, 'message' => 'Invalid status key provided.']);
         exit();
@@ -113,23 +115,26 @@ try {
 
 // --- Update the Order Status ---
 try {
-    $update_stmt = $db->prepare("UPDATE customer_orders SET status = ?, updated_at = NOW() WHERE id = ?");
-    $success = $update_stmt->execute([$new_status, $order_id]);
-
-    if ($success && $update_stmt->rowCount() > 0) {
-        // Successfully updated
-        echo json_encode(['success' => true, 'message' => 'Order status updated successfully.']);
-    } else {
-        // Update failed or affected 0 rows (order might not exist, or status was already the same)
-        // For now, we assume failure means something went wrong.
-        http_response_code(500); // Internal Server Error (or consider 409 Conflict if status was same)
-        echo json_encode(['success' => false, 'message' => 'Failed to update order status. The order might not exist or no changes were made.']);
+    $db->beginTransaction();
+    $locked = $db->prepare('SELECT * FROM customer_orders WHERE id=? FOR UPDATE');
+    $locked->execute([$order_id]);
+    $order = $locked->fetch(PDO::FETCH_ASSOC);
+    if (!$order) throw new RuntimeException('الطلب غير موجود.');
+    $old_status = (string)$order['status'];
+    if ($old_status !== $new_status) {
+        $db->prepare("UPDATE customer_orders SET status = ?, updated_at = NOW() WHERE id = ?")
+            ->execute([$new_status, $order_id]);
+        yaman_assert_customer_order_status($db,(string)$new_status);
+        if ($old_status !== $new_status) yaman_apply_order_status_accounting($db,$order,(string)$new_status,0);
     }
-
-} catch (PDOException $e) {
-    error_log("Database error during order status update: " . $e->getMessage());
-    http_response_code(500); // Internal Server Error
-    echo json_encode(['success' => false, 'message' => 'An internal error occurred while updating the status.']);
+    $db->commit();
+    echo json_encode(['success' => true, 'message' => 'Order status updated successfully.']);
+} catch (Throwable $e) {
+    if ($db->inTransaction()) $db->rollBack();
+    error_log("Sender order status update failed: " . $e->getMessage());
+    $known = $e instanceof InvalidArgumentException || $e instanceof DomainException;
+    http_response_code($known ? 422 : 500);
+    echo json_encode(['success' => false, 'message' => $known ? $e->getMessage() : 'An internal error occurred while updating the status.']);
 }
 
 ?>

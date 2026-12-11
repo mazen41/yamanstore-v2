@@ -35,6 +35,7 @@ require_once '../../includes/customer_refund_helpers.php';
 require_once '../../includes/shein_helpers.php';
 require_once '../../includes/sorting_status_helpers.php';
 require_once '../../includes/shein_cart_item_view.php';
+require_once '../../includes/order_accounting_helpers.php';
 
 sheinEnsureSchema($db);
 
@@ -88,9 +89,7 @@ try {
             break;
         }
     }
-    $order_remaining_display = (float)$order['final_amount'] > (float)$order['paid_amount']
-        ? (float)$order['final_amount'] - (float)$order['paid_amount']
-        : -$order_customer_due;
+    $order_remaining_display = yaman_order_remaining($order);
 
     // 2. Fetch Order Items and derive real, database-backed sorting status
     $items_stmt = $db->prepare("
@@ -560,14 +559,8 @@ include '../../includes/header.php';
                     <div class="card-header"><h3 class="card-title text-green-700"><i class="fas fa-file-invoice-dollar"></i> الملخص المالي</h3></div>
                     <div class="card-body space-y-3">
                         <div class="info-row"><span class="info-label">المجموع الفرعي</span><span class="info-value dir-ltr"><?php echo yaman_format_amount((float)$order['subtotal_amount'], 2); ?> ريال يمني</span></div>
-                        <?php if ($order['automatic_discount_amount'] > 0): ?>
-                            <div class="info-row text-amber-600"><span class="info-label text-amber-600">خصم تلقائي (<?php echo floatval($order['automatic_discount_percentage']); ?>%)</span><span class="info-value dir-ltr">-<?php echo yaman_format_amount((float)$order['automatic_discount_amount'], 2); ?> ريال يمني</span></div>
-                        <?php endif; ?>
-                        <?php $coupon_discount = $order['discount_amount'] - $order['automatic_discount_amount']; if ($coupon_discount > 0): ?>
-                            <div class="info-row text-green-600">
-                                <span class="info-label text-green-600">خصم كوبون <?php if ($coupon_code): ?><span class="text-xs bg-green-100 px-2 py-0.5 rounded-full mr-1 border border-green-200 font-mono"><?php echo htmlspecialchars($coupon_code); ?></span><?php endif; ?></span>
-                                <span class="info-value dir-ltr">-<?php echo yaman_format_amount((float)$coupon_discount, 2); ?> ريال يمني</span>
-                            </div>
+                        <?php $actualDiscount = max(0.0, (float)($order['discount_amount'] ?? 0)); if ($actualDiscount > 0.009): ?>
+                            <div class="info-row text-amber-600"><span class="info-label text-amber-600">الخصم الفعلي<?php if ($coupon_code): ?> <span class="text-xs bg-green-100 px-2 py-0.5 rounded-full mr-1 border border-green-200 font-mono"><?php echo htmlspecialchars($coupon_code); ?></span><?php endif; ?></span><span class="info-value dir-ltr">-<?php echo yaman_format_amount($actualDiscount, 2); ?> ريال يمني</span></div>
                         <?php endif; ?>
                         <?php $damaged_total = 0; foreach ($damaged_items as $d) $damaged_total += $d['price']; if ($damaged_total > 0): ?>
                             <div class="info-row text-red-600"><span class="info-label text-red-600">خصم تالف/منتهي</span><span class="info-value dir-ltr">-<?php echo yaman_format_amount((float)$damaged_total, 2); ?> ريال يمني</span></div>

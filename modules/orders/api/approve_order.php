@@ -26,6 +26,7 @@ require_once '../../../config/database.php';
 require_once '../../../includes/check_permissions.php';
 require_once '../../../includes/csrf.php';
 require_once '../../../includes/accounting_functions.php';
+require_once '../../../includes/order_accounting_helpers.php';
 require_once '../../../includes/auto_generate_helpers.php'; // Ensure this is included for generateOrderNumber and createInvoiceForOrder
 require_once '../../../includes/order_approval_journal.php';
 require_once '../../../includes/approval_shein_basket.php';
@@ -221,6 +222,7 @@ try {
     // ===================================================================
     
     // --- 7. INSERT INTO customer_orders ---
+    yaman_assert_customer_order_status($db, 'new');
     $order_stmt = $db->prepare("
         INSERT INTO customer_orders (
             order_number, customer_id, subtotal_amount, total_amount, tax_amount, final_amount,

@@ -51,20 +51,22 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         $errors[] = 'يرجى إدخال اسم البطاقة';
     }
 
-    $card_purchase_amount_value = floatval($card_purchase_amount);
-    if ($card_purchase_amount === '' || $card_purchase_amount_value <= 0) {
+    $card_purchase_amount_value = is_numeric($card_purchase_amount) ? (float)$card_purchase_amount : 0.0;
+    if ($card_purchase_amount === '' || !is_numeric($card_purchase_amount) || !is_finite($card_purchase_amount_value) || $card_purchase_amount_value <= 0) {
         $errors[] = 'يرجى إدخال مبلغ شراء البطاقة بقيمة أكبر من صفر';
     }
 
-    $purchase_fee_value = ($purchase_fee === '' || $purchase_fee === null) ? 0.0 : round(floatval($purchase_fee), 2);
-    if (!is_numeric($purchase_fee === '' ? '0' : $purchase_fee) || $purchase_fee_value < 0) {
+    $purchase_fee_value = ($purchase_fee === '' || $purchase_fee === null) ? 0.0 : round((float)$purchase_fee, 2);
+    if (!is_numeric($purchase_fee === '' ? '0' : $purchase_fee) || !is_finite($purchase_fee_value) || $purchase_fee_value < 0) {
         $errors[] = 'رسوم شراء البطاقة يجب أن تكون صفراً أو أكبر';
     }
 
-    $initial_balance_value = floatval($initial_balance);
-    if ($initial_balance === '' || $initial_balance_value < 0) {
+    $initial_balance_value = is_numeric($initial_balance) ? (float)$initial_balance : 0.0;
+    if ($initial_balance === '' || !is_numeric($initial_balance) || !is_finite($initial_balance_value) || $initial_balance_value < 0) {
         $errors[] = 'يرجى إدخال الرصيد المتاح للشراء (يمكن أن يساوي مبلغ الشراء أو أقل)';
     }
+    if ($purchase_fee_value > 0 && abs($purchase_fee_value - $card_purchase_amount_value) <= 0.009) $errors[] = 'رسوم شراء البطاقة لا يمكن أن تساوي مبلغ شراء البطاقة، الرسوم مبلغ إضافي يدفع فوق سعر البطاقة.';
+    if ($purchase_fee_value > 0 && $card_purchase_amount_value + $purchase_fee_value > $initial_balance_value + 0.01) $errors[] = 'رسوم البطاقة لا يمكن أن تجعل إجمالي المبلغ المدفوع يتجاوز قيمة البطاقة.';
 
     if ($paying_account_id <= 0 || !isset($paying_accounts_map[$paying_account_id])) {
         $errors[] = 'يرجى اختيار حساب الدفع';
@@ -218,22 +220,22 @@ include '../../includes/header.php';
 
             <!-- Card Purchase Amount (مبلغ شراء البطاقة) -->
             <div>
-                <label class="block text-sm font-medium text-gray-700 mb-2">مبلغ شراء البطاقة (ر.ي) <span class="text-red-500">*</span></label>
-                <input type="number" step="0.01" min="0" name="card_purchase_amount" 
+                <label class="block text-sm font-medium text-gray-700 mb-2">مبلغ شراء البطاقة (ما يخرج من حساب الدفع) (ر.ي) <span class="text-red-500">*</span></label>
+                <input type="number" step="0.01" min="0" id="card_purchase_amount" name="card_purchase_amount"
                        value="<?php echo htmlspecialchars($card_purchase_amount); ?>" 
                        class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500" 
                        placeholder="0.00" required>
-                <p class="text-xs text-gray-500 mt-1">المبلغ الذي تم دفعه لشراء هذه البطاقة.</p>
+                <p class="text-xs text-gray-500 mt-1">المبلغ المدفوع للمورد لشراء البطاقة.</p>
             </div>
 
             <!-- Initial Balance (الرصيد المتاح للشراء) -->
             <div>
-                <label class="block text-sm font-medium text-gray-700 mb-2">الرصيد المتاح للشراء (ر.ي) <span class="text-red-500">*</span></label>
-                <input type="number" step="0.01" min="0" name="initial_balance" 
+                <label class="block text-sm font-medium text-gray-700 mb-2">الرصيد المتاح (القيمة الاسمية للبطاقة) (ر.ي) <span class="text-red-500">*</span></label>
+                <input type="number" step="0.01" min="0" id="initial_balance" name="initial_balance"
                        value="<?php echo htmlspecialchars($initial_balance); ?>" 
                        class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500" 
                        placeholder="0.00" required>
-                <p class="text-xs text-gray-500 mt-1">هذا هو الرصيد المتاح للاستخدام في الشراء (يمكن أن يساوي مبلغ شراء البطاقة أو أقل).</p>
+                <p class="text-xs text-gray-500 mt-1">القيمة الاسمية للبطاقة التي يمكن استخدامها في الشراء.</p>
             </div>
 
             <!-- Paying Account (حساب الدفع) -->
@@ -258,8 +260,10 @@ include '../../includes/header.php';
                        value="<?php echo htmlspecialchars($purchase_fee); ?>"
                        class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
                        placeholder="0.00">
-                <p class="text-xs text-gray-500 mt-1">اختياري (الافتراضي 0). يُسجل مديناً في حساب 5300 رسوم بطاقات الشراء.</p>
+                <p class="text-xs text-gray-500 mt-1">مبلغ إضافي فوق سعر البطاقة، والافتراضي صفر.</p>
             </div>
+
+            <div id="cardPurchaseSummary" class="sm:col-span-2 rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900" aria-live="polite"></div>
 
             <div class="flex gap-4">
                 <button type="submit" class="flex-1 bg-blue-600 text-white px-6 py-3 rounded-lg hover:bg-blue-700 font-semibold">
@@ -274,5 +278,26 @@ include '../../includes/header.php';
         </form>
     </div>
 </div>
+
+<script>
+(() => {
+  const price = document.getElementById('card_purchase_amount');
+  const face = document.getElementById('initial_balance');
+  const fee = document.getElementById('purchase_fee');
+  const summary = document.getElementById('cardPurchaseSummary');
+  if (!price || !face || !fee || !summary) return;
+  const money = value => Number(value || 0).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
+  const refresh = () => {
+    const p = Math.max(0, Number(price.value) || 0);
+    const f = Math.max(0, Number(face.value) || 0);
+    const x = Math.max(0, Number(fee.value) || 0);
+    const supplier = Math.max(0, f - p);
+    const loss = Math.max(0, p - f);
+    summary.textContent = `إجمالي ما سيخرج من الحساب: ${money(p + x)} ر.ي | قيمة البطاقة: ${money(f)} ر.ي | خصم المورد المؤجل: ${money(supplier)} ر.ي | رسوم: ${money(x)} ر.ي${loss > 0 ? ` | خسارة شراء البطاقة: ${money(loss)} ر.ي` : ''}`;
+  };
+  [price, face, fee].forEach(input => input.addEventListener('input', refresh));
+  refresh();
+})();
+</script>
 
 <?php include '../../includes/footer.php'; ?>

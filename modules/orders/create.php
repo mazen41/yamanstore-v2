@@ -10,6 +10,7 @@ if (!isset($_SESSION['user_id'])) {
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/accounting_functions.php';
+require_once '../../includes/order_accounting_helpers.php';
 require_once '../../includes/order_totals.php';
 require_once '../../includes/shein_cart_session.php';
 require_once '../../includes/order_upload_helpers.php';
@@ -684,6 +685,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             // Since it's NOT NULL, a unique string is required.
             
             // STEP 1: Generate the final, numeric order number.
+            yaman_assert_customer_order_status($db, 'new');
             $final_order_number = generateOrderNumber($db);
 
             // STEP 2: Create the invoice number based on your desired format.
@@ -954,15 +956,17 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                     // --- DEBITS ---
                     // The customer now owes us the final amount.
                     ['account_id' => $ar_account_id, 'type' => 'debit', 'amount' => $final_amount],
-                    // The discount is an expense for us.
-                    ['account_id' => $discount_account_id, 'type' => 'debit', 'amount' => $total_discount_amount],
-                    
                     // --- CREDITS ---
                     // We earned revenue from the products (subtotal_amount already includes addons_price).
                     ['account_id' => $sales_account_id, 'type' => 'credit', 'amount' => round($subtotal_amount, 2)],
                     // We earned revenue from the shipping charge.
                     ['account_id' => $shipping_account_id, 'type' => 'credit', 'amount' => $shipping_cost],
                 ];
+                if ($total_discount_amount > 0.009) {
+                    array_splice($entry_items, 1, 0, [[
+                        'account_id' => $discount_account_id, 'type' => 'debit', 'amount' => $total_discount_amount,
+                    ]]);
+                }
                 if ($tax_amount > 0) {
                     if (empty($tax_payable_id) || get_account_type($db, (int)$tax_payable_id) !== 'liability') {
                         throw new Exception('اربط حساب ضريبة المبيعات قبل إنشاء طلب خاضع للضريبة.');

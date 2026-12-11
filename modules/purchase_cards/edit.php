@@ -8,7 +8,9 @@ if (!isset($_SESSION['user_id'])) {
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/csrf.php';
+require_once '../../includes/purchase_card_helpers.php';
 yaman_csrf_require_post();
+yamanEnsurePurchaseCardDeferredSchema($db);
 
 // Check permission
 if (!hasPermission($_SESSION['user_id'], 'purchase_cards', 'edit')) {
@@ -28,6 +30,11 @@ try {
     
     if (!$item) {
         $_SESSION['error_message'] = 'العنصر غير موجود';
+        header('Location: index.php');
+        exit();
+    }
+    if (!empty($item['closed_at'])) {
+        $_SESSION['error_message'] = 'البطاقة مغلقة ولا يمكن تعديلها.';
         header('Location: index.php');
         exit();
     }
@@ -94,6 +101,11 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             $initial_balance      = $initial_balance_value;
             $new_balance          = $initial_balance_value - $current_purchase_amount;
 
+            $db->beginTransaction();
+            $closedCheck=$db->prepare('SELECT closed_at FROM purchase_cards WHERE id=? FOR UPDATE');
+            $closedCheck->execute([$id]);
+            if (!($lockedCard=$closedCheck->fetch(PDO::FETCH_ASSOC))) throw new RuntimeException('البطاقة غير موجودة.');
+            if (!empty($lockedCard['closed_at'])) throw new RuntimeException('البطاقة مغلقة ولا يمكن تعديلها.');
             $update_stmt = $db->prepare('UPDATE purchase_cards SET card_number = ?, card_name = ?, card_purchase_amount = ?, initial_balance = ?, balance = ? WHERE id = ?');
             $update_stmt->execute([
                 $card_number,
@@ -103,11 +115,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 $new_balance,
                 $id,
             ]);
+            $db->commit();
 
             $_SESSION['success_message'] = 'تم التعديل بنجاح';
             header('Location: index.php');
             exit();
-        } catch (PDOException $e) {
+        } catch (Throwable $e) {
+            if ($db->inTransaction()) $db->rollBack();
             $error_message = 'حدث خطأ أثناء حفظ التعديلات: ' . $e->getMessage();
         }
     } else {

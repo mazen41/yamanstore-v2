@@ -18,6 +18,7 @@ if (!defined('YAMAN_SKIP_ROUTE_PERMISSION')) {
 }
 require_once __DIR__ . '/../includes/check_permissions.php';
 require_once __DIR__ . '/../includes/accounting_functions.php';
+require_once __DIR__ . '/../includes/order_accounting_helpers.php';
 
 function yaman_sorting_portal_json(array $data, int $status = 200): never
 {
@@ -339,7 +340,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             }
 
             $db->beginTransaction();
-            $ordStmt = $db->prepare("SELECT id, status, order_number, paid_amount FROM customer_orders WHERE id = ? FOR UPDATE");
+            $ordStmt = $db->prepare("SELECT * FROM customer_orders WHERE id = ? FOR UPDATE");
             $ordStmt->execute([$orderId]);
             $orderRow = $ordStmt->fetch(PDO::FETCH_ASSOC);
             if (!$orderRow) {
@@ -357,64 +358,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 yaman_sorting_portal_json(['success' => false, 'message' => 'لا يمكن حذف أو إلغاء طلب تم فرز جزء من منتجاته'], 400);
             }
 
-            // Follow exact admin cancel rules from modules/orders/api/update_order_status.php
-            $alreadyReversed = $db->prepare("SELECT id FROM journal_entries WHERE source_module = 'order_cancel_reversal' AND source_id = ? LIMIT 1 FOR UPDATE");
-            $alreadyReversed->execute([$orderId]);
-            $reversalExists = (bool)$alreadyReversed->fetchColumn();
-
-            $originalLinesStmt = $db->prepare("
-                SELECT jei.account_id, jei.type, jei.amount
-                FROM journal_entries je
-                JOIN journal_entry_items jei ON jei.entry_id = je.id
-                WHERE je.id = (
-                    SELECT active_entry.id
-                    FROM journal_entries active_entry
-                    WHERE active_entry.source_module = 'orders'
-                      AND active_entry.source_id = ?
-                      AND NOT EXISTS (
-                          SELECT 1 FROM journal_entries superseding
-                          WHERE superseding.source_module = 'orders_reversal'
-                            AND superseding.source_id = active_entry.id
-                      )
-                    ORDER BY active_entry.id DESC
-                    LIMIT 1
-                )
-            ");
-            $originalLinesStmt->execute([$orderId]);
-            $reversalItems = [];
-            foreach ($originalLinesStmt->fetchAll(PDO::FETCH_ASSOC) as $line) {
-                $reversalItems[] = [
-                    'account_id' => (int)$line['account_id'],
-                    'type' => $line['type'] === 'debit' ? 'credit' : 'debit',
-                    'amount' => (float)$line['amount'],
-                ];
-            }
-
-            $paidAmount = max(0.0, (float)($orderRow['paid_amount'] ?? 0));
-            if ($paidAmount > 0.009 && !$reversalExists) {
-                $arId = get_accounting_setting($db, 'default_accounts_receivable_id');
-                $customerCreditId = get_accounting_setting($db, 'default_customer_deposit_liability_id');
-                if (empty($arId) || empty($customerCreditId)) {
-                    throw new RuntimeException('لا يمكن إلغاء طلب عليه دفعات قبل ربط حسابات العملاء المستحقة وحساب رصيد العميل.');
-                }
-                $reversalItems[] = ['account_id' => (int)$arId, 'type' => 'debit', 'amount' => $paidAmount];
-                $reversalItems[] = ['account_id' => (int)$customerCreditId, 'type' => 'credit', 'amount' => $paidAmount];
-            }
-
-            if ($reversalItems && !$reversalExists) {
-                create_journal_entry(
-                    $db,
-                    date('Y-m-d'),
-                    'عكس إلغاء الطلب #' . $orderRow['order_number'],
-                    $reversalItems,
-                    'order_cancel_reversal',
-                    $orderId,
-                    $adminUserId
-                );
-            }
-
-            $db->prepare("UPDATE customer_invoices SET status = 'cancelled', updated_at = NOW() WHERE order_id = ?")
-               ->execute([$orderId]);
+            yaman_assert_customer_order_status($db, 'cancelled');
+            yaman_apply_order_status_accounting($db,$orderRow,'cancelled',$adminUserId);
             $db->prepare("UPDATE customer_orders SET status = 'cancelled', updated_at = NOW() WHERE id = ?")
                ->execute([$orderId]);
             $db->prepare("INSERT INTO order_status_history (order_id, status, notes, created_by, created_at) VALUES (?, 'ملغي', 'تم إلغاء الطلب من بوابة الفرز', ?, NOW())")

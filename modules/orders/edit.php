@@ -25,6 +25,7 @@ if (!isset($_SESSION['user_id'])) {
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/accounting_functions.php';
+require_once '../../includes/order_accounting_helpers.php';
 require_once '../../includes/order_edit_totals.php';
 require_once '../../includes/shein_cart_item_view.php';
 require_once '../../includes/shein_cart_session.php';
@@ -120,9 +121,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
 
     $notes        = trim($_POST['notes'] ?? '');
     $order_status = $order['status'];
-    if (isset($_POST['status']) && $_POST['status'] !== $order['status']) {
-        $order_status = $_POST['status'];
-    }
+    if (isset($_POST['status'])) $order_status = trim((string)$_POST['status']);
+    if (!yaman_customer_order_status_exists($db, (string)$order_status)) $error_message='الحالة المحددة غير صالحة. اختر حالة من القائمة.';
     $posted_items         = $_POST['items'] ?? [];
     $posted_damaged_items = $_POST['damaged_items'] ?? [];
     $order_link           = trim($_POST['order_link'] ?? '');
@@ -626,8 +626,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
             // --- 5. Update Damaged Items ---
             yaman_replace_order_edit_damaged_items($db, $order_id, $posted_damaged_items);
 
+            $willBeCancelledStatus = yaman_order_status_is_cancelled($db, (string)$order_status);
+            if ((string)$order['status'] !== (string)$order_status) {
+                yaman_apply_order_status_accounting($db, $order, (string)$order_status, (int)$_SESSION['user_id']);
+            }
+
             // --- 6. Accounting (reverse the prior entry, then post the replacement) ---
-            if ($financial_figures_changed) {
+            if ($financial_figures_changed && !$willBeCancelledStatus) {
                 try {
                     $ar_account_id = (int)get_accounting_setting($db, 'default_accounts_receivable_id');
                     $discount_account_id = (int)get_accounting_setting($db, 'default_sales_discount_id');
@@ -646,9 +651,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                             $embeddedPaymentTotal += $paymentAmount;
                         }
                     }
-                    reverse_latest_journal_entry_by_source(
+                    yaman_reverse_order_revenue(
                         $db,
-                        'orders',
                         $order_id,
                         date('Y-m-d'),
                         'عكس القيد السابق لتعديل الطلب رقم ' . $order['order_number'],
@@ -663,10 +667,14 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                         // Keep collected cash matched against receivables. Any excess
                         // collection becomes a customer liability available for payout.
                         ['account_id' => $ar_account_id,       'type' => 'debit',  'amount' => max(0, max($final_amount, $paid_amount) - $embeddedPaymentTotal)],
-                        ['account_id' => $discount_account_id, 'type' => 'debit',  'amount' => $total_discount_for_journal],
                         ['account_id' => $sales_account_id,    'type' => 'credit', 'amount' => round($subtotal_amount, 2)],
                         ['account_id' => $shipping_account_id, 'type' => 'credit', 'amount' => $shipping_cost],
                     ];
+                    if ($total_discount_for_journal > 0.009) {
+                        array_splice($entry_items, count($embeddedPaymentLines) + 1, 0, [[
+                            'account_id' => $discount_account_id, 'type' => 'debit', 'amount' => $total_discount_for_journal,
+                        ]]);
+                    }
                     if ($customer_credit > 0.009) {
                         $entry_items[] = ['account_id' => $credit_account_id, 'type' => 'credit', 'amount' => $customer_credit];
                     }

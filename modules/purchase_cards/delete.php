@@ -33,6 +33,14 @@ $id_to_delete = filter_input(INPUT_GET, 'id', FILTER_SANITIZE_NUMBER_INT);
 
 // Use a try-catch block to handle potential database errors
 try {
+    $closedStmt=$db->prepare('SELECT closed_at FROM purchase_cards WHERE id=?');
+    $closedStmt->execute([(int)$id_to_delete]);
+    $cardState=$closedStmt->fetch(PDO::FETCH_ASSOC);
+    if (!empty($cardState['closed_at'])) {
+        $_SESSION['error_message']='لا يمكن حذف بطاقة مغلقة؛ يجب الاحتفاظ بسجل معالجتها المحاسبية.';
+        header('Location: index.php');
+        exit();
+    }
     // Prepare the SQL DELETE statement to prevent SQL injection
     $stmt = $db->prepare("DELETE FROM purchase_cards WHERE id = :id");
     

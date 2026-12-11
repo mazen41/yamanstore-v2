@@ -50,8 +50,18 @@ function yaman_ledger_profit_loss(PDO $db, string $fromDate, string $toDate): ar
     $amounts = ['revenue'=>0.0,'contra_revenue'=>0.0,'expense'=>0.0];
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) $amounts[$row['type']] = (float)$row['amount'];
     $netRevenue = $amounts['revenue'] + $amounts['contra_revenue'];
+    $creditStmt = $db->prepare("SELECT a.code,a.name,
+        SUM(CASE WHEN jei.type='credit' THEN jei.amount ELSE -jei.amount END) AS credit_balance
+        FROM accounts a JOIN journal_entry_items jei ON jei.account_id=a.id
+        JOIN journal_entries je ON je.id=jei.entry_id
+        WHERE a.type='expense' AND je.entry_date BETWEEN ? AND ?
+          AND COALESCE(je.source_module,'')<>'year_close'
+        GROUP BY a.id,a.code,a.name
+        HAVING credit_balance>0.005 ORDER BY a.code");
+    $creditStmt->execute([$fromDate,$toDate]);
     return ['revenue'=>$netRevenue,'gross_revenue'=>$amounts['revenue'],'contra_revenue'=>$amounts['contra_revenue'],
-        'expenses'=>$amounts['expense'],'net_profit'=>$netRevenue-$amounts['expense']];
+        'expenses'=>$amounts['expense'],'net_profit'=>$netRevenue-$amounts['expense'],
+        'credit_expense_accounts'=>$creditStmt->fetchAll(PDO::FETCH_ASSOC)];
 }
 
 function yaman_ledger_retained_earnings(PDO $db, string $toDate): float

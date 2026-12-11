@@ -8,6 +8,7 @@ if (!isset($_SESSION['user_id'])) {
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/purchase_card_helpers.php';
+require_once '../../includes/csrf.php';
 
 yamanEnsurePurchaseCardDeferredSchema($db);
 
@@ -43,6 +44,9 @@ $sql = "SELECT
     pc.card_purchase_amount,
     pc.deferred_discount_initial,
     pc.deferred_discount_remaining,
+    pc.closed_at,
+    pc.rounding_writeoff_amount,
+    pc.deferred_release_amount,
     pc.created_at
 FROM purchase_cards pc
 LEFT JOIN purchase_baskets pb ON pc.id = pb.payment_source_id AND pb.payment_source_type = 'purchase_card'";
@@ -55,7 +59,7 @@ if (!empty($filter_search)) {
 }
 
 // Add GROUP BY since we're using aggregate function
-$sql .= " GROUP BY pc.id, pc.card_number, pc.card_name, pc.initial_balance, pc.balance, pc.card_purchase_amount, pc.deferred_discount_initial, pc.deferred_discount_remaining, pc.created_at";
+$sql .= " GROUP BY pc.id, pc.card_number, pc.card_name, pc.initial_balance, pc.balance, pc.card_purchase_amount, pc.deferred_discount_initial, pc.deferred_discount_remaining, pc.closed_at, pc.rounding_writeoff_amount, pc.deferred_release_amount, pc.created_at";
 
 // Add sorting
 $sort_direction = ($sort_order === 'asc') ? 'ASC' : 'DESC';
@@ -207,6 +211,7 @@ include '../../includes/header.php';
                             $initial_balance = $item['initial_balance'] ?? 0;
                             $purchase_amount = $item['purchase_amount'] ?? 0;
                             $current_balance = $item['balance'] ?? ($initial_balance - $purchase_amount); // Use 'balance' if it exists, else calculate
+                            $can_round_close = empty($item['closed_at']) && yamanPurchaseCardCanRoundClose((float)$initial_balance,(float)$current_balance);
 
                             // Calculate profit for this card
                             $profit = $initial_balance - $card_purchase_amount;
@@ -236,6 +241,7 @@ include '../../includes/header.php';
                                 <div><?php echo number_format($current_balance, 0, '', ''); ?> <?php echo $currency_symbol; ?></div>
                                 <?php $deferred_rem = (float)($item['deferred_discount_remaining'] ?? 0); ?>
                                 <div class="text-xs font-normal text-amber-700 mt-0.5">مؤجل متبقي: <?php echo number_format($deferred_rem, 2); ?> <?php echo $currency_symbol; ?></div>
+                                <?php if (!empty($item['closed_at'])): ?><div class="text-xs font-bold text-gray-500 mt-1">مغلقة</div><?php endif; ?>
                             </td>
                             <td class="px-6 py-4 whitespace-nowrap text-sm font-bold <?php echo ($profit >= 0) ? 'text-teal-600' : 'text-orange-600'; ?>">
                                 <?php echo number_format($profit, 0, '', ''); ?> <?php echo $currency_symbol; ?>
@@ -250,13 +256,19 @@ include '../../includes/header.php';
                                 <?php echo date('Y-m-d H:i', strtotime($item['created_at'])); ?>
                             </td>
                             <td class="px-6 py-4 whitespace-nowrap text-center text-sm font-medium">
-                                <?php if ($can_edit): ?>
+                                <?php if ($can_edit && empty($item['closed_at'])): ?>
                                     <a href="edit.php?id=<?php echo $item['id']; ?>" class="text-blue-600 hover:text-blue-800 mr-4 transition-colors">
                                         <i class="fas fa-edit"></i> تعديل
                                     </a>
                                 <?php endif; ?>
 
-                                <?php if ($can_delete): ?>
+                                <?php if ($can_edit && $can_round_close): ?>
+                                    <button type="button" class="close-card-btn text-amber-700 hover:text-amber-900 mr-3 transition-colors" data-card-id="<?php echo (int)$item['id']; ?>" data-card-number="<?php echo htmlspecialchars($item['card_number'], ENT_QUOTES, 'UTF-8'); ?>" data-balance="<?php echo number_format((float)$current_balance, 2, '.', ''); ?>" data-deferred="<?php echo number_format($deferred_rem, 2, '.', ''); ?>" title="إغلاق المتبقي التقريبي وتحرير الإيراد المؤجل">
+                                        <i class="fas fa-check-circle"></i> إغلاق المتبقي
+                                    </button>
+                                <?php endif; ?>
+
+                                <?php if ($can_delete && empty($item['closed_at'])): ?>
                                     <a href="delete.php?id=<?php echo $item['id']; ?>"
                                        class="text-red-600 hover:text-red-800 transition-colors"
                                        onclick="return confirm('هل أنت متأكد من رغبتك في حذف هذه البطاقة؟ لا يمكن التراجع عن هذا الإجراء.');">
@@ -295,5 +307,32 @@ include '../../includes/header.php';
         </div>
     </div>
 </div>
+
+<div id="cardCloseNotice" class="hidden fixed top-5 left-5 z-50 rounded-lg px-4 py-3 shadow-lg text-sm" role="status" aria-live="polite"></div>
+<script>
+(() => {
+  const csrf = <?php echo json_encode(yaman_csrf_token()); ?>;
+  const notice = document.getElementById('cardCloseNotice');
+  document.querySelectorAll('.close-card-btn').forEach(button => button.addEventListener('click', async () => {
+    const cardNo = button.dataset.cardNumber;
+    const balance = Number(button.dataset.balance || 0).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
+    const deferred = Number(button.dataset.deferred || 0).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
+    if (!window.confirm(`إغلاق البطاقة ${cardNo}؟ سيتم شطب ${balance} ر.ي من المتبقي وتحرير ${deferred} ر.ي من الإيراد المؤجل.`)) return;
+    button.disabled = true;
+    try {
+      const response = await fetch('close.php', {method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':csrf}, body:JSON.stringify({card_id:Number(button.dataset.cardId)})});
+      const result = await response.json();
+      notice.textContent = result.message || (result.success ? 'تم إغلاق البطاقة' : 'تعذر إغلاق البطاقة');
+      notice.className = `fixed top-5 left-5 z-50 rounded-lg px-4 py-3 shadow-lg text-sm ${result.success ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`;
+      if (result.success) { const row=button.closest('tr'); if (row) row.remove(); }
+      else button.disabled = false;
+    } catch (error) {
+      notice.textContent='حدث خطأ أثناء إغلاق البطاقة';
+      notice.className='fixed top-5 left-5 z-50 rounded-lg px-4 py-3 shadow-lg text-sm bg-red-100 text-red-800';
+      button.disabled=false;
+    }
+  }));
+})();
+</script>
 
 <?php include '../../includes/footer.php'; ?>
