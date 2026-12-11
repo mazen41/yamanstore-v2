@@ -239,8 +239,9 @@ try {
         }
         if ($duplicateId === 4) {
             $db->prepare('DELETE FROM journal_entry_items WHERE entry_id=?')->execute([4]);
-            $db->prepare("DELETE FROM journal_entries WHERE id=? AND source_module='orders_reversal' AND source_id=2")->execute([4]);
-            if ($db->rowCount() !== 1) throw new RuntimeException('Duplicate journal #4 changed during repair; rolling back.');
+            $deleteDuplicate=$db->prepare("DELETE FROM journal_entries WHERE id=? AND source_module='orders_reversal' AND source_id=2");
+            $deleteDuplicate->execute([4]);
+            if ($deleteDuplicate->rowCount() !== 1) throw new RuntimeException('Duplicate journal #4 changed during repair; rolling back.');
         }
         $discountPercentageColumn = $db->query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='customer_orders' AND COLUMN_NAME='discount_percentage'")->fetchColumn();
         if ((int)$discountPercentageColumn > 0) {
