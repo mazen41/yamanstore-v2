@@ -35,6 +35,7 @@ if ($dbName !== 'yaman_staging' || preg_match('/yamanstore\.org|production|prod/
     exit(3);
 }
 echo $commitMode ? "Mode: COMMIT (staging only)\n" : "Mode: DRY RUN — no database changes\n";
+$rowLock = $commitMode ? ' FOR UPDATE' : '';
 
 function repair_lines(PDO $db, int $entryId): array
 {
@@ -101,14 +102,14 @@ $db->exec('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE');
 if (!$commitMode) $db->exec('SET TRANSACTION READ ONLY');
 $db->beginTransaction();
 try {
-    $orderStmt = $db->prepare('SELECT * FROM customer_orders WHERE id=1 FOR UPDATE');
+    $orderStmt = $db->prepare('SELECT * FROM customer_orders WHERE id=1' . $rowLock);
     $orderStmt->execute();
     $order = $orderStmt->fetch(PDO::FETCH_ASSOC);
     if (!$order || (string)$order['order_number'] !== 'ORD-1') {
         throw new RuntimeException('Expected customer_orders.id=1 / ORD-1; found a different or missing order.');
     }
 
-    $journalStmt = $db->prepare('SELECT id,source_module,source_id,description FROM journal_entries WHERE id IN (2,3,4,5) ORDER BY id FOR UPDATE');
+    $journalStmt = $db->prepare('SELECT id,source_module,source_id,description FROM journal_entries WHERE id IN (2,3,4,5) ORDER BY id' . $rowLock);
     $journalStmt->execute();
     $entries = [];
     foreach ($journalStmt->fetchAll(PDO::FETCH_ASSOC) as $entry) $entries[(int)$entry['id']] = $entry;
@@ -123,7 +124,7 @@ try {
         $base = repair_lines($db, 2);
         $cancel = repair_lines($db, 3);
         $candidate = repair_lines($db, 4);
-        $refs = $db->prepare('SELECT id,source_module,source_id FROM journal_entries WHERE source_id=4 AND id<>4 FOR UPDATE');
+        $refs = $db->prepare('SELECT id,source_module,source_id FROM journal_entries WHERE source_id=4 AND id<>4' . $rowLock);
         $refs->execute();
         $referenceRows = $refs->fetchAll(PDO::FETCH_ASSOC);
         if (repair_signature($base, true) === repair_signature($cancel)
@@ -198,7 +199,7 @@ try {
         }
     }
     $arCorrection = round($arTarget - $afterDuplicateAr, 2);
-    $repairJournalExistsStmt = $db->prepare("SELECT id FROM journal_entries WHERE source_module='repair_2026_12_11' AND source_id=1 LIMIT 1 FOR UPDATE");
+    $repairJournalExistsStmt = $db->prepare("SELECT id FROM journal_entries WHERE source_module='repair_2026_12_11' AND source_id=1 LIMIT 1" . $rowLock);
     $repairJournalExistsStmt->execute();
     $existingRepairEntry = (int)$repairJournalExistsStmt->fetchColumn();
     echo sprintf("\n1100 reconciliation: current %.2f; after proven duplicate removal %.2f; non-cancelled orders target %.2f; planned correction %.2f\n", $currentAr, $afterDuplicateAr, $arTarget, $arCorrection);
