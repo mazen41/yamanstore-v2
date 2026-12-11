@@ -185,10 +185,16 @@ function yamanPostCashBoxAdjustment(PDO $db, float $amount, string $direction, i
         ['account_id' => $counterAccountId, 'type' => $direction === 'cash_deposit' ? 'credit' : 'debit', 'amount' => $amount],
     ], $direction, null, $userId);
 
+    $cashTransactionType=$direction==='cash_deposit'?'in':'out';
+    $cashTransaction=$db->prepare('INSERT INTO cash_transactions (amount,type,description,created_by) VALUES (?,?,?,?)');
+    $cashTransaction->execute([$amount,$cashTransactionType,$description,$userId]);
+    $cashTransactionId=(int)$db->lastInsertId();
+    if($cashTransactionId<1)throw new RuntimeException('تعذر إنشاء سجل حركة الصندوق.');
+
     $balanceAfter = round(getChartAccountBalance($db, $cashAccountId, 'asset'), 2);
-    $db->prepare('UPDATE journal_entries SET source_id = ? WHERE id = ?')->execute([$entryId, $entryId]);
+    $db->prepare('UPDATE journal_entries SET source_id = ? WHERE id = ?')->execute([$cashTransactionId, $entryId]);
     return ['entry_id' => $entryId, 'cash_account_id' => $cashAccountId, 'counter_account_id' => $counterAccountId,
-        'description' => $description, 'balance_before' => $balanceBefore, 'balance_after' => $balanceAfter, 'amount' => $amount];
+        'cash_transaction_id'=>$cashTransactionId,'description' => $description, 'balance_before' => $balanceBefore, 'balance_after' => $balanceAfter, 'amount' => $amount];
 }
 
 /** Build the balanced universal-transfer lines and enforce funds only for asset sources. */

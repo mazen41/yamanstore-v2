@@ -269,11 +269,13 @@ include '../../includes/header.php';
                                 <?php endif; ?>
 
                                 <?php if ($can_delete && empty($item['closed_at'])): ?>
-                                    <a href="delete.php?id=<?php echo $item['id']; ?>"
-                                       class="text-red-600 hover:text-red-800 transition-colors"
-                                       onclick="return confirm('هل أنت متأكد من رغبتك في حذف هذه البطاقة؟ لا يمكن التراجع عن هذا الإجراء.');">
+                                    <form method="POST" action="delete.php" class="inline" onsubmit="return confirm('سيُعكس قيد شراء البطاقة أولاً. لا يمكن حذف بطاقة لها رصيد متبقٍ أو سجل استخدام. هل تريد المتابعة؟');">
+                                        <?php echo yaman_csrf_field(); ?>
+                                        <input type="hidden" name="id" value="<?php echo (int)$item['id']; ?>">
+                                        <button type="submit" class="text-red-600 hover:text-red-800 transition-colors">
                                         <i class="fas fa-trash-alt"></i> حذف
-                                    </a>
+                                        </button>
+                                    </form>
                                 <?php endif; ?>
                             </td>
                         </tr>

@@ -17,7 +17,11 @@ error_reporting(E_ALL);
 session_start();
 require_once '../../../config/database.php';
 require_once '../../../includes/accounting_setup.php';
+require_once '../../../includes/csrf.php';
+require_once '../../../includes/accounting_functions.php';
+require_once '../../../includes/account_helpers.php';
 yaman_setup_gate_response($db, true);
+yaman_csrf_require_post();
 if (!isset($_SESSION['user_id'])) {
     http_response_code(401); // Unauthorized
     echo json_encode(['success' => false, 'message' => 'غير مصرح لك بالقيام بهذا الإجراء']);
@@ -58,7 +62,8 @@ try {
             payment_source_type, 
             payment_source_id,
             basket_code,
-            basket_name
+            basket_name,
+            id
         FROM purchase_baskets 
         WHERE id = :basket_id 
         FOR UPDATE
@@ -74,6 +79,35 @@ try {
         exit();
     }
 
+    $linkedOrders=$db->prepare('SELECT id,order_number FROM customer_orders WHERE basket_id=? LIMIT 1 FOR UPDATE');
+    $linkedOrders->execute([$basket_id]);
+    if($linkedOrders->fetch(PDO::FETCH_ASSOC))throw new DomainException('لا يمكن حذف السلة لأنها مرتبطة بطلب عميل. افصل الطلب أو عالجه أولاً.');
+
+    // Preserve the original entry and add an exact reversal. Refuse if any later
+    // journal entry already references the basket entry.
+    $basketEntries=$db->prepare("SELECT id FROM journal_entries WHERE source_module='baskets' AND source_id=? ORDER BY id FOR UPDATE");
+    $basketEntries->execute([(int)$basket_id]);
+    $entryIds=array_map('intval',$basketEntries->fetchAll(PDO::FETCH_COLUMN));
+    $recognizedDeferred=0.0;
+    $bankLedgerIncrease=0.0;
+    $deferredAccountId=(int)$db->query("SELECT id FROM accounts WHERE code='2400' AND type='liability' ORDER BY id LIMIT 1")->fetchColumn();
+    $bankChartId=null;
+    if($basket['payment_source_type']==='bank_account' && $basket['payment_source_id'])$bankChartId=resolveBankChartAccountId($db,(int)$basket['payment_source_id']);
+    foreach($entryIds as $entryId){
+        $dependent=$db->prepare('SELECT id,source_module FROM journal_entries WHERE source_id=? AND id<>? LIMIT 1 FOR UPDATE');
+        $dependent->execute([$entryId,$entryId]);
+        if($dependent->fetch(PDO::FETCH_ASSOC))throw new DomainException('لا يمكن حذف السلة لوجود قيد لاحق يعتمد على قيدها المحاسبي.');
+        $lineStmt=$db->prepare('SELECT account_id,type,amount FROM journal_entry_items WHERE entry_id=? ORDER BY id');
+        $lineStmt->execute([$entryId]);$reversal=[];$lines=$lineStmt->fetchAll(PDO::FETCH_ASSOC);
+        if(!$lines)throw new DomainException('قيد السلة فارغ؛ لا يمكن عكسه بأمان.');
+        foreach($lines as $line){
+            $reversal[]=['account_id'=>(int)$line['account_id'],'type'=>$line['type']==='debit'?'credit':'debit','amount'=>(float)$line['amount']];
+            if($deferredAccountId>0 && (int)$line['account_id']===$deferredAccountId && $line['type']==='debit')$recognizedDeferred+=(float)$line['amount'];
+            if($bankChartId!==null && (int)$line['account_id']===$bankChartId)$bankLedgerIncrease+=($line['type']==='credit'?(float)$line['amount']:-(float)$line['amount']);
+        }
+        create_journal_entry($db,date('Y-m-d'),'عكس إثبات مشتريات السلة ' . (string)($basket['basket_code']?:('#'.$basket_id)),$reversal,'baskets_reversal',$entryId,(int)$user_id);
+    }
+
     // Step 2: Reverse financial transactions if a payment source exists.
     if ($basket['payment_source_type'] && $basket['payment_source_id']) {
         // Determine the exact amount that was deducted.
@@ -81,15 +115,22 @@ try {
             ? (float) $basket['final_price_override']
             : (float) $basket['final_amount'];
 
+        if($amount_to_revert>0 && !$entryIds)throw new DomainException('لا يوجد قيد محاسبي للسلة لعكسه؛ تعذر الحذف بأمان.');
+
         if ($amount_to_revert > 0) {
             // ** LOGIC FOR PURCHASE CARD REVERSAL **
             if ($basket['payment_source_type'] === 'purchase_card') {
-                $card_stmt = $db->prepare("SELECT balance, purchase_amount FROM purchase_cards WHERE id = :card_id FOR UPDATE");
+                $card_stmt = $db->prepare("SELECT id,balance,purchase_amount,deferred_discount_initial,deferred_discount_remaining FROM purchase_cards WHERE id = :card_id FOR UPDATE");
                 $card_stmt->bindParam(':card_id', $basket['payment_source_id'], PDO::PARAM_INT);
                 $card_stmt->execute();
                 $card = $card_stmt->fetch(PDO::FETCH_ASSOC);
 
                 if ($card) {
+                    $laterBasket=$db->prepare("SELECT id FROM purchase_baskets WHERE payment_source_type='purchase_card' AND payment_source_id=? AND id>? LIMIT 1 FOR UPDATE");
+                    $laterBasket->execute([(int)$basket['payment_source_id'],(int)$basket_id]);
+                    $laterMovement=$db->prepare("SELECT id FROM purchase_card_transactions WHERE purchase_card_id=? AND reference_type='basket' AND reference_id>? LIMIT 1 FOR UPDATE");
+                    $laterMovement->execute([(int)$basket['payment_source_id'],(int)$basket_id]);
+                    if($laterBasket->fetchColumn() || $laterMovement->fetchColumn())throw new DomainException('لا يمكن حذف السلة لأن بطاقة الشراء استُخدمت بعدها في عمليات أخرى.');
                     // Calculate the new values: restore balance, decrease purchase amount.
                     $new_balance = $card['balance'] + $amount_to_revert;
                     $new_purchase_amount = $card['purchase_amount'] - $amount_to_revert;
@@ -97,27 +138,37 @@ try {
                     // Update the purchase card.
                     $update_card = $db->prepare("
                         UPDATE purchase_cards 
-                        SET balance = :new_balance, purchase_amount = :new_purchase_amount 
+                        SET balance = :new_balance, purchase_amount = :new_purchase_amount,
+                            deferred_discount_remaining = LEAST(deferred_discount_initial, deferred_discount_remaining + :deferred_restore)
                         WHERE id = :card_id
                     ");
                     $update_card->execute([
                         ':new_balance' => $new_balance,
                         ':new_purchase_amount' => ($new_purchase_amount < 0) ? 0 : $new_purchase_amount, // Prevent negative values
+                        ':deferred_restore' => round($recognizedDeferred,2),
                         ':card_id' => $basket['payment_source_id']
                     ]);
+                    $db->prepare("INSERT INTO purchase_card_transactions (purchase_card_id,transaction_type,amount,balance_before,balance_after,reference_type,reference_id,description,created_by) VALUES (?,'refund',?,?,?,?,?,?,?)")
+                        ->execute([(int)$basket['payment_source_id'],$amount_to_revert,(float)$card['balance'],$new_balance,'basket_delete',(int)$basket_id,'عكس شراء سلة محذوفة ' . (string)($basket['basket_code']?:('#'.$basket_id)),(int)$user_id]);
                 }
             } 
             // ** LOGIC FOR BANK ACCOUNT REVERSAL **
             elseif ($basket['payment_source_type'] === 'bank_account') {
-                $update_bank = $db->prepare("
-                    UPDATE bank_accounts 
-                    SET current_balance = current_balance + :amount 
-                    WHERE id = :account_id
-                ");
-                $update_bank->execute([
-                    ':amount' => $amount_to_revert,
-                    ':account_id' => $basket['payment_source_id']
-                ]);
+                $bankColumn=bankChartLinkColumn($db);
+                if($bankColumn!==null){
+                    $bankStmt=$db->prepare("SELECT id,currency,current_balance FROM bank_accounts WHERE id=? AND is_active=1 FOR UPDATE");
+                    $bankStmt->execute([(int)$basket['payment_source_id']]);$bank=$bankStmt->fetch(PDO::FETCH_ASSOC);
+                    if($bank){
+                        $chartId=resolveBankChartAccountId($db,(int)$bank['id']);
+                        $ledger=getChartAccountBalance($db,$chartId,'asset');
+                        $native=yamanBaseToCurrency($db,$ledger,(string)($bank['currency']?:'YER'));
+                        $nativeIncrease=yamanBaseToCurrency($db,round($bankLedgerIncrease,2),(string)($bank['currency']?:'YER'));
+                        if(abs(((float)$bank['current_balance']+$nativeIncrease)-$native)>0.02)throw new DomainException('تعذر حذف السلة لأن رصيد البنك المسجل لا يطابق القيد المحاسبي. راجع تسوية البنك أولاً.');
+                        $db->prepare('UPDATE bank_accounts SET current_balance=?,updated_at=NOW() WHERE id=?')->execute([$native,(int)$bank['id']]);
+                        if($nativeIncrease>0.0005)$db->prepare("INSERT INTO bank_account_transactions (account_id,transaction_type,amount,balance_before,balance_after,description,created_by) VALUES (?,'deposit',?,?,?,?,?)")
+                            ->execute([(int)$bank['id'],$nativeIncrease,(float)$bank['current_balance'],$native,'عكس حذف سلة ' . (string)($basket['basket_code']?:('#'.$basket_id)),(int)$user_id]);
+                    }
+                }
             }
         }
     }
@@ -132,6 +183,10 @@ try {
     $stmt_tracking->bindParam(':basket_id', $basket_id, PDO::PARAM_INT);
     $stmt_tracking->execute();
 
+    $activityExists=$db->prepare("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='basket_activity_log'");
+    $activityExists->execute();
+    if((int)$activityExists->fetchColumn()>0){$db->prepare('DELETE FROM basket_activity_log WHERE basket_id=?')->execute([(int)$basket_id]);}
+
     // Step 5: Finally, delete the basket itself from the 'purchase_baskets' table.
     $stmt_basket = $db->prepare("DELETE FROM purchase_baskets WHERE id = :basket_id");
     $stmt_basket->bindParam(':basket_id', $basket_id, PDO::PARAM_INT);
@@ -142,12 +197,12 @@ try {
     
     echo json_encode(['success' => true, 'message' => 'تم حذف السلة وكل البيانات المرتبطة بها بنجاح.']);
 
-} catch (PDOException $e) {
+} catch (Throwable $e) {
     // If any database error occurs, rollback all changes.
-    $db->rollBack();
-    http_response_code(500); // Internal Server Error
+    if ($db->inTransaction()) $db->rollBack();
+    http_response_code($e instanceof DomainException ? 409 : 500);
     // For production, log the detailed error instead of sending it to the client.
-    error_log("Basket Deletion Failed: " . $e->getMessage());
-    echo json_encode(['success' => false, 'message' => 'حدث خطأ أثناء حذف السلة.']);
+    if(!$e instanceof DomainException)error_log("Basket Deletion Failed: " . $e->getMessage());
+    echo json_encode(['success' => false, 'message' => $e instanceof DomainException ? $e->getMessage() : 'حدث خطأ أثناء حذف السلة. لم يتم تغيير أي بيانات.'],JSON_UNESCAPED_UNICODE);
 }
 ?>

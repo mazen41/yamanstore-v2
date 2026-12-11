@@ -74,9 +74,9 @@ class CashAccountingFakeStatement extends PDOStatement
             $this->db->journalEntries[]=['entry_date'=>$date,'description'=>$description,'source_module'=>$source,'source_id'=>$sourceId,'created_by'=>$userId,'transaction_number'=>$number,'lines'=>[]];
             $this->db->setLastInsertId(count($this->db->journalEntries)); return true;
         }
-        if (str_contains($q,'insert into cash_transactions')) { $this->db->cashTransactions[]=$params; return true; }
+        if (str_contains($q,'insert into cash_transactions')) { $this->db->cashTransactions[]=$params; $this->db->setLastInsertId(count($this->db->cashTransactions)); return true; }
         if (str_contains($q,'select id, current_balance from bank_accounts')) { $this->rows=[]; return true; }
-        if (str_contains($q,'update journal_entries set source_id')) { $this->value=true; return true; }
+        if (str_contains($q,'update journal_entries set source_id')) { [$sourceId,$entryId]=$params; if(isset($this->db->journalEntries[(int)$entryId-1]))$this->db->journalEntries[(int)$entryId-1]['source_id']=(int)$sourceId; $this->value=true; return true; }
         return true;
     }
     public function fetchColumn(int $column=0): mixed { return $this->value; }
@@ -105,6 +105,7 @@ $depositLines=$db->journalLines[0]??[];
 cash_test_assert($deposit['balance_before']===100.00 && $deposit['balance_after']===125.55,'Deposit changes cash balance by exact amount.');
 cash_test_assert($deposit['entry_id']===1 && $db->journalEntries[0]['created_by']===7,'Deposit records actor and entry identity.');
 cash_test_assert($db->journalEntries[0]['source_module']==='cash_deposit','Deposit uses cash_deposit source label.');
+cash_test_assert($deposit['cash_transaction_id']===1 && $db->journalEntries[0]['source_id']===1 && $db->cashTransactions[0][1]==='in','Deposit links its journal entry to the cash movement row.');
 cash_test_assert($depositLines[0]['account_id']===1 && $depositLines[0]['type']==='debit' && $depositLines[1]['account_id']===2 && $depositLines[1]['type']==='credit','Deposit debits cash 1000 and credits selected counter account.');
 
 $db->beginTransaction();
@@ -113,6 +114,7 @@ $db->commit();
 $withdrawLines=$db->journalLines[1]??[];
 cash_test_assert($withdraw['balance_before']===125.55 && $withdraw['balance_after']===115.30,'Withdrawal changes cash balance by exact amount.');
 cash_test_assert($db->journalEntries[1]['source_module']==='cash_withdraw' && $db->journalEntries[1]['created_by']===8,'Withdrawal source and actor are recorded.');
+cash_test_assert($withdraw['cash_transaction_id']===2 && $db->journalEntries[1]['source_id']===2 && $db->cashTransactions[1][1]==='out','Withdrawal links its journal entry to the cash movement row.');
 cash_test_assert($withdrawLines[0]['account_id']===1 && $withdrawLines[0]['type']==='credit' && $withdrawLines[1]['account_id']===3 && $withdrawLines[1]['type']==='debit','Withdrawal credits cash 1000 and debits selected counter account.');
 
 $before=$db->cashBalance(); $db->beginTransaction();

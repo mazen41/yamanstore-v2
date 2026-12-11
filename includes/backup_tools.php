@@ -21,23 +21,39 @@ function yaman_backup_directory(): string
 
 function yaman_mysql_client(string $name): string
 {
+    if (!in_array($name, ['mysql', 'mysqldump'], true)) {
+        throw new InvalidArgumentException('أداة MySQL المطلوبة غير صالحة.');
+    }
+    $executable = strtoupper(substr(PHP_OS, 0, 3)) === 'WIN' ? $name . '.exe' : $name;
     $candidates = [];
     if (strtoupper(substr(PHP_OS, 0, 3)) === 'WIN') {
-        $xamppClient = 'C:\\xampp\\mysql\\bin\\' . $name . '.exe';
-        if (is_file($xamppClient) && is_executable($xamppClient)) return $xamppClient;
+        $candidates[] = 'C:\\xampp\\mysql\\bin\\' . $executable;
+    } else {
+        $candidates = array_merge($candidates, [
+            '/usr/bin/' . $executable,
+            '/usr/local/bin/' . $executable,
+            '/opt/lampp/bin/' . $executable,
+            '/opt/homebrew/bin/' . $executable,
+        ]);
     }
-    if (function_exists('shell_exec')) {
-        $whichCommand = strtoupper(substr(PHP_OS, 0, 3)) === 'WIN' ? 'where ' : 'command -v ';
-        $which = trim((string)shell_exec($whichCommand . escapeshellarg($name)));
-        if ($which !== '') $candidates[] = strtok($which, "\r\n");
+    $pathValue = getenv('PATH');
+    if (is_string($pathValue) && $pathValue !== '') {
+        foreach (explode(PATH_SEPARATOR, $pathValue) as $directory) {
+            if ($directory !== '') $candidates[] = rtrim($directory, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $executable;
+        }
     }
-    foreach ($candidates as $path) if (is_file($path) && is_executable($path)) return $path;
+    foreach (array_unique($candidates) as $path) {
+        if (is_file($path) && (strtoupper(substr(PHP_OS, 0, 3)) === 'WIN' || is_executable($path))) return $path;
+    }
     throw new RuntimeException('لم يتم العثور على أداة MySQL المطلوبة (' . $name . ').');
 }
 
 function yaman_mysql_environment(): array
 {
-    return ['MYSQL_PWD' => (string)DB_PASS];
+    $environment = getenv();
+    if (!is_array($environment)) $environment = [];
+    $environment['MYSQL_PWD'] = (string)DB_PASS;
+    return $environment;
 }
 
 function yaman_create_database_backup(string $prefix = 'yaman_backup'): string

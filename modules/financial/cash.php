@@ -57,6 +57,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $errorMessage === '') {
         $postedToken = is_string($_POST['csrf_token'] ?? null) ? $_POST['csrf_token'] : '';
         if (!hash_equals($csrfToken, $postedToken)) throw new RuntimeException('انتهت صلاحية الصفحة. حدّث الصفحة وحاول مرة أخرى.');
         $action = is_string($_POST['action'] ?? null) ? $_POST['action'] : '';
+        if ($action === 'delete_cash_deposit') {
+            $entryId=filter_var($_POST['entry_id']??null,FILTER_VALIDATE_INT);
+            if(!$entryId || $entryId<1)throw new InvalidArgumentException('حركة الصندوق غير صالحة.');
+            $db->beginTransaction();
+            $lock=$db->prepare("SELECT id,source_module,source_id FROM journal_entries WHERE id=? FOR UPDATE");
+            $lock->execute([(int)$entryId]);$entry=$lock->fetch(PDO::FETCH_ASSOC);
+            if(!$entry || $entry['source_module']!=='cash_deposit' || (int)$entry['source_id']<1)throw new DomainException('لا يمكن حذف هذه الحركة؛ لم يتم العثور على إيداع نقدي مطابق.');
+            $linesStmt=$db->prepare('SELECT account_id,type,amount FROM journal_entry_items WHERE entry_id=? ORDER BY id FOR UPDATE');
+            $linesStmt->execute([(int)$entryId]);$lines=$linesStmt->fetchAll(PDO::FETCH_ASSOC);
+            $deposit=0.0;$debits=0.0;$credits=0.0;
+            foreach($lines as $line){if($line['type']==='debit')$debits+=(float)$line['amount'];else $credits+=(float)$line['amount'];if((int)$line['account_id']===$cashAccountId && $line['type']==='debit')$deposit+=(float)$line['amount'];}
+            if($deposit<=0 || count($lines)<2 || abs($debits-$credits)>0.009 || abs($deposit-$debits)>0.009)throw new DomainException('قيد الإيداع غير مكتمل أو غير متوازن؛ لم يتم حذف أي بيانات.');
+            $tx=$db->prepare("SELECT id,amount,type FROM cash_transactions WHERE id=? FOR UPDATE");$tx->execute([(int)$entry['source_id']]);$cashTx=$tx->fetch(PDO::FETCH_ASSOC);
+            if(!$cashTx || $cashTx['type']!=='in' || abs((float)$cashTx['amount']-$deposit)>0.009)throw new DomainException('لا يوجد سجل حركة صندوق مطابق لهذا الإيداع.');
+            $refs=$db->prepare('SELECT id,source_module FROM journal_entries WHERE source_id IN (?,?) AND id<>? LIMIT 1 FOR UPDATE');$refs->execute([(int)$entryId,(int)$cashTx['id'],(int)$entryId]);
+            if($refs->fetch(PDO::FETCH_ASSOC))throw new DomainException('لا يمكن حذف الإيداع لوجود قيد لاحق يعتمد عليه.');
+            $spent=$db->prepare("SELECT COUNT(*) FROM journal_entry_items WHERE account_id=? AND type='credit' AND entry_id>?");
+            $spent->execute([$cashAccountId,(int)$entryId]);
+            if((int)$spent->fetchColumn()>0)throw new DomainException('لا يمكن حذف الإيداع لأن رصيد الصندوق استُخدم في حركة لاحقة.');
+            $currentBalance=round(getChartAccountBalance($db,$cashAccountId,'asset'),2);
+            if($currentBalance+0.009<$deposit || $currentBalance-$deposit < -0.009)throw new DomainException('لا يمكن حذف الإيداع لأن المبلغ لم يعد متاحاً في الصندوق.');
+            $db->prepare('DELETE FROM journal_entry_items WHERE entry_id=?')->execute([(int)$entryId]);
+            $delete=$db->prepare("DELETE FROM journal_entries WHERE id=? AND source_module='cash_deposit' AND source_id=?");$delete->execute([(int)$entryId,(int)$entry['source_id']]);
+            if($delete->rowCount()!==1)throw new RuntimeException('تغير قيد الإيداع أثناء الحذف.');
+            $deleteTx=$db->prepare('DELETE FROM cash_transactions WHERE id=?');$deleteTx->execute([(int)$cashTx['id']]);
+            if($deleteTx->rowCount()!==1)throw new RuntimeException('تغير سجل حركة الصندوق أثناء الحذف.');
+            $unbalanced=$db->query("SELECT je.id FROM journal_entries je LEFT JOIN journal_entry_items jei ON jei.entry_id=je.id GROUP BY je.id HAVING ABS(COALESCE(SUM(CASE WHEN jei.type='debit' THEN jei.amount ELSE 0 END),0)-COALESCE(SUM(CASE WHEN jei.type='credit' THEN jei.amount ELSE 0 END),0))>0.01 LIMIT 1")->fetchColumn();
+            if($unbalanced)throw new RuntimeException('القيد المتبقي رقم '.(int)$unbalanced.' غير متوازن.');
+            $db->commit();
+            $_SESSION['cash_movement_success']='تم حذف إيداع الصندوق وسجل حركته معاً.';
+            header('Location: cash.php');exit();
+        }
         if ($action === 'cash_customer_refund') {
             $formToken = is_string($_POST['form_token'] ?? null) ? $_POST['form_token'] : '';
             if (!crConsumeFormToken($_SESSION, $formToken, 'cash_customer_refund_token')) {
@@ -90,6 +122,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $errorMessage === '') {
         exit();
     } catch (Throwable $e) {
         if ($db->inTransaction()) $db->rollBack();
+        if (($_POST['action'] ?? '') === 'delete_cash_deposit') {
+            $_SESSION['cash_movement_error'] = $e instanceof DomainException || $e instanceof InvalidArgumentException ? $e->getMessage() : 'تعذر حذف حركة الصندوق. لم يتم تغيير أي بيانات.';
+            if (!$e instanceof DomainException && !$e instanceof InvalidArgumentException) error_log('Cash deposit deletion failed: ' . $e->getMessage());
+            header('Location: cash.php'); exit();
+        }
         $errorMessage = $e->getMessage();
     }
 }
@@ -97,6 +134,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $errorMessage === '') {
 if (isset($_SESSION['cash_movement_success'])) {
     $successMessage = (string)$_SESSION['cash_movement_success'];
     unset($_SESSION['cash_movement_success']);
+}
+if (isset($_SESSION['cash_movement_error'])) {
+    $errorMessage = (string)$_SESSION['cash_movement_error'];
+    unset($_SESSION['cash_movement_error']);
 }
 
 if ($cashAccount && $errorMessage === '') {
@@ -138,7 +179,7 @@ include '../../includes/header.php';
         <div class="border-b border-gray-200 bg-gray-50 px-5 py-4"><h2 class="font-bold text-gray-800">آخر حركات الصندوق</h2></div>
         <div class="divide-y divide-gray-100">
           <?php
-          $movementStmt = $db->prepare("SELECT je.id, je.entry_date, je.description, je.source_module, je.created_at, je.created_by, u.full_name AS user_name, MAX(CASE WHEN jei.type='debit' AND jei.account_id=? THEN jei.amount ELSE 0 END) AS debit_cash, MAX(CASE WHEN jei.type='credit' AND jei.account_id=? THEN jei.amount ELSE 0 END) AS credit_cash FROM journal_entries je JOIN journal_entry_items jei ON jei.entry_id=je.id LEFT JOIN users u ON u.id=je.created_by WHERE je.source_module IN ('cash_deposit','cash_withdraw','cash_customer_refund') GROUP BY je.id, je.entry_date, je.description, je.source_module, je.created_at, je.created_by, u.full_name ORDER BY je.id DESC LIMIT 25");
+          $movementStmt = $db->prepare("SELECT je.id, je.entry_date, je.description, je.source_module, je.source_id, je.created_at, je.created_by, u.full_name AS user_name, ct.id AS cash_transaction_id, ct.amount AS cash_transaction_amount, ct.type AS cash_transaction_type, MAX(CASE WHEN jei.type='debit' AND jei.account_id=? THEN jei.amount ELSE 0 END) AS debit_cash, MAX(CASE WHEN jei.type='credit' AND jei.account_id=? THEN jei.amount ELSE 0 END) AS credit_cash FROM journal_entries je JOIN journal_entry_items jei ON jei.entry_id=je.id LEFT JOIN users u ON u.id=je.created_by LEFT JOIN cash_transactions ct ON ct.id=je.source_id AND je.source_module='cash_deposit' WHERE je.source_module IN ('cash_deposit','cash_withdraw','cash_customer_refund') GROUP BY je.id, je.entry_date, je.description, je.source_module, je.source_id, je.created_at, je.created_by, u.full_name, ct.id, ct.amount, ct.type ORDER BY je.id DESC LIMIT 25");
           $movementStmt->execute([$cashAccountId, $cashAccountId]);
           $movementRows = $movementStmt->fetchAll(PDO::FETCH_ASSOC);
           ?>
@@ -146,7 +187,11 @@ include '../../includes/header.php';
           <?php foreach ($movementRows as $movement): $isDeposit = $movement['source_module'] === 'cash_deposit'; $displayAmount = $isDeposit ? (float)$movement['debit_cash'] : (float)$movement['credit_cash']; ?>
             <div class="flex flex-wrap items-center justify-between gap-3 p-4">
               <div><div class="font-semibold text-gray-800"><?= htmlspecialchars($movement['description'], ENT_QUOTES, 'UTF-8') ?></div><div class="mt-1 text-xs text-gray-500">قيد #<?= (int)$movement['id'] ?> · <?= htmlspecialchars($movement['entry_date'], ENT_QUOTES, 'UTF-8') ?> · <?= htmlspecialchars($movement['user_name'] ?: ('مستخدم #' . (int)$movement['created_by']), ENT_QUOTES, 'UTF-8') ?></div></div>
-              <span class="font-bold <?= $isDeposit ? 'text-emerald-700' : 'text-rose-700' ?>" dir="ltr"><?= $isDeposit ? '+' : '−' ?><?= number_format($displayAmount, 2, '.', ',') ?> ر.ي</span>
+              <div class="flex items-center gap-3"><span class="font-bold <?= $isDeposit ? 'text-emerald-700' : 'text-rose-700' ?>" dir="ltr"><?= $isDeposit ? '+' : '−' ?><?= number_format($displayAmount, 2, '.', ',') ?> ر.ي</span>
+                <?php if ($isDeposit && $canEdit && (int)($movement['cash_transaction_id']??0)>0 && $movement['cash_transaction_type']==='in' && abs((float)$movement['cash_transaction_amount']-$displayAmount)<0.009): ?>
+                <form method="POST" onsubmit="return confirm('سيتم حذف سجل الإيداع وقيده معاً. لن يمكن ذلك إذا استُخدم المبلغ لاحقاً. هل تريد المتابعة؟');"><input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken,ENT_QUOTES,'UTF-8') ?>"><input type="hidden" name="action" value="delete_cash_deposit"><input type="hidden" name="entry_id" value="<?= (int)$movement['id'] ?>"><button type="submit" class="rounded border border-red-200 px-3 py-1 text-sm font-semibold text-red-700 hover:bg-red-50">حذف الإيداع</button></form>
+                <?php endif; ?>
+              </div>
             </div>
           <?php endforeach; ?>
         </div>

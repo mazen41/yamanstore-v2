@@ -31,6 +31,8 @@ if (!isset($_SESSION['user_id'])) {
 // --- 2. DATABASE & CONFIGURATION ---
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
+$csrfToken=yaman_csrf_token();
 
 $user_id = $_SESSION['user_id'] ?? 0;
 if (!hasPermission($user_id, 'baskets', 'view')) {
@@ -775,7 +777,8 @@ include '../../includes/header.php';
                             method: 'POST',
                             headers: {
                                 'Content-Type': 'application/json',
-                                'Accept': 'application/json'
+                                'Accept': 'application/json',
+                                'X-CSRF-Token': <?= json_encode($csrfToken) ?>
                             },
                             body: JSON.stringify({
                                 basket_id: basketId
