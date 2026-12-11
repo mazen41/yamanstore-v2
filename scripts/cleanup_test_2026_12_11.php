@@ -111,7 +111,8 @@ try {
     $after=cleanup_natural_balances($db,$codes,$targetIds);
 
     if(count($existing)!==0 && count($existing)!==3)throw new RuntimeException('Only some reviewed journal headers remain; refusing partial cleanup.');
-    if((count($existing)===3)!==$cashExists)throw new RuntimeException('The reviewed cash deposit and its journal entry are not both present or both absent.');
+    if(!$existing && $cashExists)throw new RuntimeException('cash_transactions #9 remains without its reviewed journal entries; refusing partial cleanup.');
+    if($existing && !$cashExists)echo "WARNING: cash_transactions #9 is already absent; only the three exact journal entries can be removed. No other cash transaction will be touched.\n";
 
     if (!$existing && !$cashExists) {
         echo "Cleanup is already complete; no rows need deletion.\n";
@@ -125,14 +126,17 @@ try {
             $delete=$db->prepare("DELETE FROM journal_entries WHERE id IN (9,10,11) AND source_module <> 'year_close'");
             $delete->execute();
             if ($delete->rowCount() !== count($existing)) throw new RuntimeException('Journal rows changed during cleanup; transaction will roll back.');
-            if ($cashExists) $db->prepare('DELETE FROM cash_transactions WHERE id=9 AND amount=8820.00 AND type=\'in\'')->execute();
+            if ($cashExists) {
+                $deleteCash=$db->prepare('DELETE FROM cash_transactions WHERE id=9 AND amount=8820.00 AND type=\'in\'');$deleteCash->execute();
+                if($deleteCash->rowCount()!==1)throw new RuntimeException('cash_transactions #9 changed during cleanup; rolling back.');
+            }
             $unbalanced=$db->query("SELECT je.id FROM journal_entries je LEFT JOIN journal_entry_items jei ON jei.entry_id=je.id GROUP BY je.id HAVING ABS(COALESCE(SUM(CASE WHEN jei.type='debit' THEN jei.amount ELSE 0 END),0)-COALESCE(SUM(CASE WHEN jei.type='credit' THEN jei.amount ELSE 0 END),0))>0.01 LIMIT 1")->fetchColumn();
             if ($unbalanced) throw new RuntimeException('Remaining journal #' . (int)$unbalanced . ' is unbalanced.');
             $after=cleanup_natural_balances($db,$codes);
             $db->commit();
             echo "Cleanup committed.\n";
         } else {
-            echo 'Planned deletions: journal_entry_items for entries [' . implode(',',$existing) . '], those journal headers, and cash_transactions #9 when present.\n';
+            echo 'Planned deletions: journal_entry_items for entries [' . implode(',',$existing) . '], those journal headers, and cash_transactions #9 ' . ($cashExists?'(present, exact row)':'(already absent; no cash row deletion)') . ".\n";
             $db->rollBack();
             echo "Dry run rolled back; no records changed.\n";
         }
