@@ -69,12 +69,11 @@ function repair_balances(PDO $db, ?int $omitEntryId = null): array
 
 function repair_account_balances(PDO $db, ?int $omitEntryId = null): array
 {
+    $lineFilter = $omitEntryId !== null ? ' AND jei.entry_id <> ' . (int)$omitEntryId : '';
     $sql = "SELECT a.id,a.code,a.name,a.type,
         ROUND(COALESCE(SUM(CASE WHEN jei.type='debit' THEN jei.amount ELSE -jei.amount END),0),2) debit_natural
-        FROM accounts a LEFT JOIN journal_entry_items jei ON jei.account_id=a.id
-        LEFT JOIN journal_entries je ON je.id=jei.entry_id";
-    if ($omitEntryId !== null) $sql .= ' AND je.id <> ' . (int)$omitEntryId;
-    $sql .= " WHERE a.code IN ('1100','1300','1400','2400','3000','4000','4200','4900','5000','5300')
+        FROM accounts a LEFT JOIN journal_entry_items jei ON jei.account_id=a.id{$lineFilter}
+        WHERE a.code IN ('1100','1300','1400','2400','3000','4000','4200','4900','5000','5300')
         GROUP BY a.id,a.code,a.name,a.type ORDER BY a.code";
     $rows = $db->query($sql)->fetchAll(PDO::FETCH_ASSOC);
     foreach ($rows as &$row) {
@@ -283,16 +282,6 @@ try {
         $accountsAfter = repair_account_balances($db,$duplicateId);
         $afterByCode = [];
         foreach ($accountsAfter as $row) $afterByCode[(string)$row['code']]=$row;
-        if ($duplicateId === 4) {
-            foreach (repair_lines($db,4) as $line) {
-                $accountId=(int)$line['account_id'];
-                foreach ($afterByCode as &$row) if ((int)$row['id']===$accountId) {
-                    $delta=$line['type']==='debit'?-(float)$line['amount']:(float)$line['amount'];
-                    $row['balance']=round((float)$row['balance']+$delta,2);
-                }
-                unset($row);
-            }
-        }
         if (abs($arCorrection)>0.01 && isset($afterByCode['1100'])) $afterByCode['1100']['balance']=round((float)$afterByCode['1100']['balance']+$arCorrection,2);
         $accountsAfter=array_values($afterByCode);
     }
