@@ -64,9 +64,9 @@ try {
     foreach ($codes as $code) { $accountStmt->execute([$code]); $id=(int)$accountStmt->fetchColumn(); if ($id<1) throw new RuntimeException("Required account {$code} is missing."); $accountIds[$code]=$id; }
     foreach ($expected as $entryId=>$spec) {
         foreach ($spec['lines'] as &$line) {
-            $codeForLine = null;
-            foreach ($accountIds as $code=>$accountId) if ($accountId===$line['account_id']) { $codeForLine=$code; break; }
-            if ($codeForLine === null) throw new RuntimeException("Expected line for unknown account id {$line['account_id']}.");
+            // The reviewed fixture lists account codes, while journal rows store IDs.
+            $codeForLine=(string)$line['account_id'];
+            if (!isset($accountIds[$codeForLine])) throw new RuntimeException("Expected line for unknown account code {$codeForLine}.");
             $line['account_id']=$accountIds[$codeForLine];
         }
         unset($line);
