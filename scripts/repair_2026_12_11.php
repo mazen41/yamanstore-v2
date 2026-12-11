@@ -105,9 +105,10 @@ try {
     $orderStmt = $db->prepare('SELECT * FROM customer_orders WHERE id=1' . $rowLock);
     $orderStmt->execute();
     $order = $orderStmt->fetch(PDO::FETCH_ASSOC);
-    if (!$order || (string)$order['order_number'] !== 'ORD-1') {
-        throw new RuntimeException('Expected customer_orders.id=1 / ORD-1; found a different or missing order.');
+    if (!$order || !in_array((string)$order['order_number'], ['1','ORD-1'], true)) {
+        throw new RuntimeException('Expected customer_orders.id=1 / ORD-1 (stored as either 1 or ORD-1); found a different or missing order.');
     }
+    $displayOrderNumber = str_starts_with((string)$order['order_number'],'ORD-') ? (string)$order['order_number'] : 'ORD-' . (string)$order['order_number'];
 
     $journalStmt = $db->prepare('SELECT id,source_module,source_id,description FROM journal_entries WHERE id IN (2,3,4,5) ORDER BY id' . $rowLock);
     $journalStmt->execute();
@@ -137,8 +138,8 @@ try {
         }
     }
 
-    echo "\nORD-1 before: " . json_encode([
-        'order_number'=>$order['order_number'], 'status'=>$order['status'], 'final_amount'=>$order['final_amount'],
+    echo "\n{$displayOrderNumber} before: " . json_encode([
+        'id'=>(int)$order['id'], 'stored_order_number'=>$order['order_number'], 'status'=>$order['status'], 'final_amount'=>$order['final_amount'],
         'paid_amount'=>$order['paid_amount'], 'automatic_discount_percentage'=>$order['automatic_discount_percentage'] ?? null,
         'automatic_discount_amount'=>$order['automatic_discount_amount'] ?? null, 'discount_amount'=>$order['discount_amount'] ?? null,
         'subtotal_amount'=>$order['subtotal_amount'] ?? null, 'total_amount'=>$order['total_amount'] ?? null,
@@ -244,9 +245,9 @@ try {
         }
         $discountPercentageColumn = $db->query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='customer_orders' AND COLUMN_NAME='discount_percentage'")->fetchColumn();
         if ((int)$discountPercentageColumn > 0) {
-            $db->prepare('UPDATE customer_orders SET automatic_discount_percentage=0, automatic_discount_amount=0, discount_percentage=0, discount_amount=0, final_amount=550000 WHERE id=1 AND order_number=\'ORD-1\'')->execute();
+            $db->prepare('UPDATE customer_orders SET automatic_discount_percentage=0, automatic_discount_amount=0, discount_percentage=0, discount_amount=0, final_amount=550000 WHERE id=? AND order_number=?')->execute([1,(string)$order['order_number']]);
         } else {
-            $db->prepare('UPDATE customer_orders SET automatic_discount_percentage=0, automatic_discount_amount=0, discount_amount=0, final_amount=550000 WHERE id=1 AND order_number=\'ORD-1\'')->execute();
+            $db->prepare('UPDATE customer_orders SET automatic_discount_percentage=0, automatic_discount_amount=0, discount_amount=0, final_amount=550000 WHERE id=? AND order_number=?')->execute([1,(string)$order['order_number']]);
         }
 
         if (abs($arCorrection)>0.01) {
