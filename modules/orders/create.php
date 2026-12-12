@@ -983,9 +983,15 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                     $order_id,     // Source ID
                     $_SESSION['user_id']
                 );
+                $costOrderStmt = $db->prepare('SELECT * FROM customer_orders WHERE id = ? FOR UPDATE');
+                $costOrderStmt->execute([(int)$order_id]);
+                $costOrder = $costOrderStmt->fetch(PDO::FETCH_ASSOC);
+                if (!$costOrder) throw new RuntimeException('تعذر تحميل الطلب لحساب تكلفة البضاعة.');
+                yaman_post_order_cogs($db, $costOrder, (int)$_SESSION['user_id']);
 
             } catch (Exception $acc_e) {
                 error_log("Accounting entry failed for Order ID $order_id: " . $acc_e->getMessage());
+                if (str_contains($acc_e->getMessage(), 'تكلفة البضاعة')) throw new Exception($acc_e->getMessage(), 0, $acc_e);
                 // An order must not be committed without its balanced receivable
                 // entry. The surrounding transaction will roll back the order.
                 throw new Exception('تعذر تسجيل القيد المحاسبي للطلب. راجع ربط الحسابات ثم أعد المحاولة.');

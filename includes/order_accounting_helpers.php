@@ -94,12 +94,20 @@ function yaman_apply_order_status_accounting(PDO $db, array $order, string $newS
     $oldStatus=(string)($order['status']??'');
     $oldCancelled=yaman_order_status_is_cancelled($db,$oldStatus);
     $newCancelled=yaman_order_status_is_cancelled($db,$newStatus);
-    $oldDelivered=yaman_order_status_is_delivered($db,$oldStatus);
-    $newDelivered=yaman_order_status_is_delivered($db,$newStatus);
     $number=(string)($order['order_number']??$orderId);
 
     if (!$oldCancelled && $newCancelled) {
-        yaman_reverse_order_revenue($db,$orderId,date('Y-m-d'),'عكس إيراد إلغاء الطلب #' . $number,$userId);
+        $revenueReversalId=yaman_reverse_order_revenue($db,$orderId,date('Y-m-d'),'عكس إيراد إلغاء الطلب #' . $number,$userId);
+        if ($revenueReversalId) {
+            // Legacy revenue entries may predate COGS. Create the matching cost
+            // entry before reversing both sides in this same transaction.
+            yaman_post_order_cogs($db,$order,$userId);
+            yaman_reverse_active_order_cogs($db,$orderId,date('Y-m-d'),'عكس تكلفة المبيعات لإلغاء الطلب #' . $number,$userId);
+        } else {
+            $activeCogs=$db->prepare("SELECT 1 FROM journal_entries je WHERE je.source_module='orders_cogs' AND je.source_id=? AND NOT EXISTS (SELECT 1 FROM journal_entries r WHERE r.source_module='orders_cogs_reversal' AND r.source_id=je.id AND NOT EXISTS (SELECT 1 FROM journal_entries rr WHERE rr.source_module='orders_cogs_reversal_reversal' AND rr.source_id=r.id)) LIMIT 1 FOR UPDATE");
+            $activeCogs->execute([$orderId]);
+            if ($activeCogs->fetchColumn()) throw new RuntimeException('تعذر إلغاء الطلب: قيد تكلفة المبيعات غير مرتبط بقيد إيراد نشط. راجع القيود قبل المتابعة.');
+        }
         $paid=max(0.0,(float)($order['paid_amount']??0));
         if ($paid>0.009) {
             $ar=(int)(get_accounting_setting($db,'default_accounts_receivable_id')?:0);
@@ -121,21 +129,17 @@ function yaman_apply_order_status_accounting(PDO $db, array $order, string $newS
         $cancel->execute([$orderId]);
         $cancelId=(int)$cancel->fetchColumn();
         if ($cancelId) yaman_reverse_entry($db,$cancelId,'order_cancel_reversal_reversal',$cancelId,'إعادة دفعة العميل بعد إلغاء إلغاء الطلب #' . $number,$userId);
-        yaman_restore_order_revenue($db,$orderId,'إعادة إثبات إيراد الطلب #' . $number,$userId);
+        $restoredRevenue=yaman_restore_order_revenue($db,$orderId,'إعادة إثبات إيراد الطلب #' . $number,$userId);
+        if ($restoredRevenue) yaman_post_order_cogs($db,$order,$userId);
         $db->prepare("UPDATE customer_invoices SET status='issued',updated_at=NOW() WHERE order_id=?")->execute([$orderId]);
-    }
-
-    if ($newDelivered && !$oldDelivered) {
-        yaman_post_order_cogs($db,$order,$userId);
-    } elseif ($oldDelivered && !$newDelivered) {
-        yaman_reverse_active_order_cogs($db,$orderId,date('Y-m-d'),'عكس تكلفة المبيعات عند إعادة الطلب #' . $number,$userId);
     }
 }
 
 function yaman_reverse_active_order_cogs(PDO $db, int $orderId, string $entryDate, string $description, int $userId): ?int
 {
     $stmt = $db->prepare("SELECT je.id FROM journal_entries je WHERE je.source_module='orders_cogs' AND je.source_id=?
-        AND NOT EXISTS (SELECT 1 FROM journal_entries r WHERE r.source_module='orders_cogs_reversal' AND r.source_id=je.id)
+        AND NOT EXISTS (SELECT 1 FROM journal_entries r WHERE r.source_module='orders_cogs_reversal' AND r.source_id=je.id
+            AND NOT EXISTS (SELECT 1 FROM journal_entries rr WHERE rr.source_module='orders_cogs_reversal_reversal' AND rr.source_id=r.id))
         ORDER BY je.id DESC LIMIT 1 FOR UPDATE");
     $stmt->execute([$orderId]);
     $entryId = (int)$stmt->fetchColumn();
@@ -151,46 +155,82 @@ function yaman_reverse_active_order_cogs(PDO $db, int $orderId, string $entryDat
 function yaman_post_order_cogs(PDO $db, array $order, int $userId): ?int
 {
     $orderId = (int)$order['id'];
-    $basketId = (int)($order['basket_id'] ?? 0);
-    if ($basketId < 1) return null;
-    $already = $db->prepare("SELECT 1 FROM journal_entries je WHERE je.source_module='orders_cogs' AND je.source_id=?
-        AND NOT EXISTS (SELECT 1 FROM journal_entries r WHERE r.source_module='orders_cogs_reversal' AND r.source_id=je.id) LIMIT 1 FOR UPDATE");
-    $already->execute([$orderId]);
-    if ($already->fetchColumn()) return null;
+    if ($orderId < 1) throw new InvalidArgumentException('معرف الطلب غير صالح لحساب تكلفة المبيعات.');
 
-    $basket = $db->prepare('SELECT COALESCE(final_amount,0) FROM purchase_baskets WHERE id=? FOR UPDATE');
-    $basket->execute([$basketId]);
-    $basketCost = (float)$basket->fetchColumn();
-    $pieceStmt = $db->prepare('SELECT COALESCE(SUM(quantity),0) FROM purchase_basket_items WHERE basket_id=?');
-    $pieceStmt->execute([$basketId]);
-    $basketPieces = (int)$pieceStmt->fetchColumn();
-    if ($basketPieces < 1) {
-        $pieceStmt = $db->prepare('SELECT COALESCE(SUM(quantity),0) FROM basket_items WHERE basket_id=?');
-        $pieceStmt->execute([$basketId]);
-        $basketPieces = (int)$pieceStmt->fetchColumn();
+    $orderLock=$db->prepare('SELECT id FROM customer_orders WHERE id=? FOR UPDATE');
+    $orderLock->execute([$orderId]);
+    if (!$orderLock->fetchColumn()) throw new RuntimeException('الطلب غير موجود لحساب تكلفة المبيعات.');
+
+    // Code guard and the unique (order_id, entry_type) key protect retries.
+    $active = $db->prepare("SELECT je.id FROM journal_entries je WHERE je.source_module='orders_cogs' AND je.source_id=?
+        AND NOT EXISTS (SELECT 1 FROM journal_entries r WHERE r.source_module='orders_cogs_reversal' AND r.source_id=je.id
+            AND NOT EXISTS (SELECT 1 FROM journal_entries rr WHERE rr.source_module='orders_cogs_reversal_reversal' AND rr.source_id=r.id))
+        ORDER BY je.id DESC LIMIT 1 FOR UPDATE");
+    $active->execute([$orderId]);
+    if ((int)$active->fetchColumn() > 0) return null;
+
+    $cost = yaman_order_cost_from_lines($db, $orderId);
+    if ($cost === null) $cost = yaman_order_cost_from_purchase_group($db, $order);
+    if ($cost === null || $cost <= 0) {
+        throw new RuntimeException('تعذر اعتماد البيع لعدم توفر تكلفة البضاعة. أدخل تكلفة شراء في بنود الطلب أو اربط الطلب بمجموعة شراء مسجلة تحتوي على تكلفة.');
     }
-    if ($basketPieces < 1) {
-        $pieceStmt = $db->prepare('SELECT COALESCE(total_items,0) FROM purchase_baskets WHERE id=?');
-        $pieceStmt->execute([$basketId]);
-        $basketPieces = (int)$pieceStmt->fetchColumn();
-    }
-    $orderPieceStmt = $db->prepare('SELECT COALESCE(SUM(quantity),0) FROM basket_items WHERE basket_id=? AND order_id=?');
-    $orderPieceStmt->execute([$basketId, $orderId]);
-    $orderPieces = (int)$orderPieceStmt->fetchColumn();
-    if ($orderPieces < 1) {
-        $orderPieces = (int)($order['flat_item_count'] ?? 0);
-        if ($orderPieces < 1) { $stmt = $db->prepare('SELECT COALESCE(SUM(quantity),0) FROM order_items WHERE order_id=?'); $stmt->execute([$orderId]); $orderPieces = (int)$stmt->fetchColumn(); }
-    }
-    if ($basketCost <= 0 || $basketPieces <= 0 || $orderPieces <= 0) return null;
-    $cost = round($basketCost * min(1, $orderPieces / $basketPieces), 2);
-    if ($cost <= 0) return null;
     $inventoryId = (int)(get_accounting_setting($db, 'default_inventory_asset_id') ?: 0);
     $cogsId = (int)(get_accounting_setting($db, 'default_cost_of_goods_sold_id') ?: 0);
     if (!$inventoryId || get_account_type($db, $inventoryId) !== 'asset' || !$cogsId || get_account_type($db, $cogsId) !== 'expense') {
         throw new RuntimeException('اربط حساب المخزون 1300 وتكلفة المبيعات 5000 في إعدادات المحاسبة أولاً.');
     }
-    return create_journal_entry($db, date('Y-m-d'), 'تكلفة مبيعات الطلب ' . (string)$order['order_number'], [
+    $entryId=create_journal_entry($db, date('Y-m-d'), 'تكلفة مبيعات الطلب ' . (string)$order['order_number'], [
         ['account_id'=>$cogsId,'type'=>'debit','amount'=>$cost],
         ['account_id'=>$inventoryId,'type'=>'credit','amount'=>$cost],
     ], 'orders_cogs', $orderId, $userId);
+    $marker=$db->prepare("INSERT INTO order_accounting_postings (order_id,entry_type,journal_entry_id) VALUES (?,'cogs',?) ON DUPLICATE KEY UPDATE journal_entry_id=VALUES(journal_entry_id),updated_at=CURRENT_TIMESTAMP");
+    $marker->execute([$orderId,$entryId]);
+    return $entryId;
+}
+
+/** Return the recorded line cost when every non-empty order line has a valid cost. */
+function yaman_order_cost_from_lines(PDO $db, int $orderId): ?float
+{
+    $columns=$db->query('SHOW COLUMNS FROM order_items')->fetchAll(PDO::FETCH_COLUMN);
+    $costColumn=null;
+    foreach (['cost_price','unit_cost','unit_purchase_price','purchase_cost'] as $candidate) {
+        if (in_array($candidate,$columns,true)) { $costColumn=$candidate; break; }
+    }
+    if ($costColumn===null) return null;
+    $sql="SELECT quantity,`$costColumn` AS line_cost FROM order_items WHERE order_id=?";
+    $stmt=$db->prepare($sql); $stmt->execute([$orderId]); $lines=$stmt->fetchAll(PDO::FETCH_ASSOC);
+    if (!$lines) return null;
+    $sum=0.0; $seen=false;
+    foreach ($lines as $line) {
+        if ($line['line_cost']===null || $line['line_cost']==='') return null;
+        $unit=(float)$line['line_cost']; $qty=(int)$line['quantity'];
+        if (!is_finite($unit) || $unit<0 || $qty<0) throw new RuntimeException('تكلفة أحد بنود الطلب أو كميته غير صالحة؛ راجع بيانات التكلفة قبل الاعتماد.');
+        $sum += $unit*$qty; $seen=true;
+    }
+    return $seen ? round($sum,2) : null;
+}
+
+/** Allocate the active inventory purchases in a purchase group by order value. */
+function yaman_order_cost_from_purchase_group(PDO $db, array $order): ?float
+{
+    $groupId=(int)($order['purchase_group_id']??0);
+    if ($groupId<1 && !empty($order['basket_id'])) {
+        $stmt=$db->prepare('SELECT purchase_group_id FROM purchase_baskets WHERE id=?');
+        $stmt->execute([(int)$order['basket_id']]); $groupId=(int)$stmt->fetchColumn();
+    }
+    if ($groupId<1) return null;
+    $inventoryId=(int)(get_accounting_setting($db,'default_inventory_asset_id')?:0);
+    if ($inventoryId<1) return null;
+    $poolStmt=$db->prepare("SELECT COALESCE(SUM(CASE WHEN ji.type='debit' THEN ji.amount ELSE -ji.amount END),0)
+        FROM journal_entries je JOIN journal_entry_items ji ON ji.entry_id=je.id JOIN purchase_baskets pb ON pb.id=je.source_id
+        WHERE je.source_module='baskets' AND pb.purchase_group_id=? AND ji.account_id=?
+          AND NOT EXISTS (SELECT 1 FROM journal_entries r WHERE r.source_module='baskets_reversal' AND r.source_id=je.id
+            AND NOT EXISTS (SELECT 1 FROM journal_entries rr WHERE rr.source_module='baskets_reversal_reversal' AND rr.source_id=r.id))");
+    $poolStmt->execute([$groupId,$inventoryId]); $pool=round((float)$poolStmt->fetchColumn(),2);
+    $orderId=(int)($order['id']??0);
+    $valueStmt=$db->prepare("SELECT COALESCE(SUM(final_amount),0) FROM customer_orders WHERE purchase_group_id=? AND (status NOT IN ('cancelled','canceled','returned') OR id=?)");
+    $valueStmt->execute([$groupId,$orderId]); $groupValue=(float)$valueStmt->fetchColumn();
+    $orderValue=(float)($order['final_amount']??0);
+    if ($pool<=0 || $groupValue<=0 || $orderValue<=0) return null;
+    return round($pool*($orderValue/$groupValue),2);
 }

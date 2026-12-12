@@ -143,6 +143,7 @@ try {
 
     $orderIsCancelled = yaman_order_is_cancelled($order_before);
     if (!$orderIsCancelled) {
+        yaman_reverse_active_order_cogs($db,$order_id,date('Y-m-d'),'عكس تكلفة المبيعات لتعديل الطلب رقم ' . ($order_before['order_number'] ?? $order_id),(int)$_SESSION['user_id']);
         yaman_reverse_order_revenue($db, $order_id, date('Y-m-d'), 'عكس القيد السابق لتعديل الطلب رقم ' . ($order_before['order_number'] ?? $order_id), (int)$_SESSION['user_id']);
     }
     $ar = get_accounting_setting($db, 'default_accounts_receivable_id');
@@ -162,6 +163,8 @@ try {
     if ($tax_amount > 0) $journal_items[] = ['account_id' => (int)$vat, 'type' => 'credit', 'amount' => $tax_amount];
     if (!$orderIsCancelled) {
         create_journal_entry($db, date('Y-m-d'), 'تعديل إيراد الطلب رقم ' . ($order_before['order_number'] ?? $order_id), $journal_items, 'orders', $order_id, (int)$_SESSION['user_id']);
+        $costOrder=array_merge($order_before,['final_amount'=>$final_amount]);
+        yaman_post_order_cogs($db,$costOrder,(int)$_SESSION['user_id']);
     }
 
     $invoice_base = $net_total + $shipping_cost;

@@ -618,6 +618,11 @@ try {
         );
 
         create_journal_entry($db, date('Y-m-d'), "إيراد الطلب رقم " . $order_number, $order_entry_items, 'orders', $order_id, $user_id);
+        $costOrderStmt=$db->prepare('SELECT * FROM customer_orders WHERE id=? FOR UPDATE');
+        $costOrderStmt->execute([$order_id]);
+        $costOrder=$costOrderStmt->fetch(PDO::FETCH_ASSOC);
+        if (!$costOrder) throw new RuntimeException('تعذر تحميل الطلب لحساب تكلفة البضاعة.');
+        yaman_post_order_cogs($db,$costOrder,(int)$user_id);
         $db->prepare('UPDATE order_approvals SET final_order_id = ? WHERE id = ?')->execute([$order_id, $approval_id]);
 
         if ($final_data['paid_amount'] > 0 && isset($payment_id)) {

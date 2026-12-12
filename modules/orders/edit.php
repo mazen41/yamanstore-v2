@@ -651,6 +651,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                             $embeddedPaymentTotal += $paymentAmount;
                         }
                     }
+                    yaman_reverse_active_order_cogs($db,$order_id,date('Y-m-d'),'عكس تكلفة المبيعات لتعديل الطلب رقم ' . $order['order_number'],(int)$_SESSION['user_id']);
                     yaman_reverse_order_revenue(
                         $db,
                         $order_id,
@@ -685,8 +686,11 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                         $entry_items[] = ['account_id' => (int)$tax_payable_id, 'type' => 'credit', 'amount' => $tax_amount];
                     }
                     create_journal_entry($db, date('Y-m-d'), $description, $entry_items, 'orders', $order_id, $_SESSION['user_id']);
+                    $costOrder=array_merge($order,['final_amount'=>$final_amount]);
+                    yaman_post_order_cogs($db,$costOrder,(int)$_SESSION['user_id']);
                 } catch (Exception $acc_e) {
                     error_log("Accounting update failed for Order ID $order_id: " . $acc_e->getMessage());
+                    if (str_contains($acc_e->getMessage(), 'تكلفة البضاعة')) throw new Exception($acc_e->getMessage(), 0, $acc_e);
                     // Keep the order and its journal entry atomic: never commit
                     // an edited order after removing its previous journal entry.
                     throw new Exception('تعذر تحديث القيد المحاسبي للطلب. لم يتم حفظ التعديل.');

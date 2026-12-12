@@ -101,7 +101,7 @@ try {
 
     if (yaman_table_exists($db,'order_approvals')) $db->prepare('UPDATE order_approvals SET final_order_id=NULL WHERE final_order_id=?')->execute([$orderId]);
     if (yaman_table_exists($db,'shipment_orders')) $db->prepare("DELETE FROM shipment_orders WHERE order_id=? AND order_source='customer'")->execute([$orderId]);
-    foreach (['basket_items','order_damaged_items','order_damages','order_items','order_images','order_attachments','order_status_history','order_state_history','sorting_scans','sorting_notifications','order_notes','order_logs','order_notifications','order_payments','order_assignments','order_shipping_addresses','order_sorting_details','order_stages'] as $table) yaman_delete_by_order($db,$table,$orderId);
+    foreach (['basket_items','order_damaged_items','order_damages','order_items','order_images','order_attachments','order_status_history','order_state_history','sorting_scans','sorting_notifications','order_notes','order_logs','order_notifications','order_payments','order_assignments','order_shipping_addresses','order_sorting_details','order_stages','order_accounting_postings'] as $table) yaman_delete_by_order($db,$table,$orderId);
     if (yaman_table_exists($db,'notifications')) $db->prepare("DELETE FROM notifications WHERE related_table='customer_orders' AND related_id=?")->execute([$orderId]);
     // Invoices are deleted with the order; payment rows are checked first above.
     yaman_delete_by_order($db,'customer_invoices',$orderId);
