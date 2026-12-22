@@ -318,6 +318,16 @@ include '../../includes/header.php';
               ?>
             </select>
           </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;">
+            <label>من تاريخ<input id="sortDateFrom" type="date" class="scan-input" style="direction:ltr;padding:10px;"></label>
+            <label>إلى تاريخ<input id="sortDateTo" type="date" class="scan-input" style="direction:ltr;padding:10px;"></label>
+            <label>حالة الطلب<select id="sortOrderStatus" class="scan-input" style="direction:rtl;padding:10px;">
+              <option value="">كل الحالات</option>
+              <?php foreach ($db->query('SELECT status_key,status_name_ar FROM customer_order_statuses ORDER BY status_name_ar')->fetchAll(PDO::FETCH_ASSOC) as $sortStatus): ?>
+                <option value="<?= htmlspecialchars($sortStatus['status_key'], ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($sortStatus['status_name_ar'], ENT_QUOTES, 'UTF-8') ?></option>
+              <?php endforeach; ?>
+            </select></label>
+          </div>
 
           <div id="sortSpinner" class="sort-spinner">
             <div class="ring"></div>
@@ -697,7 +707,6 @@ async function doScan(rawValue, selectedItemId) {
   } finally {
     spinner.style.display = 'none';
     scanInput.disabled    = false;
-    scanInput.focus();
     state.scanLock = false;
   }
 }
@@ -970,13 +979,7 @@ function fireFromInput() {
   doScan(raw);
 }
 
-function keepFocus() {
-  if (document.activeElement && ['INPUT','SELECT','TEXTAREA','BUTTON','A'].indexOf(document.activeElement.tagName) !== -1) return;
-  scanInput.focus();
-}
-
 document.addEventListener('DOMContentLoaded', function() {
-  scanInput.focus();
   if (purchaseGroupSelect) {
     purchaseGroupSelect.addEventListener('change', function() {
       state.purchaseGroupId = this.value || '';
@@ -1019,7 +1022,6 @@ document.addEventListener('DOMContentLoaded', function() {
     scanInput.value = '';
     clearTimeout(state.inputTimer);
     hideMsg();
-    scanInput.focus();
     inputStatus.textContent = 'جاهز';
     inputStatus.className   = 's-badge other';
   });
@@ -1030,12 +1032,6 @@ document.addEventListener('DOMContentLoaded', function() {
   $('btnAutoScanNext').addEventListener('click', function() {
     var sku = this.dataset.sku;
     if (sku) { scanInput.value = sku; doScan(sku); }
-  });
-  document.addEventListener('click', function(e) {
-    if (!e.target.closest('button,a,select,input,textarea,video')) scanInput.focus();
-  });
-  scanInput.addEventListener('blur', function() {
-    setTimeout(keepFocus, 150);
   });
 
   initProductsTable();
@@ -1063,6 +1059,9 @@ async function loadProductsTable() {
       q: tableState.q,
       page: String(tableState.page),
       purchase_group_id: state.purchaseGroupId || '',
+      date_from: $('sortDateFrom')?.value || '',
+      date_to: $('sortDateTo')?.value || '',
+      order_status: $('sortOrderStatus')?.value || '',
     });
     const res = await fetch('ajax_scan.php?' + qs.toString());
     const data = await res.json();
@@ -1166,6 +1165,10 @@ function initProductsTable() {
     tableState.page = 1;
     loadProductsTable();
   });
+  ['sortDateFrom','sortDateTo','sortOrderStatus'].forEach(id => $(id)?.addEventListener('change', () => {
+    tableState.page = 1;
+    loadProductsTable();
+  }));
 
   $('productsTableBody')?.addEventListener('click', e => {
     const scanBtn = e.target.closest('.tbl-scan-btn');

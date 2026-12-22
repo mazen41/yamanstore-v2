@@ -75,6 +75,9 @@ function handle_list_products(PDO $db): void
     }
     $q = trim((string)($_GET['q'] ?? $_POST['q'] ?? ''));
     $purchaseGroupId = (int)($_GET['purchase_group_id'] ?? $_POST['purchase_group_id'] ?? 0);
+    $dateFrom = trim((string)($_GET['date_from'] ?? ''));
+    $dateTo = trim((string)($_GET['date_to'] ?? ''));
+    $orderStatus = trim((string)($_GET['order_status'] ?? ''));
     $page = max(1, (int)($_GET['page'] ?? $_POST['page'] ?? 1));
     $limit = 50;
     $offset = ($page - 1) * $limit;
@@ -82,8 +85,18 @@ function handle_list_products(PDO $db): void
     $whereParts = ["co.status != 'cancelled'"];
     $params = [];
     if ($purchaseGroupId > 0) {
-        $whereParts[] = "co.purchase_group_id = ?";
+        $whereParts[] = "COALESCE(co.purchase_group_id, pb.purchase_group_id) = ?";
         $params[] = $purchaseGroupId;
+    }
+    foreach ([[$dateFrom, '>='], [$dateTo, '<=']] as [$date, $operator]) {
+        if ($date !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+            $whereParts[] = "co.order_date {$operator} ?";
+            $params[] = $date;
+        }
+    }
+    if ($orderStatus !== '') {
+        $whereParts[] = 'co.status = ?';
+        $params[] = $orderStatus;
     }
     if ($q !== '') {
         $like = '%' . $q . '%';
@@ -95,6 +108,7 @@ function handle_list_products(PDO $db): void
         FROM order_items oi
         INNER JOIN customer_orders co ON oi.order_id = co.id
         LEFT JOIN customers c ON co.customer_id = c.id
+        LEFT JOIN purchase_baskets pb ON pb.id = co.basket_id
         LEFT JOIN shein_products sp ON oi.shein_product_id = sp.id
     ";
     $baseWhere = ' WHERE ' . implode(' AND ', $whereParts);
