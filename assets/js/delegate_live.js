@@ -167,6 +167,11 @@
         });
     }
 
+    var pageToken = '';
+    try {
+        pageToken = new URLSearchParams(window.location.search || '').get('token') || '';
+    } catch (_) {}
+
     function renderScanResults(lines, searchedSku) {
         if (!scanResults) { return; }
         if (!lines.length) {
@@ -179,17 +184,21 @@
         setScanStatus('تم العثور على ' + lines.length + ' سطر للرمز ' + (searchedSku || currentSku), 'ok');
         scanResults.innerHTML = lines.map(function (l) {
             var id = Number(l.id);
+            var orderId = Number(l.order_id || 0);
             var isSorted = Number(l.is_sorted) === 1;
             var action = isSorted
                 ? '<button class="ds-btn ds-btn-ghost" type="button" style="min-height:44px" data-scan-action="unsort" data-line-id="' + id + '">إلغاء الفرز</button>'
                 : '<button class="ds-btn ds-btn-primary" type="button" style="min-height:44px" data-scan-action="sort" data-line-id="' + id + '">فرز</button>';
+            var infoLink = orderId > 0
+                ? '<a class="ds-btn ds-btn-ghost" style="min-height:44px" href="order.php?token=' + encodeURIComponent(pageToken) + '&id=' + orderId + '">معلومات الطلب</a>'
+                : '';
             return '<article class="ds-line' + (isSorted ? ' is-sorted' : '') + '">'
                 + '<div><input type="checkbox" class="ds-pick" value="' + id + '" aria-label="تحديد" style="width:20px;height:20px"></div>'
                 + '<div><div class="title">' + esc(l.product_name) + '</div>'
                 + '<div class="sub">العميل: ' + esc(l.client_name) + ' · الطلب: <span class="ds-num">' + esc(l.order_number) + '</span>'
                 + ' · الكمية: <span class="ds-num">' + Number(l.qty) + '</span></div>'
                 + '<div style="margin-top:6px"><span class="ds-badge' + (isSorted ? ' ok' : '') + '">' + (isSorted ? 'مفروز' : 'غير مفروز') + '</span></div></div>'
-                + '<div>' + action + '</div>'
+                + '<div style="display:flex;gap:6px;flex-wrap:wrap">' + action + infoLink + '</div>'
                 + '</article>';
         }).join('');
         updateBulkButtons();
