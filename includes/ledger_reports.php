@@ -5,8 +5,8 @@ function yaman_ledger_account_balances(PDO $db, string $toDate, ?string $fromDat
     $dateSql = $fromDate === null ? 'je.entry_date <= ?' : 'je.entry_date BETWEEN ? AND ?';
     $params = $fromDate === null ? [$toDate] : [$fromDate, $toDate];
     $stmt = $db->prepare("SELECT a.id, a.code, a.name, a.type,
-            COALESCE(SUM(CASE WHEN jei.type='debit' THEN jei.amount ELSE 0 END),0) debit,
-            COALESCE(SUM(CASE WHEN jei.type='credit' THEN jei.amount ELSE 0 END),0) credit
+            COALESCE(SUM(CASE WHEN je.id IS NOT NULL AND jei.type='debit' THEN jei.amount ELSE 0 END),0) debit,
+            COALESCE(SUM(CASE WHEN je.id IS NOT NULL AND jei.type='credit' THEN jei.amount ELSE 0 END),0) credit
         FROM accounts a LEFT JOIN journal_entry_items jei ON jei.account_id=a.id
         LEFT JOIN journal_entries je ON je.id=jei.entry_id AND {$dateSql}
         WHERE a.is_active=1 GROUP BY a.id,a.code,a.name,a.type ORDER BY a.code,a.id");

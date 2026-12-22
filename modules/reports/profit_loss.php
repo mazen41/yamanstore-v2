@@ -39,7 +39,7 @@ try {
     $pl['revenue'] = $ledger_pl['revenue'];
     $pl['expenses'] = $ledger_pl['expenses'];
     $pl['net_profit'] = $ledger_pl['net_profit'];
-    $invalidMargin = $pl['revenue'] <= 0 || $pl['expenses'] < 0;
+    $invalidMargin = $pl['revenue'] <= 0;
     $pl['margin'] = !$invalidMargin ? ($pl['net_profit'] / $pl['revenue']) * 100 : null;
     $credit_expense_accounts = $ledger_pl['credit_expense_accounts'] ?? [];
     // Basket values are shown as supporting information, not deducted outside the ledger.
