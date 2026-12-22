@@ -1891,9 +1891,13 @@ document.addEventListener('DOMContentLoaded', () => {
             const sheinRate = Number(event.detail.exchange_rate_sar_yer) || DEFAULT_EXCHANGE_RATE;
             sheinImportedQuantity = Number(event.detail.item_count) || 0;
             sheinImportedTotalYer = Number(event.detail.cart_total_yer) || 0;
-            // If transitioning from manual mode with pre-entered manual money/qty, convert SAR to YER and preserve as manual rows
-            if (wasManualOnly && !manualOnlyDrivenByCards && (manualTotal > 0 || (manualQtyTouched && manualQuantity > 0))) {
-                const preQty = Math.max(1, manualQuantity || 1);
+            // If transitioning from manual mode with pre-entered manual money/qty/SKUs, convert SAR to YER and preserve as manual rows
+            const preEnteredGroups = Array.from(document.querySelectorAll('#sheinSkuGroups [data-shein-index]')).map(group => ({
+                name: (group.querySelector('.shein-name')?.value || '').trim(),
+                sku: (group.querySelector('.shein-sku')?.value || '').trim(),
+            })).filter(g => g.sku !== '' || g.name !== '');
+            if (wasManualOnly && !manualOnlyDrivenByCards && (manualTotal > 0 || (manualQtyTouched && manualQuantity > 0) || preEnteredGroups.length > 0)) {
+                const preQty = Math.max(1, manualQuantity || preEnteredGroups.length || 1);
                 const preTotalYer = Math.round((manualTotal * sheinRate + Number.EPSILON) * 100) / 100;
                 const prePerRow = preTotalYer > 0 ? Math.floor((preTotalYer / preQty) * 100) / 100 : 0;
                 const preRem = preTotalYer > 0 ? Math.round((preTotalYer - prePerRow * preQty) * 100) / 100 : 0;
@@ -1902,7 +1906,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 manualExtraRows = [];
                 for (let k = 0; k < preQty; k++) {
                     const rowVal = k === 0 ? Math.round((prePerRow + preRem) * 100) / 100 : prePerRow;
-                    manualExtraRows.push({ name: preName, sku: '', total: rowVal.toFixed(2) });
+                    const grp = preEnteredGroups[k] || {};
+                    manualExtraRows.push({
+                        name: grp.name || preName,
+                        sku: grp.sku || '',
+                        total: rowVal.toFixed(2)
+                    });
                 }
                 manualTotal = preTotalYer;
                 manualQuantity = manualExtraRows.length;
