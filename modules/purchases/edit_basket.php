@@ -186,7 +186,7 @@ try {
     }
     // sar_amount has no legacy equivalent column, so derive it from the YER subtotal + rate
     if (empty($basket['sar_amount']) && !empty($basket['subtotal_amount_yer'])) {
-        $basket['sar_amount'] = round(((float)$basket['subtotal_amount_yer']) / $basket_rate, 2);
+        $basket['sar_amount'] = round(((float)$basket['subtotal_amount_yer']) / $basket_rate, 4);
     }
 } catch (Exception $e) {
     $error_message = "فشل تحميل بيانات السلة: " . $e->getMessage();
@@ -267,6 +267,12 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
         $club_discount_yer = $sanitize_decimal($_POST['club_discount_yer'] ?? $club_discount);
         $total_discount_yer = $sanitize_decimal($_POST['total_discount_yer'] ?? $total_discount_for_calculation);
         $grand_total_yer = $sanitize_decimal($_POST['grand_total_yer'] ?? 0);
+
+        if (($_POST['basket_amount_source'] ?? 'sar') === 'yer') {
+            $sar_amount = round($subtotal_amount_yer / $yer_exchange_rate, 4);
+        } elseif ($sar_amount > 0) {
+            $subtotal_amount = $subtotal_amount_yer = round($sar_amount * $yer_exchange_rate, 2);
+        }
 
         // Keep YER fields in sync when SAR is entered manually (while preserving manual edit capability).
         if ($sar_amount > 0) {
@@ -1200,7 +1206,8 @@ include '../../includes/header.php';
                                     <span class="fin-label"><i class="fas fa-file-invoice-dollar" style="color:var(--primary);"></i> المجموع قبل الخصم</span>
                                     <div class="fin-dual-inputs">
                                         <div class="fin-input-wrap sar">
-                                            <input type="number" name="sar_amount" id="sarInput" step="0.01" min="0" value="<?php echo number_format($basket['sar_amount'] ?? 0, 2, '.', ''); ?>" class="fin-input" placeholder="0.00">
+                                            <input type="number" name="sar_amount" id="sarInput" step="0.0001" min="0" value="<?php echo number_format($basket['sar_amount'] ?? 0, 4, '.', ''); ?>" class="fin-input" placeholder="0.0000">
+                                            <input type="hidden" name="basket_amount_source" id="basketAmountSource" value="yer">
                                             <span class="fin-currency-badge">SAR</span>
                                         </div>
                                         <div class="fin-input-wrap yer">
@@ -1372,6 +1379,6 @@ include '../../includes/header.php';
     </div>
 </div>
 
-<script src="basket_manual.js?v=4.9"></script>
+<script src="basket_manual.js?v=5.0"></script>
 
 <?php include '../../includes/footer.php'; ?>

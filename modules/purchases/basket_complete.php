@@ -111,7 +111,11 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
         $manual_discount_yer = $manual_discount_sar > 0 ? $manual_discount_sar * $yer_exchange_rate : $sanitize_decimal($_POST['manual_discount_yer'] ?? 0);
         $points_discount_yer = $points_discount_sar > 0 ? $points_discount_sar * $yer_exchange_rate : $sanitize_decimal($_POST['points_discount_yer'] ?? 0);
         $club_discount_yer = $club_discount_sar > 0 ? $club_discount_sar * $yer_exchange_rate : $sanitize_decimal($_POST['club_discount_yer'] ?? 0);
-        $subtotal_amount = $sar_amount > 0 ? $sar_amount * $yer_exchange_rate : $subtotal_amount;
+        if (($_POST['basket_amount_source'] ?? 'sar') === 'yer') {
+            $sar_amount = round($subtotal_amount / $yer_exchange_rate, 4);
+        } elseif ($sar_amount > 0) {
+            $subtotal_amount = round($sar_amount * $yer_exchange_rate, 2);
+        }
         $shipping_cost = $shipping_cost_sar > 0 ? $shipping_cost_sar * $yer_exchange_rate : $shipping_cost;
         $subtotal_amount_yer = $subtotal_amount;
         $shipping_cost_yer = $shipping_cost;
@@ -994,7 +998,8 @@ include '../../includes/header.php';
                                     <span class="fin-label"><i class="fas fa-file-invoice-dollar" style="color:var(--primary);"></i> المجموع قبل الخصم</span>
                                     <div class="fin-dual-inputs">
                                         <div class="fin-input-wrap sar">
-                                            <input type="number" name="sar_amount" id="sarInput" step="0.01" min="0" value="0" class="fin-input" placeholder="0.00">
+                                            <input type="number" name="sar_amount" id="sarInput" step="0.0001" min="0" value="0" class="fin-input" placeholder="0.0000">
+                                            <input type="hidden" name="basket_amount_source" id="basketAmountSource" value="yer">
                                             <span class="fin-currency-badge">SAR</span>
                                         </div>
                                         <div class="fin-input-wrap yer">
@@ -1166,6 +1171,6 @@ include '../../includes/header.php';
     </div>
 </div>
 
-<script src="basket_manual.js?v=4.7"></script>
+<script src="basket_manual.js?v=5.0"></script>
 
 <?php include '../../includes/footer.php'; ?>

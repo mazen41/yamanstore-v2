@@ -24,6 +24,12 @@ document.addEventListener('DOMContentLoaded', function () {
     // string, because URL rewriting / clean URLs / cached JS could make a
     // window.location.search check unreliable and wipe real saved values.
     const basketFormEl = document.getElementById('basketForm');
+    ['sarInput', 'subtotalInput'].forEach(id => {
+        document.getElementById(id)?.addEventListener('input', () => {
+            const source = document.getElementById('basketAmountSource');
+            if (source) source.value = id === 'sarInput' ? 'sar' : 'yer';
+        });
+    });
     const isEditPage = basketFormEl && basketFormEl.dataset.mode === 'edit';
 
     if (!isEditPage) {
