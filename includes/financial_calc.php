@@ -172,7 +172,7 @@ function getProfitReport(PDO $db, string $from, string $to): array
         'net_profit' => $net,
         'margin' => $revenue > 0 ? ($net / $revenue) * 100 : 0.0,
         'basket_cost' => $basket_cost,
-        'net_after_basket_cost' => $net - $basket_cost,
+        'net_after_basket_cost' => $net,
         'orders_final_total' => calcOrdersFinalTotal($db, $from, $to),
         'discounts' => calcOrdersDiscounts($db, $from, $to),
         'coupon_discounts' => calcCouponDiscounts($db, $from, $to),
