@@ -171,7 +171,7 @@ include '../../includes/header.php';
                             <div class="flex justify-between items-center">
                                 <span class="text-sm text-gray-600">طريقة الدفع:</span>
                                 <span class="px-2 py-1 text-xs font-semibold rounded-full bg-blue-100 text-blue-800">
-                                    <?php echo htmlspecialchars($payment['payment_method'] === 'transfer' ? 'تحويل بنكي' : ($payment['payment_method'] === 'cash' ? 'نقدي' : ($payment['payment_method'] === 'customer_card' ? 'بطاقة العميل' : 'أخرى'))); ?>
+                                    <?php echo htmlspecialchars($payment['payment_method'] === 'transfer' ? 'تحويل بنكي' : ($payment['payment_method'] === 'cash' ? 'نقدي' : ($payment['payment_method'] === 'customer_card' ? 'بطاقة العميل' : ($payment['payment_method'] === 'order_transfer' ? 'ترحيل من طلب آخر' : 'أخرى')))); ?>
                                 </span>
                             </div>
                             <?php if (!empty($payment['reference_number'])): ?>

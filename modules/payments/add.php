@@ -30,6 +30,7 @@ if (!isset($_SESSION['user_id'])) {
 require_once '../../config/database.php';
 require_once '../../includes/accounting_functions.php';
 require_once '../../includes/account_helpers.php';
+require_once '../../includes/order_credit_transfer_helpers.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/csrf.php';
 yaman_csrf_require_post();
@@ -57,6 +58,8 @@ $customer = null;
 $calculated_total_amount = 0;
 $remaining_amount = 0;
 $unpaid_invoices = []; // To store available unpaid invoices for a customer
+$credit_source_orders = [];
+yaman_ensure_payment_source_order_schema($db);
 // $customer_cards = []; // REMOVED: No longer fetching customer-specific cards for dropdown
 
 // ---------------------------------------------------------
@@ -110,6 +113,11 @@ if ($invoice_id > 0) {
     $paid_stmt = $db->prepare("SELECT SUM(amount) FROM customer_payments WHERE invoice_id = ?");
     $paid_stmt->execute([$invoice_id]);
     $total_paid_for_invoice = (float)($paid_stmt->fetchColumn() ?? 0);
+    if (!empty($invoice['order_id'])) {
+        $out_stmt = $db->prepare("SELECT COALESCE(SUM(amount), 0) FROM customer_payments WHERE source_order_id = ?");
+        $out_stmt->execute([(int)$invoice['order_id']]);
+        $total_paid_for_invoice = max(0.0, $total_paid_for_invoice - (float)$out_stmt->fetchColumn());
+    }
     
     // Calculate remaining balance
     $remaining_amount = round($total_amount_for_invoice - $total_paid_for_invoice, 2);
@@ -169,7 +177,27 @@ if ($customer_id > 0) { // Check for customer_id regardless of invoice presence
             }
         }
     }
-    // customer_cards fetching REMOVED as we're now entering card number directly
+
+    // Load other non-cancelled orders for this customer that have an available credit (paid_amount > final_amount)
+    $targetOrderId = (int)($invoice['order_id'] ?? 0);
+    $srcStmt = $db->prepare("
+        SELECT id, order_number, final_amount, paid_amount
+        FROM customer_orders
+        WHERE customer_id = ?
+          AND id <> ?
+          AND LOWER(status) NOT IN ('cancelled', 'canceled', 'ملغي', 'ملغى')
+          AND status NOT LIKE '%ملغ%'
+          AND (COALESCE(paid_amount, 0) - COALESCE(final_amount, 0)) > 0.009
+        ORDER BY id DESC
+    ");
+    $srcStmt->execute([$customer_id, $targetOrderId]);
+    foreach ($srcStmt->fetchAll(PDO::FETCH_ASSOC) as $srcRow) {
+        $credit = round((float)$srcRow['paid_amount'] - (float)$srcRow['final_amount'], 2);
+        if ($credit > 0.009) {
+            $srcRow['available_credit'] = $credit;
+            $credit_source_orders[] = $srcRow;
+        }
+    }
 }
 
 
@@ -204,6 +232,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $currency = 'YER'; // Hardcoded currency for now
     $payment_method = trim($_POST['payment_method'] ?? 'cash');
     $bank_account_id = ($payment_method === 'transfer' && isset($_POST['bank_account_id'])) ? intval($_POST['bank_account_id']) : null;
+    $source_order_id = ($payment_method === 'order_transfer' && isset($_POST['source_order_id'])) ? intval($_POST['source_order_id']) : null;
     
     // NEW: Customer Card Number input
     $entered_card_number = ($payment_method === 'customer_card' && isset($_POST['customer_card_number'])) ? trim($_POST['customer_card_number']) : null;
@@ -226,6 +255,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } 
     elseif ($payment_method === 'transfer' && empty($bank_account_id)) {
         $error_message = 'يرجى اختيار الحساب البنكي عند استخدام طريقة التحويل البنكي.';
+    }
+    elseif ($payment_method === 'order_transfer' && $payment_invoice_id <= 0) {
+        $error_message = 'يرجى اختيار الفاتورة/الطلب المستهدف عند ترحيل الرصيد من طلب آخر.';
+    }
+    elseif ($payment_method === 'order_transfer' && empty($source_order_id)) {
+        $error_message = 'يرجى اختيار الطلب المصدر الذي سيتم الترحيل من رصيده الدائن.';
+    }
+    elseif ($payment_method === 'order_transfer' && !empty($source_order_id)) {
+        $src_chk = $db->prepare("SELECT id, order_number, customer_id, status, final_amount, paid_amount FROM customer_orders WHERE id = ?");
+        $src_chk->execute([$source_order_id]);
+        $src_order = $src_chk->fetch(PDO::FETCH_ASSOC);
+        if (!$src_order || (int)$src_order['customer_id'] !== $payment_customer_id) {
+            $error_message = 'الطلب المصدر المحدد غير صالح أو لا يخص هذا العميل.';
+        } elseif (preg_match('/cancel|ملغ/iu', (string)$src_order['status'])) {
+            $error_message = 'لا يمكن الترحيل من طلب ملغي.';
+        } else {
+            $src_credit = round((float)$src_order['paid_amount'] - (float)$src_order['final_amount'], 2);
+            if ($src_credit <= 0.009 || ($amount - $src_credit) > 0.009) {
+                $error_message = 'المبلغ المطلوب يتجاوز الرصيد الدائن المتاح في الطلب المصدر (' . number_format(max(0.0, $src_credit), 2) . ').';
+            }
+        }
     }
     // NEW: Customer Card validation using entered card number
     elseif ($payment_method === 'customer_card' && empty($entered_card_number)) {
@@ -297,9 +347,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
                 $locked_paid_stmt = $db->prepare("SELECT COALESCE(SUM(amount), 0) FROM customer_payments WHERE invoice_id = ?");
                 $locked_paid_stmt->execute([$payment_invoice_id]);
-                $locked_remaining = (float)$locked_invoice['total_amount'] - (float)$locked_paid_stmt->fetchColumn();
+                $locked_paid_val = (float)$locked_paid_stmt->fetchColumn();
+                if (!empty($locked_invoice['order_id'])) {
+                    $locked_out_stmt = $db->prepare("SELECT COALESCE(SUM(amount), 0) FROM customer_payments WHERE source_order_id = ?");
+                    $locked_out_stmt->execute([(int)$locked_invoice['order_id']]);
+                    $locked_paid_val = max(0.0, $locked_paid_val - (float)$locked_out_stmt->fetchColumn());
+                }
+                $locked_remaining = (float)$locked_invoice['total_amount'] - $locked_paid_val;
                 if ($locked_remaining <= 0 || $amount - $locked_remaining > 0.009) {
                     throw new Exception('مبلغ الدفعة يتجاوز المبلغ المتبقي على الفاتورة (' . number_format(max(0, $locked_remaining), 2) . ').');
+                }
+            }
+            $locked_source_order = null;
+            if ($payment_method === 'order_transfer') {
+                $src_lock = $db->prepare("SELECT id, order_number, customer_id, status, final_amount, paid_amount FROM customer_orders WHERE id = ? FOR UPDATE");
+                $src_lock->execute([$source_order_id]);
+                $locked_source_order = $src_lock->fetch(PDO::FETCH_ASSOC);
+                if (!$locked_source_order || (int)$locked_source_order['customer_id'] !== $payment_customer_id) {
+                    throw new Exception('الطلب المصدر غير صالح أو لا يخص هذا العميل.');
+                }
+                if (preg_match('/cancel|ملغ/iu', (string)$locked_source_order['status'])) {
+                    throw new Exception('لا يمكن الترحيل من طلب ملغي.');
+                }
+                if (!empty($locked_invoice['order_id']) && (int)$locked_invoice['order_id'] === (int)$source_order_id) {
+                    throw new Exception('لا يمكن ترحيل الرصيد من الطلب إلى نفسه.');
+                }
+                $locked_src_credit = round((float)$locked_source_order['paid_amount'] - (float)$locked_source_order['final_amount'], 2);
+                if ($locked_src_credit <= 0.009 || ($amount - $locked_src_credit) > 0.009) {
+                    throw new Exception('الرصيد الدائن في الطلب المصدر لم يعد كافياً (' . number_format(max(0.0, $locked_src_credit), 2) . ').');
                 }
             }
             if ($payment_method === 'customer_card') {
@@ -349,11 +424,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $payment_number = 'PAY-' . date('Ymd') . '-' . strtoupper(bin2hex(random_bytes(5)));
             // Ensure `customer_card_id` column exists in `customer_payments` table
             // Added `added_by` column
-            $stmt = $db->prepare("INSERT INTO customer_payments (payment_number, customer_id, invoice_id, amount, currency, payment_method, bank_account_id, customer_card_id, payment_date, reference_number, notes, receipt_image_path, created_by, added_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())");
+            $stmt = $db->prepare("INSERT INTO customer_payments (payment_number, customer_id, invoice_id, source_order_id, amount, currency, payment_method, bank_account_id, customer_card_id, payment_date, reference_number, notes, receipt_image_path, created_by, added_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())");
             $stmt->execute([
                 $payment_number, 
                 $payment_customer_id, 
                 $payment_invoice_id > 0 ? $payment_invoice_id : null, // Link to invoice if selected
+                $payment_method === 'order_transfer' ? $source_order_id : null,
                 $amount, 
                 $currency, 
                 $payment_method, 
@@ -392,46 +468,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             // Update Invoice Status AND Order Paid Amount if a specific invoice was linked
             if ($payment_invoice_id > 0) {
-                $inv_detail_stmt = $db->prepare("SELECT total_amount, order_id FROM customer_invoices WHERE id = ? FOR UPDATE");
+                $inv_detail_stmt = $db->prepare("SELECT order_id FROM customer_invoices WHERE id = ? FOR UPDATE");
                 $inv_detail_stmt->execute([$payment_invoice_id]);
-                $inv_details = $inv_detail_stmt->fetch(PDO::FETCH_ASSOC);
-                
-                if (!$inv_details) {
-                     throw new Exception("لم يتم العثور على تفاصيل الفاتورة أثناء تحديث الحالة.");
-                }
+                $order_id_to_update = (int)$inv_detail_stmt->fetchColumn();
+                yaman_recalculate_invoice_and_order_paid($db, $payment_invoice_id, $order_id_to_update);
+            }
 
-                $invoice_total_amount = (float)($inv_details['total_amount'] ?? 0);
-                $order_id_to_update = (int)($inv_details['order_id'] ?? 0);
-
-                $pd_stmt_recalc = $db->prepare("SELECT COALESCE(SUM(amount),0) FROM customer_payments WHERE invoice_id = ?");
-                $pd_stmt_recalc->execute([$payment_invoice_id]);
-                $new_total_paid_on_invoice = (float)($pd_stmt_recalc->fetchColumn() ?? 0);
-                
-                // 1. Update Invoice Status
-                $new_status = 'pending'; // Default status
-                if ($new_total_paid_on_invoice >= ($invoice_total_amount - 0.01)) { // Fully paid (with tolerance)
-                    $new_status = 'paid';
-                } else { // Partially paid
-                    $new_status = 'partially_paid';
-                }
-
-                $db->prepare("UPDATE customer_invoices SET paid_amount = ?, remaining_amount = GREATEST(0, total_amount - ?), status = ?, updated_at = NOW() WHERE id = ?")
-                   ->execute([$new_total_paid_on_invoice, $new_total_paid_on_invoice, $new_status, $payment_invoice_id]);
-
-                // 2. UPDATE ORDER PAID_AMOUNT
-                if ($order_id_to_update > 0) {
-                    $order_paid_recalc_stmt = $db->prepare("
-                        SELECT COALESCE(SUM(cp.amount), 0)
-                        FROM customer_payments cp
-                        JOIN customer_invoices ci ON cp.invoice_id = ci.id
-                        WHERE ci.order_id = ?
-                    ");
-                    $order_paid_recalc_stmt->execute([$order_id_to_update]);
-                    $new_order_paid_amount = (float)($order_paid_recalc_stmt->fetchColumn() ?? 0);
-
-                    $db->prepare("UPDATE customer_orders SET paid_amount = ?, updated_at = NOW() WHERE id = ?")
-                       ->execute([$new_order_paid_amount, $order_id_to_update]);
-                }
+            if ($payment_method === 'order_transfer' && !empty($source_order_id)) {
+                $src_inv_stmt = $db->prepare("SELECT id FROM customer_invoices WHERE order_id = ? ORDER BY id DESC LIMIT 1");
+                $src_inv_stmt->execute([$source_order_id]);
+                $src_inv_id = (int)$src_inv_stmt->fetchColumn();
+                yaman_recalculate_invoice_and_order_paid($db, $src_inv_id, (int)$source_order_id);
             }
 
             // Update Bank/Cash Account Balance
@@ -476,6 +523,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 } elseif ($payment_method === 'customer_card') {
                     // If customer card, the money is 'received' from the liability account (Customer Deposit)
                     $receiving_account_id = $customer_deposit_liability_id;
+                } elseif ($payment_method === 'order_transfer') {
+                    $receiving_account_id = $ar_account_id;
                 }
 
                 if (empty($receiving_account_id) || empty($ar_account_id)) {
@@ -490,10 +539,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $customer_name = $cust_stmt->fetchColumn();
 
                 $description = "تحصيل دفعة من العميل " . ($customer_name ?: "#$payment_customer_id") . " (رقم الدفعة: $payment_number)";
+                if ($payment_method === 'order_transfer') {
+                    $srcNum = $locked_source_order['order_number'] ?? ('#' . $source_order_id);
+                    $description = "ترحيل رصيد من الطلب رقم {$srcNum} للعميل " . ($customer_name ?: "#$payment_customer_id") . " (رقم الدفعة: $payment_number)";
+                }
 
                 $entry_items = [];
 
-                if ($payment_method === 'customer_card') {
+                if ($payment_method === 'order_transfer') {
+                    // Transfer between two orders of the same customer on AR (1100):
+                    // Debit 1100 against source order's allocation, Credit 1100 against target order's allocation.
+                    $entry_items = [
+                        ['account_id' => $ar_account_id, 'type' => 'debit', 'amount' => $amount],
+                        ['account_id' => $ar_account_id, 'type' => 'credit', 'amount' => $amount],
+                    ];
+                } elseif ($payment_method === 'customer_card') {
                     // Debit: Customer Deposit Liability (reduces liability)
                     // Credit: Accounts Receivable (reduces customer debt)
                     $entry_items = [
@@ -668,6 +728,7 @@ include '../../includes/header.php';
                             <option value="transfer">تحويل بنكي / إيداع</option>
                             <!-- ALWAYS SHOW CUSTOMER CARD OPTION -->
                             <option value="customer_card">بطاقة العميل</option>
+                            <option value="order_transfer">ترحيل رصيد من طلب آخر</option>
                         </select>
                     </div>
                 </div>
@@ -692,6 +753,24 @@ include '../../includes/header.php';
                            class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" 
                            placeholder="أدخل رقم البطاقة هنا" pattern="[A-Za-z0-9-]+" autocomplete="off">
                     <p id="cardBalanceInfo" class="text-sm text-gray-600 mt-2" style="display: none;">الرصيد المتاح: <span class="font-bold text-blue-700"></span></p>
+                </div>
+
+                <!-- Source Order Credit Transfer (Initially hidden) -->
+                <div id="sourceOrderDiv" class="mt-6 p-4 bg-amber-50 rounded-lg border border-amber-200" style="display: none;">
+                    <label for="source_order_id" class="block text-sm font-bold text-gray-700 mb-2">الطلب المصدر (رصيد دائن متاح) <span class="text-red-500">*</span></label>
+                    <?php if (!empty($credit_source_orders)): ?>
+                        <select id="source_order_id" name="source_order_id" class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white">
+                            <option value="">-- اختر الطلب المصدر --</option>
+                            <?php foreach ($credit_source_orders as $src): ?>
+                                <option value="<?php echo (int)$src['id']; ?>" data-credit="<?php echo htmlspecialchars(number_format($src['available_credit'], 2, '.', ''), ENT_QUOTES, 'UTF-8'); ?>">
+                                    طلب #<?php echo htmlspecialchars($src['order_number'] ?? $src['id']); ?> | الرصيد الدائن المتاح: <?php echo number_format($src['available_credit'], 2); ?> ريال
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                        <p id="sourceOrderCreditInfo" class="text-xs text-amber-800 mt-2">سيتم خصم المبلغ من الرصيد الدائن للطلب المصدر وترحيله إلى هذه الفاتورة دون حركة نقدية أو بنكية.</p>
+                    <?php else: ?>
+                        <p class="text-sm font-semibold text-amber-800">لا توجد طلبات أخرى لهذا العميل برصيد دائن متاح للترحيل.</p>
+                    <?php endif; ?>
                 </div>
 
                 <!-- Date, Reference, Notes -->
@@ -760,6 +839,8 @@ include '../../includes/header.php';
         const customerCardNumberInput = document.getElementById('customer_card_number'); // NEW: Input field
         const cardBalanceInfo = document.getElementById('cardBalanceInfo');
         const cardBalanceSpan = cardBalanceInfo ? cardBalanceInfo.querySelector('span') : null;
+        const sourceOrderContainer = document.getElementById('sourceOrderDiv');
+        const sourceOrderSelect = document.getElementById('source_order_id');
 
         const form = document.querySelector('form');
         const amountInput = document.getElementById('amount');
@@ -787,6 +868,12 @@ include '../../includes/header.php';
             customerCardNumberInput.value = ''; // Clear input
             if (cardBalanceInfo) cardBalanceInfo.style.display = 'none'; // Ensure card balance info is hidden
 
+            if (sourceOrderContainer) sourceOrderContainer.style.display = 'none';
+            if (sourceOrderSelect) {
+                sourceOrderSelect.required = false;
+                sourceOrderSelect.value = '';
+            }
+
             // Show relevant fields based on selected method
             if (paymentMethodSelect.value === 'transfer') {
                 bankAccountContainer.style.display = 'block';
@@ -797,6 +884,9 @@ include '../../includes/header.php';
                 // We'll fetch balance info dynamically when a number is typed
                 if (cardBalanceInfo) cardBalanceInfo.style.display = 'block'; 
                 if (cardBalanceSpan) cardBalanceSpan.textContent = '...جار التحقق'; // Initial state
+            } else if (paymentMethodSelect.value === 'order_transfer') {
+                if (sourceOrderContainer) sourceOrderContainer.style.display = 'block';
+                if (sourceOrderSelect) sourceOrderSelect.required = true;
             }
         }
         paymentMethodSelect.addEventListener('change', togglePaymentMethodFields);
@@ -881,6 +971,23 @@ include '../../includes/header.php';
                 if (amountEntered > cardBalance) {
                     e.preventDefault();
                     alert(`خطأ: المبلغ المدفوع (${amountEntered.toFixed(2)} ريال) يتجاوز الرصيد المتاح في البطاقة (${cardBalance.toFixed(2)} ريال).`);
+                    resetSubmitButton();
+                    return;
+                }
+            }
+
+            if (paymentMethodSelect.value === 'order_transfer') {
+                if (!sourceOrderSelect || !sourceOrderSelect.value) {
+                    e.preventDefault();
+                    alert('يرجى اختيار الطلب المصدر الذي سيتم الترحيل منه.');
+                    resetSubmitButton();
+                    return;
+                }
+                const opt = sourceOrderSelect.options[sourceOrderSelect.selectedIndex];
+                const availCredit = parseFloat(opt?.getAttribute('data-credit') || '0');
+                if (amountEntered > availCredit + 0.009) {
+                    e.preventDefault();
+                    alert(`خطأ: المبلغ (${amountEntered.toFixed(2)} ريال) يتجاوز الرصيد الدائن المتاح في الطلب المصدر (${availCredit.toFixed(2)} ريال).`);
                     resetSubmitButton();
                     return;
                 }

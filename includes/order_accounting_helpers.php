@@ -1,5 +1,7 @@
 <?php
 
+require_once __DIR__ . '/order_credit_transfer_helpers.php';
+
 function yaman_order_is_cancelled(array $order): bool
 {
     return in_array(strtolower(trim((string)($order['status'] ?? ''))), ['cancelled', 'canceled', 'ملغي', 'ملغى'], true);
@@ -97,6 +99,10 @@ function yaman_apply_order_status_accounting(PDO $db, array $order, string $newS
     $number=(string)($order['order_number']??$orderId);
 
     if (!$oldCancelled && $newCancelled) {
+        $restoredTransfers = yaman_reverse_outgoing_order_transfers($db, $orderId, 'عكس ترحيل رصيد لإلغاء الطلب #' . $number, $userId);
+        if ($restoredTransfers > 0) {
+            $order['paid_amount'] = round((float)($order['paid_amount'] ?? 0) + $restoredTransfers, 2);
+        }
         $revenueReversalId=yaman_reverse_order_revenue($db,$orderId,date('Y-m-d'),'عكس إيراد إلغاء الطلب #' . $number,$userId);
         if ($revenueReversalId) {
             // Legacy revenue entries may predate COGS. Create the matching cost

@@ -3,6 +3,7 @@ session_start();
 header('Content-Type: application/json; charset=utf-8');
 require_once '../../../config/database.php';
 require_once '../../../includes/check_permissions.php';
+require_once '../../../includes/order_credit_transfer_helpers.php';
 require_once '../../../includes/csrf.php';
 yaman_csrf_require_post();
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') { http_response_code(405); echo json_encode(['success'=>false,'message'=>'طريقة الطلب غير مسموحة']); exit; }
@@ -30,6 +31,10 @@ try {
     $stmt->execute([$orderId]); $order=$stmt->fetch(PDO::FETCH_ASSOC);
     if (!$order) { $db->commit(); echo json_encode(['success'=>true,'message'=>'الطلب غير موجود أو تم حذفه']); exit; }
     $status=strtolower(trim((string)$order['status']));
+    $restoredTransfers = yaman_reverse_outgoing_order_transfers($db, $orderId, 'عكس ترحيل رصيد لحذف الطلب #' . ($order['order_number'] ?? $orderId), $userId);
+    if ($restoredTransfers > 0) {
+        $order['paid_amount'] = round((float)$order['paid_amount'] + $restoredTransfers, 2);
+    }
     if ((float)$order['paid_amount']>0.009) throw new DomainException('لا يمكن حذف طلب عليه دفعات. اعكس الدفعة أولاً ثم احذف الطلب.');
     $paymentCount = 0;
     foreach (['order_payments'=>['order_id'], 'payments'=>['order_id','customer_order_id'], 'customer_payments'=>['order_id','customer_order_id'], 'collections'=>['order_id','customer_order_id'], 'customer_collections'=>['order_id','customer_order_id']] as $table=>$candidateColumns) {

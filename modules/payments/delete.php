@@ -10,6 +10,7 @@ require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/accounting_functions.php';
 require_once '../../includes/account_helpers.php';
+require_once '../../includes/order_credit_transfer_helpers.php';
 require_once '../../includes/csrf.php';
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -157,6 +158,17 @@ try {
     // 6) Delete the payment itself
     $del_stmt = $db->prepare('DELETE FROM customer_payments WHERE id = ?');
     $del_stmt->execute([$payment_id]);
+
+    $source_order_id = (int)($payment['source_order_id'] ?? 0);
+    if (!empty($invoice_id)) {
+        yaman_recalculate_invoice_and_order_paid($db, (int)$invoice_id, 0);
+    }
+    if ($source_order_id > 0) {
+        $src_inv_stmt = $db->prepare('SELECT id FROM customer_invoices WHERE order_id = ? ORDER BY id DESC LIMIT 1');
+        $src_inv_stmt->execute([$source_order_id]);
+        $src_inv_id = (int)$src_inv_stmt->fetchColumn();
+        yaman_recalculate_invoice_and_order_paid($db, $src_inv_id, $source_order_id);
+    }
 
     $db->commit();
 

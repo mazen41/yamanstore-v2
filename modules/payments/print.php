@@ -147,6 +147,7 @@ try {
                                     case 'transfer': echo 'تحويل بنكي'; break;
                                     case 'credit_card': echo 'بطاقة ائتمانية'; break;
                                     case 'check': echo 'شيك'; break;
+                                    case 'order_transfer': echo 'ترحيل من طلب آخر'; break;
                                     default: echo 'أخرى';
                                 }
                                 ?>

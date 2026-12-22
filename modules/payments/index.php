@@ -322,6 +322,10 @@ include '../../includes/header.php';
                                         $method_class = 'method-check';
                                         $method_text = 'شيك';
                                         break;
+                                    case 'order_transfer':
+                                        $method_class = 'method-transfer';
+                                        $method_text = 'ترحيل من طلب آخر';
+                                        break;
                                     default:
                                         $method_class = 'method-other';
                                         $method_text = 'أخرى';
