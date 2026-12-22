@@ -32,7 +32,10 @@ try {
         }
     }
     $state = ds_order_state(count($items), $sortedLines);
-    ds_page_start(ds_h((string)$order['order_number']), 'client.php?' . $tq . '&amp;id=' . (int)$order['delegate_client_id']);
+    $page = max(1, (int)($_GET['page'] ?? 1));
+    $pagedItems = ds_paginate($items, $page, 30);
+    $baseUrl = 'order.php?' . $tq . '&id=' . $orderId;
+    ds_page_start(ds_h((string)$order['order_number']), 'index.php?' . $tq, '', 'orders', $token);
 } catch (Throwable $e) {
     ds_render_fatal_error($e);
 }
@@ -54,7 +57,7 @@ try {
 </section>
 
 <div class="ds-lines" id="dsOrderLines">
-<?php foreach ($items as $it): $isSorted = (int)$it['is_sorted'] === 1; $lineId = (int)$it['id']; ?>
+<?php foreach ($pagedItems['items'] as $it): $isSorted = (int)$it['is_sorted'] === 1; $lineId = (int)$it['id']; ?>
     <article class="ds-line<?php echo $isSorted ? ' is-sorted' : ''; ?>" data-ds-line="<?php echo $isSorted ? 'sorted' : 'unsorted'; ?>" data-line-id="<?php echo $lineId; ?>">
         <?php if (!empty($it['image_url'])): ?>
             <img src="<?php echo ds_h($it['image_url']); ?>" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'ds-img-fallback'}))">
@@ -64,7 +67,7 @@ try {
         <div>
             <div class="title"><?php echo ds_h($it['product_name']); ?></div>
             <div class="sub">SKU: <span class="ds-num"><?php echo ds_h($it['sku'] ?: '—'); ?></span><?php if ($it['variant']): ?> · <?php echo ds_h($it['variant']); ?><?php endif; ?></div>
-            <div class="sub">الكمية: <span class="ds-num"><?php echo (int)$it['qty']; ?></span> · <span class="ds-num"><?php echo number_format((float)$it['price_sar'], 2, '.', ','); ?></span> SAR · <span class="ds-num"><?php echo number_format((float)$it['price_yer'], 2, '.', ','); ?></span> YER</div>
+            <div class="sub">الكمية: <span class="ds-num"><?php echo (int)$it['qty']; ?></span></div>
             <div style="margin-top:6px">
                 <?php if ($isSorted): ?>
                     <span class="ds-badge ok"><i class="fas fa-check-circle" aria-hidden="true"></i> مفروز</span>
@@ -83,6 +86,7 @@ try {
     </article>
 <?php endforeach; ?>
 </div>
+<?php echo ds_pagination_html($pagedItems['page'], $pagedItems['total_pages'], $baseUrl); ?>
 
 <?php if ($sortedLines === 0): ?>
 <div class="ds-card" id="dsOrderDelete" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">

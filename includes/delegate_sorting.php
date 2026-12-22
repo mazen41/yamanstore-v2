@@ -137,7 +137,7 @@ function ds_save_client(PDO $db, int $ownerId, array $input, ?int $clientId = nu
     }
 }
 
-/** Activate or deactivate a client. Clients are never hard-deleted. */
+/** Activate or deactivate a client. */
 function ds_set_client_active(PDO $db, int $ownerId, int $clientId, bool $active): bool
 {
     if (ds_get_client($db, $ownerId, $clientId) === null) {
@@ -146,6 +146,101 @@ function ds_set_client_active(PDO $db, int $ownerId, int $clientId, bool $active
     $stmt = $db->prepare('UPDATE delegate_clients SET is_active = ? WHERE id = ? AND delegate_customer_id = ?');
     $stmt->execute([$active ? 1 : 0, $clientId, $ownerId]);
     return true;
+}
+
+/**
+ * Hard-deletes a delegate client and all of their orders, items, and sorting logs
+ * in a single transaction so no orphan orders remain.
+ */
+function ds_delete_client(PDO $db, int $ownerId, int $clientId): array
+{
+    $client = ds_get_client($db, $ownerId, $clientId);
+    if ($client === null) {
+        return ['ok' => false, 'message' => 'غير مصرح: هذا العميل ليس ضمن عملائك.', 'status' => 403];
+    }
+    $own = !$db->inTransaction();
+    if ($own) {
+        $db->beginTransaction();
+    }
+    try {
+        $orderIdsStmt = $db->prepare('SELECT id FROM delegate_orders WHERE delegate_customer_id = ? AND delegate_client_id = ?');
+        $orderIdsStmt->execute([$ownerId, $clientId]);
+        $orderIds = array_map('intval', $orderIdsStmt->fetchAll(PDO::FETCH_COLUMN));
+        if ($orderIds !== []) {
+            $marks = implode(',', array_fill(0, count($orderIds), '?'));
+            $db->prepare("DELETE FROM delegate_sorting_log WHERE delegate_customer_id = ? AND delegate_order_item_id IN (SELECT id FROM delegate_order_items WHERE delegate_order_id IN ($marks))")
+                ->execute(array_merge([$ownerId], $orderIds));
+            $db->prepare("DELETE FROM delegate_order_items WHERE delegate_order_id IN ($marks)")
+                ->execute($orderIds);
+            $db->prepare("DELETE FROM delegate_orders WHERE delegate_customer_id = ? AND id IN ($marks)")
+                ->execute(array_merge([$ownerId], $orderIds));
+        }
+        $db->prepare('DELETE FROM delegate_clients WHERE id = ? AND delegate_customer_id = ?')
+            ->execute([$clientId, $ownerId]);
+        if ($own) {
+            $db->commit();
+        }
+        return ['ok' => true, 'status' => 200, 'deleted_orders' => count($orderIds)];
+    } catch (Throwable $e) {
+        if ($own && $db->inTransaction()) {
+            $db->rollBack();
+        }
+        error_log('delegate client delete failed: ' . $e->getMessage());
+        return ['ok' => false, 'message' => 'تعذر حذف العميل؛ حاول مرة أخرى.', 'status' => 500];
+    }
+}
+
+/**
+ * Paginates an in-memory array safely.
+ * @return array{items: array<int, mixed>, page: int, per_page: int, total: int, total_pages: int}
+ */
+function ds_paginate(array $rows, int $page, int $perPage = 20): array
+{
+    $perPage = max(1, $perPage);
+    $total = count($rows);
+    $totalPages = max(1, (int)ceil($total / $perPage));
+    $page = max(1, min($page, $totalPages));
+    $offset = ($page - 1) * $perPage;
+    return [
+        'items' => array_slice($rows, $offset, $perPage),
+        'page' => $page,
+        'per_page' => $perPage,
+        'total' => $total,
+        'total_pages' => $totalPages,
+    ];
+}
+
+/**
+ * Lists all orders for a delegate across all clients, with sorting progress (no prices).
+ * @return array<int, array<string, mixed>>
+ */
+function ds_list_orders(PDO $db, int $ownerId, string $search = ''): array
+{
+    $params = [$ownerId];
+    $where = 'o.delegate_customer_id = ?';
+    $needle = trim($search);
+    if ($needle !== '') {
+        $where .= ' AND (o.order_number LIKE ? OR c.name LIKE ? OR COALESCE(c.phone, \'\') LIKE ?)';
+        $like = '%' . $needle . '%';
+        $params[] = $like;
+        $params[] = $like;
+        $params[] = $like;
+    }
+    $stmt = $db->prepare("
+        SELECT o.id, o.delegate_client_id, o.order_number, o.pieces, o.created_at,
+               c.name AS client_name, c.phone AS client_phone,
+               COUNT(i.id) AS lines_count,
+               COALESCE(SUM(CASE WHEN i.is_sorted = 1 THEN 1 ELSE 0 END), 0) AS sorted_lines,
+               COALESCE(SUM(CASE WHEN i.is_sorted = 1 THEN i.qty ELSE 0 END), 0) AS sorted_pieces
+        FROM delegate_orders o
+        JOIN delegate_clients c ON c.id = o.delegate_client_id AND c.delegate_customer_id = o.delegate_customer_id
+        LEFT JOIN delegate_order_items i ON i.delegate_order_id = o.id
+        WHERE $where
+        GROUP BY o.id
+        ORDER BY o.id DESC
+    ");
+    $stmt->execute($params);
+    return $stmt->fetchAll(PDO::FETCH_ASSOC);
 }
 
 /** Order row only if it belongs to this delegate. */
@@ -265,8 +360,25 @@ function ds_delete_order(PDO $db, int $ownerId, int $orderId): array
     if ((int)$sorted->fetchColumn() > 0) {
         return ['ok' => false, 'message' => 'لا يمكن حذف طلب بدأ فرزه.', 'status' => 422];
     }
-    $db->prepare('DELETE FROM delegate_orders WHERE id = ? AND delegate_customer_id = ?')->execute([$orderId, $ownerId]);
-    return ['ok' => true, 'status' => 200];
+    $own = !$db->inTransaction();
+    if ($own) {
+        $db->beginTransaction();
+    }
+    try {
+        $db->prepare('DELETE FROM delegate_sorting_log WHERE delegate_customer_id = ? AND delegate_order_item_id IN (SELECT id FROM delegate_order_items WHERE delegate_order_id = ?)')
+            ->execute([$ownerId, $orderId]);
+        $db->prepare('DELETE FROM delegate_order_items WHERE delegate_order_id = ?')->execute([$orderId]);
+        $db->prepare('DELETE FROM delegate_orders WHERE id = ? AND delegate_customer_id = ?')->execute([$orderId, $ownerId]);
+        if ($own) {
+            $db->commit();
+        }
+        return ['ok' => true, 'status' => 200];
+    } catch (Throwable $e) {
+        if ($own && $db->inTransaction()) {
+            $db->rollBack();
+        }
+        throw $e;
+    }
 }
 
 /**

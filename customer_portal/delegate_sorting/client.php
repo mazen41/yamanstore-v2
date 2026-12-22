@@ -19,7 +19,7 @@ try {
         ds_forbidden_and_exit('هذا العميل ليس ضمن عملائك، ولا يمكن فتحه من حسابك.');
     }
     $ordersStmt = $db->prepare("
-        SELECT o.id, o.order_number, o.created_at, o.pieces, o.total_yer,
+        SELECT o.id, o.order_number, o.created_at, o.pieces,
                COALESCE(SUM(CASE WHEN i.is_sorted = 1 THEN i.qty ELSE 0 END), 0) AS sorted_pieces,
                COALESCE(SUM(CASE WHEN i.is_sorted = 1 THEN 1 ELSE 0 END), 0) AS sorted_lines,
                COUNT(i.id) AS lines_count
@@ -37,7 +37,10 @@ try {
         $pieces += (int)$o['pieces'];
         $sorted += (int)$o['sorted_pieces'];
     }
-    ds_page_start(ds_h((string)$client['name']), 'clients.php?' . $tq);
+    $page = max(1, (int)($_GET['page'] ?? 1));
+    $paged = ds_paginate($orders, $page, 20);
+    $baseUrl = 'client.php?' . $tq . '&id=' . $clientId;
+    ds_page_start(ds_h((string)$client['name']), 'clients.php?' . $tq, '', 'clients', $token);
 } catch (Throwable $e) {
     ds_render_fatal_error($e);
 }
@@ -64,7 +67,7 @@ try {
 <?php endif; ?>
 
 <div class="ds-clients" style="display:grid">
-<?php foreach ($orders as $o):
+<?php foreach ($paged['items'] as $o):
     $state = ds_order_state((int)$o['lines_count'], (int)$o['sorted_lines']);
     $op = (int)$o['pieces'];
     $os = (int)$o['sorted_pieces'];
@@ -79,4 +82,5 @@ try {
     </a>
 <?php endforeach; ?>
 </div>
+<?php echo ds_pagination_html($paged['page'], $paged['total_pages'], $baseUrl); ?>
 <?php ds_page_end();

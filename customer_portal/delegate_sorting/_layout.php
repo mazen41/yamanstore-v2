@@ -25,13 +25,18 @@ function ds_render_fatal_error(Throwable $e): never
     exit;
 }
 
-function ds_page_start(string $title, string $backHref = 'index.php', string $bodyClass = ''): void
+function ds_page_start(string $title, string $backHref = 'index.php', string $bodyClass = '', string $activeNav = '', string $token = ''): void
 {
     if (session_status() !== PHP_SESSION_ACTIVE) {
         session_start();
     }
     $csrf = yaman_csrf_token();
-    ?><!doctype html>
+    if ($token === '' && isset($_GET['token'])) {
+        $token = (string)$_GET['token'];
+    }
+    $tq = $token !== '' ? 'token=' . rawurlencode($token) : '';
+    ?>
+<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
     <meta charset="utf-8">
@@ -52,9 +57,18 @@ function ds_page_start(string $title, string $backHref = 'index.php', string $bo
 <header class="ds-header">
     <div class="ds-wrap" style="padding-bottom:0">
         <div class="ds-header-row">
-            <a class="ds-back" href="<?php echo ds_h($backHref); ?>"><span aria-hidden="true">→</span> رجوع</a>
+            <?php if ($backHref !== ''): ?>
+                <a class="ds-back" href="<?php echo ds_h($backHref); ?>"><span aria-hidden="true">→</span> رجوع</a>
+            <?php endif; ?>
             <h1><?php echo ds_h($title); ?></h1>
         </div>
+        <?php if ($tq !== ''): ?>
+        <nav class="ds-portal-nav" aria-label="تنقل بوابة المندوب">
+            <a class="ds-nav-link<?php echo $activeNav === 'orders' ? ' is-active' : ''; ?>" href="index.php?<?php echo $tq; ?>">الطلبات</a>
+            <a class="ds-nav-link<?php echo $activeNav === 'clients' ? ' is-active' : ''; ?>" href="clients.php?<?php echo $tq; ?>">العملاء</a>
+            <a class="ds-nav-link<?php echo $activeNav === 'sorting' ? ' is-active' : ''; ?>" href="scan.php?<?php echo $tq; ?>">الفرز</a>
+        </nav>
+        <?php endif; ?>
     </div>
 </header>
 <main class="ds-wrap">
@@ -87,4 +101,22 @@ function ds_state_badge(string $state): string
     ];
     [$label, $class] = $map[$state] ?? $map['none'];
     return '<span class="' . $class . '">' . ds_h($label) . '</span>';
+}
+
+function ds_pagination_html(int $page, int $totalPages, string $baseUrl): string
+{
+    if ($totalPages <= 1) {
+        return '';
+    }
+    $sep = str_contains($baseUrl, '?') ? '&' : '?';
+    $html = '<nav class="ds-pagination" aria-label="ترقيم الصفحات">';
+    if ($page > 1) {
+        $html .= '<a class="ds-btn ds-btn-ghost ds-page-btn" href="' . ds_h($baseUrl . $sep . 'page=' . ($page - 1)) . '">السابق</a>';
+    }
+    $html .= '<span class="sub ds-num">صفحة ' . $page . ' من ' . $totalPages . '</span>';
+    if ($page < $totalPages) {
+        $html .= '<a class="ds-btn ds-btn-ghost ds-page-btn" href="' . ds_h($baseUrl . $sep . 'page=' . ($page + 1)) . '">التالي</a>';
+    }
+    $html .= '</nav>';
+    return $html;
 }

@@ -14,12 +14,12 @@ try {
     $activeClients = array_values(array_filter($clients, static fn($c) => (int)$c['is_active'] === 1));
     $preselect = (int)($_GET['client_id'] ?? 0);
     if (!$activeClients) {
-        ds_page_start('طلب جديد', 'index.php?' . $tq);
+        ds_page_start('طلب جديد', 'index.php?' . $tq, '', 'orders', $token);
         echo '<section class="ds-card ds-empty"><p style="margin:0 0 12px">أضف عميلًا نشطًا أولًا لإنشاء طلب.</p><a class="ds-btn ds-btn-primary" href="clients.php?' . $tq . '&amp;new=1">إضافة عميل</a></section>';
         ds_page_end();
         exit;
     }
-    ds_page_start('طلب جديد', 'index.php?' . $tq);
+    ds_page_start('طلب جديد', 'index.php?' . $tq, '', 'orders', $token);
 } catch (Throwable $e) {
     ds_render_fatal_error($e);
 }

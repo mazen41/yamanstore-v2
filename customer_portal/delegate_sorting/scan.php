@@ -12,7 +12,7 @@ try {
         ds_forbidden_and_exit();
     }
     $tq = 'token=' . rawurlencode($token);
-    ds_page_start('فحص الطلبات', 'index.php?' . $tq);
+    ds_page_start('فحص الطلبات', 'index.php?' . $tq, '', 'sorting', $token);
 } catch (Throwable $e) {
     ds_render_fatal_error($e);
 }
@@ -26,16 +26,6 @@ try {
 
     <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <button class="ds-btn ds-btn-primary" type="button" id="dsScanStart">تشغيل الكاميرا</button>
-        <button class="ds-btn ds-btn-ghost" type="button" id="dsTorchBtn" hidden aria-pressed="false">الفلاش</button>
-        <label style="display:inline-flex;align-items:center;gap:6px;padding:8px 12px;border:1px solid #cbd5e1;border-radius:10px;font-size:.9rem;font-weight:700;cursor:pointer;min-height:44px">
-            <input type="checkbox" id="dsAutoSortToggle" style="width:18px;height:18px">
-            <span>فرز تلقائي</span>
-        </label>
-    </div>
-
-    <div id="dsZoomWrap" hidden style="margin-top:10px;display:flex;align-items:center;gap:10px">
-        <label for="dsZoomRange" class="sub" style="white-space:nowrap">التقريب (<span id="dsZoomVal" class="ds-num">1.0x</span>):</label>
-        <input type="range" id="dsZoomRange" dir="ltr" min="1" max="4" step="0.1" value="1" style="flex:1;min-height:36px">
     </div>
 
     <div id="dsCamWrap" hidden class="ds-cam-wrap">

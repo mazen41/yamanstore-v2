@@ -152,16 +152,12 @@
             return '<div class="ds-line">' + img + '<div>' +
                 '<div class="title">' + escapeHtml(it.title || 'منتج') + '</div>' +
                 '<div class="sub">SKU: <span class="ds-num">' + escapeHtml(it.goods_sn || '—') + '</span>' + (variant ? ' · ' + escapeHtml(variant) : '') + '</div>' +
-                '<div class="sub">الكمية: <span class="ds-num">' + qty + '</span> · ' +
-                'السعر: <span class="ds-num">' + money(it.unit_price_sar) + '</span> SAR · ' +
-                '<span class="ds-num">' + money(it.unit_price_yer, 0) + '</span> YER</div>' +
+                '<div class="sub">الكمية: <span class="ds-num">' + qty + '</span></div>' +
                 '</div></div>';
         }).join('');
         box.innerHTML = '<div class="ds-stats">' +
             '<div class="ds-stat"><div class="label">عدد القطع</div><div class="value ds-num">' + pieces + '</div></div>' +
             '<div class="ds-stat"><div class="label">عدد المنتجات</div><div class="value ds-num">' + items.length + '</div></div>' +
-            '<div class="ds-stat"><div class="label">الإجمالي YER</div><div class="value ds-num">' + money(cart.cart_total_yer, 0) + '</div></div>' +
-            '<div class="ds-stat"><div class="label">سعر الصرف</div><div class="value ds-num">' + money(cart.exchange_rate_sar_yer, 2) + '</div></div>' +
             '</div><div class="ds-lines">' + cards + '</div>';
         box.hidden = false;
         var save = document.getElementById('dsSaveBtn');
@@ -237,6 +233,24 @@
     }
 
     // ---- Order delete -----------------------------------------------------------
+    function bindClientDeletes() {
+        document.querySelectorAll('[data-ds-delete-client]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                if (!window.confirm('سيتم حذف العميل وجميع طلباته نهائياً. هل تريد المتابعة؟')) return;
+                guardButton(btn, function () {
+                    return postJson('ajax/client_delete.php', { client_id: btn.dataset.clientId }).then(function (res) {
+                        if (res.success) {
+                            toast(res.message || 'تم حذف العميل', 'ok');
+                            setTimeout(function () { window.location.reload(); }, 400);
+                        } else {
+                            toast(res.message || AR.saveFailed, 'err');
+                        }
+                    });
+                });
+            });
+        });
+    }
+
     function bindOrderDelete() {
         document.querySelectorAll('[data-ds-delete-order]').forEach(function (btn) {
             btn.addEventListener('click', function () {
@@ -245,7 +259,8 @@
                     return postJson('ajax/order_delete.php', { order_id: btn.dataset.orderId }).then(function (res) {
                         if (res.success) {
                             toast('تم حذف الطلب', 'ok');
-                            setTimeout(function () { window.location.href = res.redirect || 'index.php'; }, 400);
+                            var target = btn.dataset.redirect || res.redirect || 'index.php';
+                            setTimeout(function () { window.location.href = target; }, 400);
                         } else {
                             toast(res.message || AR.saveFailed, 'err');
                         }
@@ -275,6 +290,7 @@
     document.addEventListener('DOMContentLoaded', function () {
         bindClientForms();
         bindClientToggles();
+        bindClientDeletes();
         bindOrderFetch();
         bindOrderSave();
         bindOrderDelete();

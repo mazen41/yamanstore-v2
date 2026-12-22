@@ -49,6 +49,13 @@ body.ds-body {
 .ds-header h1 { font-size: 1.35rem; margin: 0; font-weight: 800; color: var(--ds-text); }
 .ds-header a { color: var(--ds-brand-strong); text-decoration: none; font-weight: 600; }
 .ds-header .ds-back { background: var(--ds-surface-2); border: 1px solid var(--ds-border); padding: 8px 12px; border-radius: 999px; }
+.ds-portal-nav { display: flex; gap: 8px; margin-top: 12px; overflow-x: auto; padding-bottom: 10px; }
+.ds-nav-link {
+    display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 8px 16px;
+    border-radius: 999px; border: 1px solid var(--ds-border); background: var(--ds-surface-2);
+    color: var(--ds-text) !important; font-weight: 700; white-space: nowrap; text-decoration: none;
+}
+.ds-nav-link.is-active { background: var(--ds-brand-strong); color: #fff !important; border-color: transparent; }
 
 .ds-card {
     background: var(--ds-surface);
@@ -107,6 +114,13 @@ body.ds-body {
 .ds-client-card .meta { color: var(--ds-muted); font-size: .9rem; }
 .ds-client-card .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 .ds-table-wrap { display: none; }
+.ds-table-wrap.ds-always-table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; margin-top: 14px; }
+.ds-table { width: 100%; border-collapse: collapse; background: var(--ds-surface); border-radius: var(--ds-radius); overflow: hidden; }
+.ds-table th, .ds-table td { padding: 10px 12px; border-bottom: 1px solid var(--ds-border); text-align: right; white-space: nowrap; }
+.ds-table th { color: var(--ds-muted); font-size: .85rem; background: var(--ds-surface-2); }
+.ds-btn-sm { min-height: 36px; padding: 6px 12px; font-size: .85rem; border-radius: 10px; }
+.ds-pagination { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
+.ds-page-btn { min-height: 38px; padding: 6px 14px; font-size: .9rem; }
 
 .ds-empty { text-align: center; padding: 32px 16px; color: var(--ds-muted); }
 .ds-empty .icon { font-size: 2.5rem; color: var(--ds-brand); margin-bottom: 8px; }

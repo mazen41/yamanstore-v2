@@ -1,6 +1,5 @@
 <?php
 declare(strict_types=1);
-ini_set('display_errors', '0');
 require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../includes/csrf.php';
 require_once __DIR__ . '/../../includes/delegate_sorting.php';
@@ -13,83 +12,94 @@ try {
         ds_forbidden_and_exit();
     }
     $ownerId = (int)$delegate['id'];
-    $tq = 'token=' . rawurlencode($token);
-    $stats = $db->prepare("
-        SELECT
-            (SELECT COUNT(*) FROM delegate_clients WHERE delegate_customer_id = ? AND is_active = 1) AS clients,
-            (SELECT COUNT(*) FROM delegate_orders WHERE delegate_customer_id = ?) AS orders,
-            (SELECT COALESCE(SUM(qty),0) FROM delegate_order_items i JOIN delegate_orders o ON o.id = i.delegate_order_id WHERE o.delegate_customer_id = ?) AS pieces,
-            (SELECT COALESCE(SUM(qty),0) FROM delegate_order_items i JOIN delegate_orders o ON o.id = i.delegate_order_id WHERE o.delegate_customer_id = ? AND i.is_sorted = 1) AS sorted
-    ");
-    $stats->execute([$ownerId, $ownerId, $ownerId, $ownerId]);
-    $s = $stats->fetch(PDO::FETCH_ASSOC) ?: ['clients' => 0, 'orders' => 0, 'pieces' => 0, 'sorted' => 0];
-    $pieces = (int)$s['pieces'];
-    $sorted = (int)$s['sorted'];
-    $remaining = max(0, $pieces - $sorted);
     $search = trim((string)($_GET['q'] ?? ''));
-    $clients = ds_list_clients($db, $ownerId, $search);
-    ds_page_start('العملاء', '../portal.php?' . $tq);
+    $page = max(1, (int)($_GET['page'] ?? 1));
+
+    $orders = ds_list_orders($db, $ownerId, $search);
+    $totalOrders = count($orders);
+    $totalPieces = 0;
+    $sortedPieces = 0;
+    foreach ($orders as $o) {
+        $totalPieces += (int)$o['pieces'];
+        $sortedPieces += (int)$o['sorted_pieces'];
+    }
+    $remainingPieces = max(0, $totalPieces - $sortedPieces);
+
+    $paged = ds_paginate($orders, $page, 20);
+    $tq = 'token=' . rawurlencode($token);
+    $baseUrl = 'index.php?' . $tq . ($search !== '' ? '&q=' . rawurlencode($search) : '');
+    ds_page_start('طلبات المندوب', '../portal.php?' . $tq, '', 'orders', $token);
 } catch (Throwable $e) {
     ds_render_fatal_error($e);
 }
 ?>
-<section class="ds-card" aria-label="ملخص">
-    <?php echo ds_progress_html($sorted, $pieces); ?>
-    <div class="ds-stats">
-        <div class="ds-stat"><div class="label">العملاء</div><div class="value ds-num"><?php echo (int)$s['clients']; ?></div></div>
-        <div class="ds-stat"><div class="label">الطلبات</div><div class="value ds-num"><?php echo (int)$s['orders']; ?></div></div>
-        <div class="ds-stat"><div class="label">القطع</div><div class="value ds-num"><?php echo $pieces; ?></div></div>
-        <div class="ds-stat"><div class="label">مفروز</div><div class="value ds-num"><?php echo $sorted; ?></div></div>
-        <div class="ds-stat"><div class="label">متبقي</div><div class="value ds-num"><?php echo $remaining; ?></div></div>
+<section class="ds-card">
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between">
+        <form method="get" style="display:flex;gap:8px;flex:1;min-width:220px" role="search">
+            <input type="hidden" name="token" value="<?php echo ds_h($token); ?>">
+            <label for="dsOrderSearch" class="sr-only">بحث عن طلب أو عميل</label>
+            <input id="dsOrderSearch" class="ds-input" name="q" value="<?php echo ds_h($search); ?>" placeholder="بحث برقم الطلب أو اسم العميل أو الهاتف…">
+            <button class="ds-btn ds-btn-ghost" type="submit">بحث</button>
+        </form>
+        <a class="ds-btn ds-btn-primary" href="order_new.php?<?php echo $tq; ?>">+ طلب جديد</a>
     </div>
 </section>
 
-<div class="ds-card" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
-    <form method="get" style="flex:1;min-width:200px;display:flex;gap:8px">
-        <input type="hidden" name="token" value="<?php echo ds_h($token); ?>">
-        <label class="ds-stat" style="flex:1;padding:0;border:0;background:none">
-            <span class="sr-only">بحث عن عميل</span>
-            <input class="ds-input" type="search" name="q" value="<?php echo ds_h($search); ?>" placeholder="ابحث باسم العميل أو الهاتف">
-        </label>
-        <button class="ds-btn ds-btn-ghost" type="submit">بحث</button>
-    </form>
-    <a class="ds-btn ds-btn-primary" href="clients.php?<?php echo $tq; ?>&amp;new=1">عميل جديد</a>
-    <a class="ds-btn ds-btn-primary" href="order_new.php?<?php echo $tq; ?>">طلب جديد</a>
-    <a class="ds-btn ds-btn-ghost" href="scan.php?<?php echo $tq; ?>">فحص المنتجات</a>
-</div>
-
-<?php if (!$clients): ?>
-<section class="ds-card ds-empty">
-    <div class="icon"><i class="fas fa-user-plus" aria-hidden="true"></i></div>
-    <p style="font-weight:800;color:var(--ds-text);font-size:1.05rem;margin:0 0 6px">لا يوجد عملاء بعد</p>
-    <p style="margin:0 0 14px">أضف أول عميل، ثم أنشئ له طلبًا من رابط سلة SHEIN.</p>
-    <a class="ds-btn ds-btn-primary" href="clients.php?<?php echo $tq; ?>&amp;new=1">إضافة عميل</a>
-</section>
+<?php if (!$paged['items']): ?>
+    <section class="ds-card ds-empty">
+        <p style="margin:0 0 12px">لا توجد طلبات مطابقة.</p>
+        <a class="ds-btn ds-btn-primary" href="order_new.php?<?php echo $tq; ?>">إنشاء أول طلب</a>
+    </section>
 <?php else: ?>
-<style>
-.ds-table-wrap { display: block !important; overflow-x: auto; -webkit-overflow-scrolling: touch; margin-top: 14px; border-radius: var(--ds-radius); border: 1px solid var(--ds-border); background: var(--ds-surface); }
-.ds-table { width: 100%; min-width: 680px; border-collapse: collapse; background: var(--ds-surface); }
-.ds-table th, .ds-table td { padding: 11px 12px; border-bottom: 1px solid var(--ds-border); text-align: right; white-space: nowrap; }
-.ds-table th { color: var(--ds-muted); font-size: .85rem; background: var(--ds-surface-2); }
-.ds-table tbody tr:last-child td { border-bottom: none; }
-</style>
-<div class="ds-table-wrap">
-    <table class="ds-table">
-        <thead><tr><th>الاسم</th><th>الهاتف</th><th>الطلبات</th><th>القطع</th><th>مفروز</th><th>آخر طلب</th><th>إجراءات</th></tr></thead>
-        <tbody>
-        <?php foreach ($clients as $c): $cs = (int)$c['sorted_pieces']; $cp = (int)$c['pieces']; ?>
-            <tr>
-                <td><?php echo ds_h($c['name']); ?><?php if ((int)$c['is_active'] !== 1): ?> <span class="ds-badge danger">موقوف</span><?php endif; ?></td>
-                <td class="ds-num"><?php echo ds_h($c['phone'] ?? '—'); ?></td>
-                <td class="ds-num"><?php echo (int)$c['orders_count']; ?></td>
-                <td class="ds-num"><?php echo $cp; ?></td>
-                <td style="min-width:160px"><span class="ds-num"><?php echo $cs; ?>/<?php echo $cp; ?></span><div class="ds-progress"><span style="width:<?php echo $cp > 0 ? (int)round($cs * 100 / $cp) : 0; ?>%"></span></div></td>
-                <td class="ds-num"><?php echo ds_h($c['last_order_at'] ? substr((string)$c['last_order_at'], 0, 16) : '—'); ?></td>
-                <td><a href="client.php?<?php echo $tq; ?>&amp;id=<?php echo (int)$c['id']; ?>">فتح</a> · <a href="order_new.php?<?php echo $tq; ?>&amp;client_id=<?php echo (int)$c['id']; ?>">طلب جديد</a></td>
-            </tr>
-        <?php endforeach; ?>
-        </tbody>
-    </table>
-</div>
+    <section class="ds-table-wrap ds-always-table" aria-label="جدول الطلبات">
+        <table class="ds-table">
+            <thead>
+                <tr>
+                    <th>رقم الطلب</th>
+                    <th>العميل</th>
+                    <th>القطع</th>
+                    <th>المفروز</th>
+                    <th>الحالة</th>
+                    <th>الإجراءات</th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php foreach ($paged['items'] as $o):
+                    $linesCount = (int)$o['lines_count'];
+                    $sortedLines = (int)$o['sorted_lines'];
+                    $state = ds_order_state($linesCount, $sortedLines);
+                    $canDelete = ($sortedLines === 0);
+                ?>
+                    <tr>
+                        <td class="ds-num"><strong><?php echo ds_h($o['order_number']); ?></strong></td>
+                        <td>
+                            <a href="client.php?<?php echo $tq; ?>&amp;id=<?php echo (int)$o['delegate_client_id']; ?>" style="color:inherit;font-weight:700;text-decoration:none">
+                                <?php echo ds_h($o['client_name']); ?>
+                            </a>
+                        </td>
+                        <td class="ds-num"><?php echo (int)$o['pieces']; ?></td>
+                        <td class="ds-num"><?php echo (int)$o['sorted_pieces']; ?> / <?php echo (int)$o['pieces']; ?></td>
+                        <td><?php echo ds_state_badge($state); ?></td>
+                        <td>
+                            <div style="display:flex;gap:6px;flex-wrap:wrap">
+                                <a class="ds-btn ds-btn-ghost ds-btn-sm" href="order.php?<?php echo $tq; ?>&amp;id=<?php echo (int)$o['id']; ?>">معلومات الطلب</a>
+                                <?php if ($canDelete): ?>
+                                    <button class="ds-btn ds-btn-danger ds-btn-sm" type="button" data-ds-delete-order data-order-id="<?php echo (int)$o['id']; ?>" data-redirect="index.php?<?php echo ds_h($tq); ?>">حذف الطلب</button>
+                                <?php endif; ?>
+                            </div>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+            </tbody>
+        </table>
+    </section>
+    <?php echo ds_pagination_html($paged['page'], $paged['total_pages'], $baseUrl); ?>
 <?php endif; ?>
+
+<section class="ds-stats" aria-label="ملخص الطلبات">
+    <div class="ds-stat"><div class="label">إجمالي الطلبات</div><div class="value ds-num"><?php echo $totalOrders; ?></div></div>
+    <div class="ds-stat"><div class="label">إجمالي القطع</div><div class="value ds-num"><?php echo $totalPieces; ?></div></div>
+    <div class="ds-stat"><div class="label">القطع المفروزة</div><div class="value ds-num"><?php echo $sortedPieces; ?></div></div>
+    <div class="ds-stat"><div class="label">المتبقي للفرز</div><div class="value ds-num"><?php echo $remainingPieces; ?></div></div>
+</section>
 <?php ds_page_end();
