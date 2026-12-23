@@ -15,13 +15,43 @@ function yaman_shein_basket_url_allowed(string $url): bool
         && in_array(strtolower((string)($parts['host'] ?? '')), YAMAN_SHEIN_BASKET_HOSTS, true);
 }
 
-/** First SHEIN basket link on an approval, or '' when the approval has none. */
+/**
+ * True only when the link really is a shared SHEIN cart.
+ *
+ * A plain SHEIN product/store link (ar.shein.com/...-p-123.html,
+ * m.shein.com/...) is not a cart: portal orders carry a free-text link, and
+ * treating every SHEIN host as a basket made normal portal orders
+ * un-approvable without a fetch that could never succeed. Shared carts come
+ * as onelink.shein.com links (or a /cart/share landing URL).
+ */
+function yaman_shein_is_cart_url(string $url): bool
+{
+    $parts = parse_url(trim($url));
+    if (!is_array($parts) || strtolower((string)($parts['scheme'] ?? '')) !== 'https') {
+        return false;
+    }
+    $host = strtolower((string)($parts['host'] ?? ''));
+    if ($host === 'onelink.shein.com') {
+        return true;
+    }
+    if (!in_array($host, YAMAN_SHEIN_BASKET_HOSTS, true)) {
+        return false;
+    }
+    $path = strtolower((string)($parts['path'] ?? ''));
+    if (str_contains($path, '/cart/share') || str_contains($path, '/share/cart')) {
+        return true;
+    }
+    parse_str((string)($parts['query'] ?? ''), $query);
+    return isset($query['shc']) && (string)$query['shc'] !== '';
+}
+
+/** First real SHEIN cart link on an approval, or '' when it has none. */
 function yaman_approval_basket_link(array $rows): string
 {
     foreach ($rows as $row) {
         foreach (['product_link', 'additional_link'] as $col) {
             $link = trim((string)($row[$col] ?? ''));
-            if ($link !== '' && yaman_shein_basket_url_allowed($link)) {
+            if ($link !== '' && yaman_shein_is_cart_url($link)) {
                 return $link;
             }
         }

@@ -59,7 +59,8 @@ try {
     $storedApprovalItemsStmt = $db->prepare('SELECT * FROM order_approval_items WHERE approval_id = ? ORDER BY id');
     $storedApprovalItemsStmt->execute([$approval_id]);
     $storedApprovalItems = $storedApprovalItemsStmt->fetchAll(PDO::FETCH_ASSOC);
-    // A SHEIN basket link must be fetched (products stored on the approval) before approval.
+    // Only a real shared SHEIN cart link must be fetched before approval.
+    // A plain/product link approves directly; its pieces split into lines.
     if (yaman_approval_basket_link($storedApprovalItems) !== '' && !yaman_approval_has_shein_rows($storedApprovalItems)) {
         throw new Exception('اجلب منتجات سلة SHEIN من صفحة الطلب قبل الاعتماد.');
     }
