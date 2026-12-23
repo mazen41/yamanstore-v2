@@ -167,7 +167,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 if (!is_array($sRow) || !empty($sRow['removed'])) continue;
                 $mName = trim((string)($sRow['name'] ?? ''));
                 $mSku = trim((string)($sRow['sku'] ?? $sRow['goods_sn'] ?? ''));
-                $mSar = is_numeric($sRow['unit_price_sar'] ?? null) ? round(max(0.0, (float)$sRow['unit_price_sar']), 2) : 0.0;
+                $mSar = is_numeric($sRow['unit_price_sar'] ?? null) ? round(max(0.0, (float)$sRow['unit_price_sar']), 4) : 0.0;
                 $mQty = max(1, (int)($sRow['quantity'] ?? 1));
                 if ($mName === '' && $mSku === '' && $mSar <= 0) continue;
                 if ($mName === '') $mName = $mSku !== '' ? ('SHEIN SKU ' . $mSku) : 'منتج يدوي';

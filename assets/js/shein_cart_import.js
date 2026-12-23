@@ -129,7 +129,7 @@
             const qty = Math.max(1, Math.min(10000, parseInt(input.value, 10) || 1));
             input.value = qty;
             const price = Math.max(0, Number(priceInput.value) || 0);
-            item.unit_price_sar = Math.round((price + Number.EPSILON) * 100) / 100;
+            item.unit_price_sar = Math.round((price + Number.EPSILON) * 10000) / 10000;
             item.unit_price_yer = Math.round((item.unit_price_sar * rate + Number.EPSILON) * 100) / 100;
             item.quantity = qty;
             const lineSar = Math.round((item.unit_price_sar * qty + Number.EPSILON) * 100) / 100;
@@ -263,7 +263,7 @@
             ${variant ? `<div class="shein-cart-variant">${escapeHtml(variant)}</div>` : ''}
             ${note ? `<div class="shein-cart-note">${escapeHtml(note)}</div>` : ''}
             <div class="shein-cart-price-line">
-                <input type="number" min="0" step="0.01" inputmode="decimal" aria-label="سعر الوحدة بالريال السعودي" name="shein_items[${index}][unit_price_sar]" value="${formatMoney(item.unit_price_sar).replace(/,/g, '')}" class="shein-item-price-sar shein-cart-edit-price">
+                <input type="number" min="0" step="0.0001" inputmode="decimal" aria-label="سعر الوحدة بالريال السعودي" name="shein_items[${index}][unit_price_sar]" value="${Number(item.unit_price_sar || 0)}" class="shein-item-price-sar shein-cart-edit-price">
                 <span class="shein-price-edited hidden shein-cart-price-edited">edited</span>
                 <s class="shein-cart-original-price${original > Number(item.unit_price_sar) ? '' : ' hidden'}">${formatMoney(original)} SAR</s>
                 <span class="shein-cart-discount shein-discount-badge${discountPercent > 0 ? '' : ' hidden'}">−${discountPercent}%</span>
@@ -294,7 +294,7 @@
         card.innerHTML = `<div class="shein-cart-content w-full">
             <span class="inline-block mb-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">يدوي</span>
             <label class="block text-sm font-semibold">اسم المنتج<input type="text" class="shein-item-name mt-1 w-full rounded border p-2" name="shein_items[${formIndex}][name]" value="${escapeHtml(item.name)}"></label>
-            <label class="block text-sm font-semibold">سعر الوحدة (SAR)<input type="number" min="0" step="0.01" inputmode="decimal" class="shein-item-price-sar mt-1 w-full rounded border p-2" name="shein_items[${formIndex}][unit_price_sar]" value="${escapeHtml(item.unit_price_sar)}"></label>
+            <label class="block text-sm font-semibold">سعر الوحدة (SAR)<input type="number" min="0" step="0.0001" inputmode="decimal" class="shein-item-price-sar mt-1 w-full rounded border p-2" name="shein_items[${formIndex}][unit_price_sar]" value="${escapeHtml(item.unit_price_sar)}"></label>
             <label class="block text-sm font-semibold">الكمية<input type="number" min="1" max="10000" class="shein-item-quantity mt-1 w-full rounded border p-2" name="shein_items[${formIndex}][quantity]" value="${escapeHtml(item.quantity)}"></label>
             <label class="block text-sm font-semibold">SKU<input type="text" class="shein-item-sku mt-1 w-full rounded border p-2 dir-ltr" name="shein_items[${formIndex}][sku]" value="${escapeHtml(item.sku)}"></label>
             <label class="block text-sm font-semibold">صورة المنتج<input type="file" accept="image/*" class="item-image-upload mt-1 w-full rounded border p-2" name="item_images[${formIndex}]"></label>
@@ -403,7 +403,11 @@
         if (event.target.matches('.shein-item-quantity, .shein-item-price-sar, .shein-item-name, .shein-item-sku')) recalculate();
     });
     rows.addEventListener('change', event => {
-        if (event.target.matches('.shein-item-price-sar, .shein-item-total-sar') && event.target.value.trim() !== '') {
+        if (event.target.matches('.shein-item-price-sar') && event.target.value.trim() !== '') {
+            const val = Math.max(0, Number(event.target.value) || 0);
+            event.target.value = String(Math.round((val + Number.EPSILON) * 10000) / 10000);
+            recalculate();
+        } else if (event.target.matches('.shein-item-total-sar') && event.target.value.trim() !== '') {
             const val = Math.max(0, Number(event.target.value) || 0);
             event.target.value = (Math.round((val + Number.EPSILON) * 100) / 100).toFixed(2);
             recalculate();
