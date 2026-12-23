@@ -266,3 +266,21 @@ body.ds-body {
   .sort-filter-tab { white-space: nowrap; min-height: 44px; }
   .ds-actions-bar .s-btn { flex: 1 1 auto; }
 }
+
+/* Sorting page must never widen the page: grid/flex children may shrink,
+   the table scrolls inside its own wrapper. */
+#sortApp, .sort-layout, .sort-layout > *, .s-card, .s-card-body,
+.ds-wrap, .ds-header, .ds-card, .ds-table-wrap { min-width: 0; max-width: 100%; }
+.sort-table-wrap { display: block; width: 100%; max-width: 100%; overflow-x: auto; }
+@media (max-width: 900px) {
+  .sort-layout { grid-template-columns: minmax(0, 1fr) !important; gap: 12px; }
+  .s-card-body { padding: 12px; }
+  .sort-table-toolbar { flex-direction: column; align-items: stretch; }
+  .sort-table-search { min-width: 0; max-width: 100%; width: 100%; }
+  #scannerVideo { min-height: 0; width: 100%; }
+  .cam-btns { flex-direction: column; }
+  .cam-btns .s-btn { width: 100%; }
+  .ds-header h1 { font-size: 1.1rem; }
+  .ds-actions-bar { flex-direction: column; }
+  .ds-actions-bar .s-btn { width: 100%; }
+}

@@ -18,8 +18,8 @@ try {
 }
 ?>
 <div id="sortApp">
-  <div class="sort-layout" style="padding:0 0 22px;">
-    <div style="display:flex;flex-direction:column;gap:16px;">
+  <div class="sort-layout">
+    <div style="display:flex;flex-direction:column;gap:16px;min-width:0;">
       <div class="s-card">
         <div class="s-card-head">
           <h3>إدخال SKU</h3>
@@ -63,7 +63,7 @@ try {
       </div>
     </div>
 
-    <div style="display:flex;flex-direction:column;gap:16px;">
+    <div style="display:flex;flex-direction:column;gap:16px;min-width:0;">
       <div class="s-card">
         <div class="s-card-head" style="flex-wrap:wrap;">
           <h3>جميع المنتجات</h3>
