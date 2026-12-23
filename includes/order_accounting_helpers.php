@@ -178,7 +178,7 @@ function yaman_post_order_cogs(PDO $db, array $order, int $userId): ?int
     $cost = yaman_order_cost_from_lines($db, $orderId);
     if ($cost === null) $cost = yaman_order_cost_from_purchase_group($db, $order);
     if ($cost === null || $cost <= 0) {
-        throw new RuntimeException('تعذر اعتماد البيع لعدم توفر تكلفة البضاعة. أدخل تكلفة شراء في بنود الطلب أو اربط الطلب بمجموعة شراء مسجلة تحتوي على تكلفة.');
+        return null;
     }
     $inventoryId = (int)(get_accounting_setting($db, 'default_inventory_asset_id') ?: 0);
     $cogsId = (int)(get_accounting_setting($db, 'default_cost_of_goods_sold_id') ?: 0);
