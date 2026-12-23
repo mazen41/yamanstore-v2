@@ -506,7 +506,7 @@ $total_after_discounts = $subtotal_amount - $calculated_automatic_discount_amoun
                                 </div>
                                 <div>
                                     <label class="block text-sm font-medium text-gray-700 mb-1">الإجمالي <?php echo htmlspecialchars($customer_currency); ?> *</label>
-                                    <input type="number" name="items[0][total]" min="0" step="1" class="w-full p-2 border border-gray-300 rounded-md item-total-input" oninput="updateTotals()" required>
+                                    <input type="number" name="items[0][total]" min="0" step="0.01" class="w-full p-2 border border-gray-300 rounded-md item-total-input" oninput="updateTotals()" required>
                                 </div>
                             </div>
                         </div>
@@ -542,7 +542,7 @@ $total_after_discounts = $subtotal_amount - $calculated_automatic_discount_amoun
                             <?php if (!$allow_no_deposit): ?>
                                 <div>
                                     <label for="paid_amount" class="block text-sm font-medium text-gray-700 mb-1">المبلغ المدفوع *</label>
-                                    <input type="number" id="paid_amount" name="paid_amount" min="0" step="1" class="w-full p-2 border border-gray-300 rounded-md" required oninput="updateTotals()">
+                                    <input type="number" id="paid_amount" name="paid_amount" min="0" step="0.01" class="w-full p-2 border border-gray-300 rounded-md" required oninput="updateTotals()">
                                     <p class="text-xs text-gray-500 mt-1">يجب أن يكون ربع الإجمالي على الأقل: <strong id="requiredPayment">0</strong> <?php echo htmlspecialchars($customer_currency); ?></p>
                                     <p class="text-xs text-red-500 mt-1">ملاحظة: مبلغ الريال السعودي يتم ضربه بـ 140.</p>
                                 </div>
