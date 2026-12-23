@@ -41,7 +41,7 @@ function yaman_order_edit_calculate_line_total(mixed $unitPrice, int $quantity, 
 
 /** Apply only changed item-line values to the saved order subtotal. Manual orders
  * can have unpriced lines, so their stored subtotal remains the base value. */
-function yaman_order_edit_subtotal_after_line_changes(float $storedSubtotal, array $originalItems, array $postedItems, array $damagedItems, bool $manualOverride = false, float $manualSubtotal = 0.0): float
+function yaman_order_edit_subtotal_after_line_changes(float $storedSubtotal, array $originalItems, array $postedItems, array $damagedItems, bool $manualOverride = false, float $manualSubtotal = 0.0, bool $manualOrderLinesAuthoritative = false): float
 {
     if ($manualOverride) return round($manualSubtotal, 2);
     $originalById = [];
@@ -66,6 +66,17 @@ function yaman_order_edit_subtotal_after_line_changes(float $storedSubtotal, arr
         $originalTotal = round((float)($item['total_price'] ?? 0), 2);
         if (array_key_exists($id, $postedById)) $delta += $postedById[$id] - $originalTotal;
         elseif (!isset($transferred[$id])) $delta -= $originalTotal;
+    }
+    // Manual order whose total lives at order level, not in its lines
+    // (stored subtotal != sum of original line totals, e.g. a SKU-only line
+    // with total 0 under a 100,000 order total): once the lines carry prices,
+    // the line totals ARE the order total. Adding the delta on top of the
+    // stale order-level total would double-count it (100,000 + 300,000).
+    $originalLineSum = 0.0;
+    foreach ($originalById as $item) $originalLineSum += round((float)($item['total_price'] ?? 0), 2);
+    $postedLineSum = $delta + $originalLineSum;
+    if ($manualOrderLinesAuthoritative && $originalItems && abs($storedSubtotal - $originalLineSum) > 0.01 && $postedLineSum > 0.009) {
+        return round($postedLineSum, 2);
     }
     return round($storedSubtotal + $delta, 2);
 }

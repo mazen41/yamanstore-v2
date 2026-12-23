@@ -356,7 +356,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
             $posted_item_subtotal = round($posted_item_subtotal, 2);
             $subtotal_amount = yaman_order_edit_subtotal_after_line_changes(
                 (float)$order['subtotal_amount'], $original_items, $posted_items, $posted_damaged_items,
-                $manual_override, $manual_subtotal
+                $manual_override, $manual_subtotal, !$isSheinImportedOrder
             );
             if (!$original_items && array_key_exists('flat_item_count', $order)) {
                 $flatCount = max(1, (int)($_POST['flat_item_count'] ?? $order['flat_item_count'] ?? 1));
@@ -1830,7 +1830,14 @@ function updateAllTotals() {
     });
     const addonsPrice = Math.max(0, Math.min(99999999.99, parseFloat(document.getElementById('addons_price_input')?.value) || 0));
     const addonsDelta = addonsPrice - DB_ADDONS_PRICE;
-    const subtotal = Math.round((DB_SUBTOTAL + subtotalDelta + addonsDelta) * 100) / 100;
+    // Manual order-level total not represented in the lines: once lines are
+    // priced, line totals are the subtotal (no stale total added on top).
+    const originalLineSum = [...originalById.values()].reduce((sum, total) => sum + total, 0);
+    const postedLineSum = originalLineSum + subtotalDelta;
+    const baseSubtotal = (!EDIT_IS_SHEIN && originalById.size > 0 && Math.abs(DB_SUBTOTAL - originalLineSum) > 0.01 && postedLineSum > 0.009)
+        ? postedLineSum
+        : DB_SUBTOTAL + subtotalDelta;
+    const subtotal = Math.round((baseSubtotal + addonsDelta) * 100) / 100;
     document.getElementById('subtotal_input').value = subtotal.toFixed(2);
     // Live piece count = sum of current line quantities (removed lines are no longer in the DOM)
     const livePieceCount = Array.from(document.querySelectorAll('#items-container .item-quantity'))
