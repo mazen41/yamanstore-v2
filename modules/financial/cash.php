@@ -107,7 +107,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $errorMessage === '') {
         }
         if (!in_array($action, ['cash_deposit', 'cash_withdraw'], true)) throw new InvalidArgumentException('اختر إيداعاً نقدياً أو سحباً نقدياً.');
         $rawAmount = $_POST['amount'] ?? null;
-        $amount = is_scalar($rawAmount) ? filter_var((string)$rawAmount, FILTER_VALIDATE_FLOAT) : false;
+        // Accept amounts typed as 100,000 or with Arabic-Indic digits; a
+        // type=number field silently drops those and the submit looks dead.
+        $amountText = is_scalar($rawAmount)
+            ? str_replace([',', '٬', ' ', "\u{00A0}"], '', normalizeArabicDigits(trim((string)$rawAmount)))
+            : '';
+        $amount = $amountText !== '' ? filter_var($amountText, FILTER_VALIDATE_FLOAT) : false;
         if ($amount === false || !is_finite((float)$amount) || (float)$amount <= 0) throw new InvalidArgumentException('أدخل مبلغاً رقمياً أكبر من صفر.');
         $counterRaw = $_POST['counter_account_id'] ?? null;
         $counterId = is_scalar($counterRaw) ? filter_var((string)$counterRaw, FILTER_VALIDATE_INT) : false;
@@ -127,7 +132,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $errorMessage === '') {
             if (!$e instanceof DomainException && !$e instanceof InvalidArgumentException) error_log('Cash deposit deletion failed: ' . $e->getMessage());
             header('Location: cash.php'); exit();
         }
-        $errorMessage = $e->getMessage();
+        error_log('Cash movement failed: ' . $e->getMessage());
+        $_SESSION['cash_movement_error'] = $e->getMessage();
+        header('Location: cash.php');
+        exit();
     }
 }
 
@@ -209,7 +217,8 @@ include '../../includes/header.php';
       <div class="flex items-center justify-between border-b border-gray-200 px-6 py-4"><h2 id="cashModalTitle" class="text-lg font-bold text-gray-900">إيداع نقدي</h2><button type="button" class="rounded p-2 text-gray-400 hover:bg-gray-100 hover:text-gray-800" onclick="closeCashMovement()" aria-label="إغلاق">&times;</button></div>
       <div class="space-y-4 p-6">
         <div class="rounded-lg bg-emerald-50 p-4 text-sm text-gray-700">الرصيد الحالي في الصندوق: <strong id="cashModalBalance" class="text-lg text-emerald-800" dir="ltr"><?= number_format($cashBalance, 2, '.', ',') ?> ريال يمني</strong></div>
-        <div><label for="cashAmount" class="mb-1 block text-sm font-bold text-gray-700">المبلغ (ريال يمني) <span class="text-red-600">*</span></label><input type="number" id="cashAmount" name="amount" min="0.01" step="0.01" required class="w-full rounded-lg border border-gray-300 px-4 py-3 text-left focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200" inputmode="decimal" placeholder="0.00"></div>
+        <div id="cashMovementError" class="hidden rounded-lg border border-red-200 bg-red-50 p-3 text-sm font-semibold text-red-800" role="alert"></div>
+        <div><label for="cashAmount" class="mb-1 block text-sm font-bold text-gray-700">المبلغ (ريال يمني) <span class="text-red-600">*</span></label><input type="text" id="cashAmount" name="amount" required class="w-full rounded-lg border border-gray-300 px-4 py-3 text-left focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200" inputmode="decimal" autocomplete="off" placeholder="0.00"></div>
         <div><label for="cashCounterAccount" class="mb-1 block text-sm font-bold text-gray-700">الحساب المقابل <span class="text-red-600">*</span></label><select id="cashCounterAccount" name="counter_account_id" required class="w-full rounded-lg border border-gray-300 bg-white px-4 py-3"><option value="">اختر الحساب</option><?php foreach ($counterAccounts as $account): ?><option value="<?= (int)$account['id'] ?>" <?= normalizeArabicDigits($account['code']) === '3000' ? 'selected' : '' ?>>[<?= htmlspecialchars($account['code'], ENT_QUOTES, 'UTF-8') ?>] <?= htmlspecialchars($account['name'], ENT_QUOTES, 'UTF-8') ?> — <?= htmlspecialchars($account['type'], ENT_QUOTES, 'UTF-8') ?></option><?php endforeach; ?></select><p class="mt-1 text-xs text-gray-500">يُسجل الإيداع مديناً للصندوق ودائناً للحساب المختار، والسحب بالعكس.</p></div>
         <div><label for="cashNote" class="mb-1 block text-sm font-bold text-gray-700">ملاحظة (اختياري)</label><textarea id="cashNote" name="note" rows="2" maxlength="170" class="w-full rounded-lg border border-gray-300 px-4 py-3" placeholder="أضف بياناً مختصراً للحركة"></textarea></div>
       </div>
@@ -248,11 +257,10 @@ function openCashMovement(action) {
   document.getElementById('cashConfirmButton').textContent = deposit ? 'تأكيد الإيداع' : 'تأكيد السحب';
   document.getElementById('cashConfirmButton').className = `rounded-lg px-5 py-2 font-bold text-white hover:opacity-90 ${deposit ? 'bg-emerald-600' : 'bg-rose-600'}`;
   document.getElementById('cashAmount').value = '';
-  if (deposit) {
-    document.getElementById('cashAmount').removeAttribute('max');
-  } else {
-    document.getElementById('cashAmount').max = String(cashBalanceBefore);
-  }
+  const errorBox=document.getElementById('cashMovementError');
+  if (errorBox) { errorBox.textContent=''; errorBox.classList.add('hidden'); }
+  const confirmButton=document.getElementById('cashConfirmButton');
+  if (confirmButton) confirmButton.disabled=false;
   const counterEl = document.getElementById('cashCounterAccount');
   if (counterEl) {
     const capOpt = Array.from(counterEl.options).find(o => o.text.includes('[3000]'));
@@ -279,15 +287,29 @@ function confirmCashCustomerRefund() {
   if (!Number.isFinite(amount) || amount<=0 || amount>due+0.0005 || amount>cashRefundAvailable+0.0005) { alert('تحقق من المبلغ؛ يجب ألا يتجاوز مستحق العميل أو رصيد الصندوق.'); return false; }
   return window.confirm(`تأكيد دفع ${amount.toLocaleString('en-US',{minimumFractionDigits:3,maximumFractionDigits:3})} ريال يمني نقداً؟`);
 }
+function cashMovementFail(message) {
+  const box=document.getElementById('cashMovementError');
+  if (box) { box.textContent=message; box.classList.remove('hidden'); }
+  return false;
+}
 function confirmCashMovement() {
   const action=document.getElementById('cashMovementAction').value;
-  const amount=Number(document.getElementById('cashAmount').value);
+  const amountInput=document.getElementById('cashAmount');
+  const amountText=String(amountInput.value || '')
+    .replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
+    .replace(/[,٬\s]/g, '');
+  const amount=Number(amountText);
   const counterId=document.getElementById('cashCounterAccount')?.value || '';
-  const label=action === 'cash_deposit' ? 'إيداع نقدي' : 'سحب نقدي';
-  if (!Number.isFinite(amount) || amount <= 0) { alert('أدخل مبلغاً رقمياً أكبر من صفر.'); return false; }
-  if (!counterId) { alert('اختر الحساب المقابل للحركة.'); return false; }
-  if (action === 'cash_withdraw' && amount > cashBalanceBefore + 0.0001) { alert(`الرصيد النقدي غير كافٍ. الرصيد الحالي ${cashBalanceBefore.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})} ريال يمني.`); return false; }
-  return window.confirm(`تأكيد ${label} بمبلغ ${amount.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})} ريال يمني؟`);
+  const errorBox=document.getElementById('cashMovementError');
+  if (errorBox) { errorBox.textContent=''; errorBox.classList.add('hidden'); }
+  if (!action) return cashMovementFail('اختر إيداعاً نقدياً أو سحباً نقدياً أولاً.');
+  if (!Number.isFinite(amount) || amount <= 0) { amountInput.focus(); return cashMovementFail('أدخل مبلغاً رقمياً أكبر من صفر.'); }
+  if (!counterId) return cashMovementFail('اختر الحساب المقابل للحركة.');
+  if (action === 'cash_withdraw' && amount > cashBalanceBefore + 0.0001) return cashMovementFail(`الرصيد النقدي غير كافٍ. الرصيد الحالي ${cashBalanceBefore.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})} ريال يمني.`);
+  amountInput.value=amount.toFixed(2);
+  const button=document.getElementById('cashConfirmButton');
+  if (button) { button.disabled=true; button.textContent='جاري التسجيل...'; }
+  return true;
 }
 document.addEventListener('keydown', event => { if (event.key === 'Escape') { closeCashMovement(); closeCashCustomerRefund(); } });
 </script>
