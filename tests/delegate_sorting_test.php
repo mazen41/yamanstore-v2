@@ -149,5 +149,28 @@ check('delete: unsorted order deleted by its owner', $deleteOk['ok'] === true &&
 // Clients are never hard deleted when they have orders (only toggled).
 check('client: deactivate keeps the row', ds_set_client_active($db, 1, $clientA, false) === true && ds_get_client($db, 1, $clientA)['is_active'] == 0);
 
+// Client delete is safe: orders, lines and log go with the client, no orphans.
+$c2 = ds_save_client($db, 1, ['name' => 'عميل للحذف']);
+$clientC = (int)$c2['id'];
+$orderC = ds_create_order($db, 1, $clientC, 'https://onelink.shein.com/c1', '', $cart);
+check('client delete: setup order created', $orderC['ok'] === true);
+$delClient = ds_delete_client($db, 1, $clientC);
+check('client delete: client removed with its orders', $delClient['ok'] === true && (int)$delClient['deleted_orders'] === 1
+    && ds_get_client($db, 1, $clientC) === null);
+check('client delete: no orphan orders/lines remain',
+    (int)$db->query('SELECT COUNT(*) FROM delegate_orders WHERE delegate_client_id=' . $clientC)->fetchColumn() === 0
+    && (int)$db->query('SELECT COUNT(*) FROM delegate_order_items WHERE delegate_order_id=' . (int)$orderC['id'])->fetchColumn() === 0);
+check('client delete: other delegate cannot delete a client', ds_delete_client($db, 2, $clientA)['ok'] === false);
+
+// Pagination: every delegate list pages once rows exceed a page.
+$rows = range(1, 45);
+$page1 = ds_paginate($rows, 1, 20);
+$page3 = ds_paginate($rows, 3, 20);
+$pageFar = ds_paginate($rows, 99, 20);
+check('pagination: 45 rows = 3 pages of 20/20/5',
+    $page1['total_pages'] === 3 && count($page1['items']) === 20 && count($page3['items']) === 5);
+check('pagination: out-of-range page clamps to last', $pageFar['page'] === 3);
+check('pagination: single page when rows fit', ds_paginate([1, 2], 1, 20)['total_pages'] === 1);
+
 echo "\n$pass passed, $fail failed\n";
 exit($fail === 0 ? 0 : 1);

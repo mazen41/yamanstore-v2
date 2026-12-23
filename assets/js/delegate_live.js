@@ -182,7 +182,8 @@
             return;
         }
         setScanStatus('تم العثور على ' + lines.length + ' سطر للرمز ' + (searchedSku || currentSku), 'ok');
-        scanResults.innerHTML = lines.map(function (l) {
+        var shownLines = lines.slice(0, 30);
+        scanResults.innerHTML = shownLines.map(function (l) {
             var id = Number(l.id);
             var orderId = Number(l.order_id || 0);
             var isSorted = Number(l.is_sorted) === 1;
@@ -202,7 +203,9 @@
                 + '<div style="margin-top:6px"><span class="ds-badge' + (isSorted ? ' ok' : '') + '">' + (isSorted ? 'مفروز' : 'غير مفروز') + '</span></div></div>'
                 + '<div style="display:flex;gap:6px;flex-wrap:wrap">' + infoLink + deleteBtn + '</div>'
                 + '</article>';
-        }).join('');
+        }).join('') + (lines.length > shownLines.length
+            ? '<div class="ds-card sub">يظهر أول ' + shownLines.length + ' سطر من ' + lines.length + ' — حدّد وافرز ثم ابحث مجدداً لبقية السطور.</div>'
+            : '');
         updateBulkButtons();
     }
 
