@@ -771,6 +771,7 @@ include '../../includes/header.php';
                     const deleteButton = event.target.closest('.delete-btn');
                     const basketId = deleteButton.dataset.basketId;
                     if (!confirm('هل أنت متأكد من حذف هذه السلة؟ لا يمكن التراجع عن هذا الإجراء.')) return;
+                    deleteButton.disabled = true;
 
                     try {
                         const response = await fetch('api/delete_basket.php', {
@@ -806,6 +807,9 @@ include '../../includes/header.php';
                     } catch (error) {
                         console.error('Deletion Error:', error);
                         alert('خطأ: ' + error.message);
+                    } finally {
+                        deleteButton.disabled = false;
+                        if (typeof hideLoading === 'function') hideLoading();
                     }
                 }
             });

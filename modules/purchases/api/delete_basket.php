@@ -28,7 +28,6 @@ if (!isset($_SESSION['user_id'])) {
     exit();
 }
 
-require_once '../../../config/database.php';
 require_once '../../../includes/check_permissions.php';
 
 $user_id = $_SESSION['user_id'];
