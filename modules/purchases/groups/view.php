@@ -428,7 +428,7 @@ include '../../../includes/header.php';
                     <p class="text-md font-semibold text-gray-800">صافي الربح / الخسارة</p>
                     <div class="flex items-center justify-center gap-2 mt-2">
                         <i class="<?php echo $profit_icon; ?> text-xl <?php echo $profit_color; ?>"></i>
-                        <p class="text-3xl font-bold <?php echo $profit_color; ?>"><?php echo number_format(abs($stats['profit'])); ?></p>
+                        <p class="text-3xl font-bold <?php echo $profit_color; ?>" dir="ltr"><?php echo ($stats['profit'] < -0.005 ? '-' : '') . number_format(abs($stats['profit'])); ?></p>
                         <span class="text-md font-semibold <?php echo $profit_color; ?>">ر.ي</span>
                     </div>
                 </div>
