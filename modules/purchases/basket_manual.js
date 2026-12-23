@@ -336,7 +336,7 @@ function updateTotals() {
     const finalOverrideYer = document.getElementById('final_price_override');
     if (finalOverrideYer && document.activeElement !== finalOverrideYer) finalOverrideYer.value = grandTotalYer.toFixed(2);
     const finalOverrideSar = document.getElementById('finalPriceOverrideSar');
-    if (finalOverrideSar && document.activeElement !== finalOverrideSar) finalOverrideSar.value = grandTotalSar.toFixed(2);
+    if (finalOverrideSar && document.activeElement !== finalOverrideSar) finalOverrideSar.value = grandTotalSar.toFixed(4);
 
     // Update all conversion badges
     updateAllBadges(rate);

@@ -125,7 +125,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
         $grand_total_yer = 0; // Recalculated below; never trust the hidden browser total.
         $final_price_override_sar = $sanitize_decimal($_POST['final_price_override_sar'] ?? 0);
         if ($final_price_override_sar > 0) {
-            $final_price_override = $final_price_override_sar * $yer_exchange_rate;
+            $final_price_override = round($final_price_override_sar * $yer_exchange_rate, 2);
         }
 
         foreach ([$sar_amount, $shipping_cost, $subtotal_amount, $manual_discount_yer, $points_discount_yer, $club_discount_yer, $final_price_override ?? 0] as $money_input) {
@@ -171,7 +171,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
         $tax_amount_yer = $tax_amount;
         $grand_total_yer = $final_total;
         if ($final_price_override !== null && $final_price_override > 0) {
-            if (abs($final_price_override - $final_total) > 0.01) {
+            $sarMatches = $final_price_override_sar > 0
+                && abs(round($final_price_override_sar, 4) - round($final_total / $yer_exchange_rate, 4)) <= 0.0002;
+            if (!$sarMatches && abs(round($final_price_override, 2) - round($final_total, 2)) > 0.02) {
                 throw new Exception('السعر النهائي يجب أن يطابق المجموع المحسوب. استخدم حقول الخصم لتعديل الإجمالي.');
             }
         }
@@ -1141,7 +1143,7 @@ include '../../includes/header.php';
                                         <div class="fin-final-box-cell sar-cell">
                                             <div class="cell-label">🇸🇦 SAR</div>
                                             <input type="number" name="final_price_override_sar" id="finalPriceOverrideSar"
-                                                step="0.01" min="0" class="fin-input" placeholder="0.00"
+                                                step="0.0001" min="0" class="fin-input" placeholder="0.0000"
                                                 style="direction:ltr; text-align:left;">
                                         </div>
                                         <div class="fin-final-box-cell yer-cell">
