@@ -1,0 +1,25 @@
+name: Deploy to staging
+
+on:
+  push:
+    branches:
+      - fix/delegate-scanner-scan
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy branch to staging.yamanstore.org
+        env:
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key
+          chmod 600 ~/.ssh/staging_key
+          ssh -i ~/.ssh/staging_key -o StrictHostKeyChecking=accept-new root@72.61.177.197 \
+            "runuser -u yamanstg -- git -C /home/yamanstg/htdocs/staging.yamanstore.org fetch origin && runuser -u yamanstg -- git -C /home/yamanstg/htdocs/staging.yamanstore.org checkout -B fix/delegate-scanner-scan origin/fix/delegate-scanner-scan && runuser -u yamanstg -- git -C /home/yamanstg/htdocs/staging.yamanstore.org rev-parse --short HEAD"
