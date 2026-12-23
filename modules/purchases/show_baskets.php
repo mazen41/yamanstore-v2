@@ -574,9 +574,13 @@ include '../../includes/header.php';
                         $total_subtotal_yer += $basket['subtotal_amount_yer'] ?? $basket['subtotal_amount'] ?? 0;
                         $total_subtotal_sar += $basket['sar_amount'] ?? 0;
                         $total_final_yer += $basket['grand_total_yer'] ?? $basket['final_amount'] ?? 0;
-                        $total_final_sar += ($basket['grand_total_yer'] ?? $basket['final_amount'] ?? 0) / ($basket['yer_exchange_rate'] ?? 140);
+                        $total_final_sar += ($basket['grand_total_yer'] ?? $basket['final_amount'] ?? 0) / (($basket['yer_exchange_rate'] ?? 0) ?: 140);
                     ?>
-                        <tr id="basket-row-<?php echo $basket['id']; ?>">
+                        <tr id="basket-row-<?php echo $basket['id']; ?>"
+                            data-subtotal-yer="<?php echo number_format((float)($basket['subtotal_amount_yer'] ?? $basket['subtotal_amount'] ?? 0), 2, '.', ''); ?>"
+                            data-subtotal-sar="<?php echo number_format((float)($basket['sar_amount'] ?? 0), 2, '.', ''); ?>"
+                            data-final-yer="<?php echo number_format((float)($basket['grand_total_yer'] ?? $basket['final_amount'] ?? 0), 2, '.', ''); ?>"
+                            data-final-sar="<?php echo number_format((float)($basket['grand_total_yer'] ?? $basket['final_amount'] ?? 0) / (($basket['yer_exchange_rate'] ?? 0) ?: 140), 2, '.', ''); ?>">
                             <td><?php echo $index + 1; ?></td>
                             <td>
                                 <strong class="copyable-text" data-tooltip="اضغط للنسخ" data-copy-text="<?php echo htmlspecialchars((string) ($basket['basket_name'] ?? 'سلة بدون اسم')); ?>">
@@ -597,7 +601,7 @@ include '../../includes/header.php';
                             </td>
                             <td>
                                 <div><strong><?php echo number_format($basket['grand_total_yer'] ?? $basket['final_amount'] ?? 0, 2); ?> YER</strong></div>
-                                <small><?php echo number_format(($basket['grand_total_yer'] ?? $basket['final_amount'] ?? 0) / ($basket['yer_exchange_rate'] ?? 140), 2); ?> SAR</small>
+                                <small><?php echo number_format(($basket['grand_total_yer'] ?? $basket['final_amount'] ?? 0) / (($basket['yer_exchange_rate'] ?? 0) ?: 140), 2); ?> SAR</small>
                             </td>
                             <td>
                                 <?php
@@ -643,12 +647,12 @@ include '../../includes/header.php';
                     <tr style="background-color: #f8f9fa; font-weight: bold; border-top: 2px solid #dee2e6;">
                         <td colspan="6" style="text-align: center; font-size: 16px;">الإجمالي</td>
                         <td style="font-size: 16px;">
-                            <div><strong><?php echo number_format($total_subtotal_yer, 2); ?> YER</strong></div>
-                            <small><?php echo number_format($total_subtotal_sar, 2); ?> SAR</small>
+                            <div><strong id="basketTotalSubtotalYer"><?php echo number_format($total_subtotal_yer, 2); ?> YER</strong></div>
+                            <small id="basketTotalSubtotalSar"><?php echo number_format($total_subtotal_sar, 2); ?> SAR</small>
                         </td>
                         <td style="font-size: 16px;">
-                            <div><strong><?php echo number_format($total_final_yer, 2); ?> YER</strong></div>
-                            <small><?php echo number_format($total_final_sar, 2); ?> SAR</small>
+                            <div><strong id="basketTotalFinalYer"><?php echo number_format($total_final_yer, 2); ?> YER</strong></div>
+                            <small id="basketTotalFinalSar"><?php echo number_format($total_final_sar, 2); ?> SAR</small>
                         </td>
                         <td colspan="6"></td>
                     </tr>
@@ -795,10 +799,32 @@ include '../../includes/header.php';
                         const data = await response.json();
                         if (data.success) {
                             const rowToRemove = document.getElementById('basket-row-' + basketId);
-                            if (rowToRemove) {
-                                rowToRemove.style.transition = 'opacity 0.5s ease';
-                                rowToRemove.style.opacity = '0';
-                                setTimeout(() => rowToRemove.remove(), 500);
+                            if (rowToRemove) rowToRemove.remove();
+                            // Footer totals must follow the rows that remain,
+                            // not the page-load sum (stale after a delete).
+                            const fmt = v => v.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+                            let subYer = 0, subSar = 0, finYer = 0, finSar = 0;
+                            const remainingRows = tableBody.querySelectorAll('tr[id^="basket-row-"]');
+                            remainingRows.forEach((row, i) => {
+                                subYer += parseFloat(row.dataset.subtotalYer) || 0;
+                                subSar += parseFloat(row.dataset.subtotalSar) || 0;
+                                finYer += parseFloat(row.dataset.finalYer) || 0;
+                                finSar += parseFloat(row.dataset.finalSar) || 0;
+                                if (row.cells[0]) row.cells[0].textContent = String(i + 1);
+                            });
+                            const setTotal = (id, value, currency) => {
+                                const el = document.getElementById(id);
+                                if (el) el.textContent = fmt(value) + ' ' + currency;
+                            };
+                            setTotal('basketTotalSubtotalYer', subYer, 'YER');
+                            setTotal('basketTotalSubtotalSar', subSar, 'SAR');
+                            setTotal('basketTotalFinalYer', finYer, 'YER');
+                            setTotal('basketTotalFinalSar', finSar, 'SAR');
+                            if (remainingRows.length === 0 && !document.getElementById('basketEmptyRow')) {
+                                const emptyRow = document.createElement('tr');
+                                emptyRow.id = 'basketEmptyRow';
+                                emptyRow.innerHTML = '<td colspan="14" style="text-align:center;padding:24px;">لا توجد سلال</td>';
+                                tableBody.appendChild(emptyRow);
                             }
                             alert('تم حذف السلة بنجاح');
                         } else {
