@@ -191,9 +191,16 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         $shein_items = $manualCardRows;
         if ($manualCardRows) {
             $flatItemCount = min($maxOrderQuantity, max(1, $manualCardPieces));
-            $flatOrderTotal = $manualCardTotalYer;
         }
-        if (!is_numeric($flatOrderTotal) || !is_finite((float)$flatOrderTotal) || (float)$flatOrderTotal < 0 || (float)$flatOrderTotal > $maxOrderTotal) {
+        // items[0][total] is entered in YER ("الإجمالي (ريال يمني)"): save it
+        // exactly, with no exchange-rate multiplication. Priced manual cards
+        // only fill the total when the field is zero, so an SKU-only card
+        // cannot zero an entered total.
+        $enteredTotalYer = is_numeric($flatOrderTotal) && is_finite((float)$flatOrderTotal)
+            ? (float)$flatOrderTotal
+            : -1.0;
+        $flatOrderTotal = yaman_resolve_manual_order_total_yer(max(0.0, $enteredTotalYer), $manualCardTotalYer);
+        if ($enteredTotalYer < 0 || $flatOrderTotal > $maxOrderTotal) {
             $errors[] = 'تعذر حفظ الطلب بسبب تجاوز الحد المسموح لإجمالي الطلب أو عدد القطع.';
             $flatOrderTotal = 0;
         }
@@ -201,16 +208,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             $errors[] = 'تعذر حفظ الطلب بسبب تجاوز الحد المسموح لإجمالي الطلب أو عدد القطع.';
             $flatItemCount = 1;
         }
-        if (!$manualCardRows) {
-            $rawTotalSar = round(max(0.0, (float)$flatOrderTotal), 2);
-            $flatOrderTotal = round($rawTotalSar * $default_exchange_rate, 2);
-            if ($flatOrderTotal > $maxOrderTotal) {
-                $errors[] = 'تعذر حفظ الطلب بسبب تجاوز الحد المسموح لإجمالي الطلب أو عدد القطع.';
-                $flatOrderTotal = 0;
-            } elseif ($rawTotalSar > 0) {
+        if (!$manualCardRows && (float)$flatOrderTotal > 0) {
                 $firstRowNotes = trim((string)($submittedCartItems['notes'] ?? ''));
                 $firstRowName = $firstRowNotes !== '' ? $firstRowNotes : 'منتج يدوي';
-                $unitPriceSar = $flatItemCount > 0 ? round($rawTotalSar / $flatItemCount, 4) : 0.0;
+                // SAR unit price is reference only, derived from the YER total.
+                $unitPriceSar = ($flatItemCount > 0 && $default_exchange_rate > 0)
+                    ? round(((float)$flatOrderTotal / $default_exchange_rate) / $flatItemCount, 4)
+                    : 0.0;
                 $unitPriceYer = $flatItemCount > 0 ? round($flatOrderTotal / $flatItemCount, 4) : 0.0;
                 $shein_items = [[
                     'upload_index' => 0,
@@ -225,7 +229,6 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                     'notes' => $firstRowNotes,
                     'is_generic_manual' => true,
                 ]];
-            }
         }
         $notes = trim((string)($submittedCartItems['notes'] ?? $notes));
         $order_link = trim((string)($submittedCartItems['product_link'] ?? $order_link));
@@ -1227,7 +1230,7 @@ $oldCouponCode = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['coupon
                                     </div>
                                     <div>
                                         <div>
-                                            <label class="block text-sm font-medium text-gray-700 mb-2">الإجمالي (ريال)</label>
+                                            <label class="block text-sm font-medium text-gray-700 mb-2">الإجمالي (ريال يمني YER)</label>
                                             <input type="number" name="items[0][total]" value="<?php echo htmlspecialchars($oldItemTotal, ENT_QUOTES, 'UTF-8'); ?>" min="0" max="99999999.99" step="0.01" class="form-input item-total-input" oninput="updateTotals()">
                                         </div>
                                     </div>
@@ -1892,17 +1895,16 @@ document.addEventListener('DOMContentLoaded', () => {
         const totalInput = document.querySelector('input[name="items[0][total]"]');
         if (event.detail) {
             const wasManualOnly = sheinImportedQuantity === null;
-            const sheinRate = Number(event.detail.exchange_rate_sar_yer) || DEFAULT_EXCHANGE_RATE;
             sheinImportedQuantity = Number(event.detail.item_count) || 0;
             sheinImportedTotalYer = Number(event.detail.cart_total_yer) || 0;
-            // If transitioning from manual mode with pre-entered manual money/qty/SKUs, convert SAR to YER and preserve as manual rows
+            // If transitioning from manual mode with pre-entered manual money/qty/SKUs, preserve them as manual rows (manualTotal is already YER)
             const preEnteredGroups = Array.from(document.querySelectorAll('#sheinSkuGroups [data-shein-index]')).map(group => ({
                 name: (group.querySelector('.shein-name')?.value || '').trim(),
                 sku: (group.querySelector('.shein-sku')?.value || '').trim(),
             })).filter(g => g.sku !== '' || g.name !== '');
             if (wasManualOnly && !manualOnlyDrivenByCards && (manualTotal > 0 || (manualQtyTouched && manualQuantity > 0) || preEnteredGroups.length > 0)) {
                 const preQty = Math.max(1, manualQuantity || preEnteredGroups.length || 1);
-                const preTotalYer = Math.round((manualTotal * sheinRate + Number.EPSILON) * 100) / 100;
+                const preTotalYer = Math.round((manualTotal + Number.EPSILON) * 100) / 100;
                 const prePerRow = preTotalYer > 0 ? Math.floor((preTotalYer / preQty) * 100) / 100 : 0;
                 const preRem = preTotalYer > 0 ? Math.round((preTotalYer - prePerRow * preQty) * 100) / 100 : 0;
                 const notesEl = document.querySelector('textarea[name="items[0][notes]"]');
@@ -1982,9 +1984,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (totalInput && quantityInput) {
             const rawInputTotal = parseFloat(totalInput.value) || 0;
-            baseSubtotal = (sheinImportedQuantity === null && !manualOnlyDrivenByCards)
-                ? Math.round((rawInputTotal * DEFAULT_EXCHANGE_RATE + Number.EPSILON) * 100) / 100
-                : rawInputTotal;
+            // The total field is YER: preview it exactly as entered, matching
+            // the PHP save (no exchange-rate multiplication).
+            baseSubtotal = rawInputTotal;
             totalQuantity = parseInt(quantityInput.value, 10) || 0;
         }
         const subtotal = Math.round((baseSubtotal + Number.EPSILON) * 100) / 100;
