@@ -306,11 +306,12 @@ include '../../includes/header.php';
               <option value="">كل المجموعات</option>
               <?php
               try {
+                  $selectedGroupId = (int)($_GET['purchase_group_id'] ?? 0);
                   $groupsStmt = $db->query("SELECT id, group_name, group_number FROM purchase_groups ORDER BY created_at DESC LIMIT 500");
                   foreach ($groupsStmt->fetchAll(PDO::FETCH_ASSOC) as $pgRow) {
                       $gLabel = trim(($pgRow['group_number'] ?? '') . ' - ' . ($pgRow['group_name'] ?? ''));
                       if ($gLabel === '-') { $gLabel = 'مجموعة #' . (int)$pgRow['id']; }
-                      echo '<option value="' . (int)$pgRow['id'] . '">' . htmlspecialchars($gLabel) . '</option>';
+                      echo '<option value="' . (int)$pgRow['id'] . '"' . ((int)$pgRow['id'] === $selectedGroupId ? ' selected' : '') . '>' . htmlspecialchars($gLabel) . '</option>';
                   }
               } catch (Throwable $e) {
                   // keep dropdown with default option only if table is not available
@@ -981,8 +982,19 @@ function fireFromInput() {
 
 document.addEventListener('DOMContentLoaded', function() {
   if (purchaseGroupSelect) {
+    // Restore the linked filter (?purchase_group_id=) and keep the URL in
+    // sync so the filtered view can be shared; pagination reuses this state.
+    var urlGroupId = new URLSearchParams(window.location.search).get('purchase_group_id') || '';
+    if (urlGroupId && purchaseGroupSelect.querySelector('option[value="' + urlGroupId + '"]')) {
+      purchaseGroupSelect.value = urlGroupId;
+    }
+    state.purchaseGroupId = purchaseGroupSelect.value || '';
     purchaseGroupSelect.addEventListener('change', function() {
       state.purchaseGroupId = this.value || '';
+      var url = new URL(window.location.href);
+      if (state.purchaseGroupId) { url.searchParams.set('purchase_group_id', state.purchaseGroupId); }
+      else { url.searchParams.delete('purchase_group_id'); }
+      window.history.replaceState(null, '', url.toString());
       $('skuPickWrap').style.display = 'none';
       hideMsg();
     });
