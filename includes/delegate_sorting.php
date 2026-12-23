@@ -348,17 +348,13 @@ function ds_create_order(PDO $db, int $ownerId, int $clientId, string $sheinLink
     }
 }
 
-/** Deletes an order only when none of its lines is sorted. */
+/** Hard delete: order row, its lines and sorting-log records, sorted or not.
+ * Delegate orders carry no payments or journal entries (independent subsystem). */
 function ds_delete_order(PDO $db, int $ownerId, int $orderId): array
 {
     $order = ds_get_order($db, $ownerId, $orderId);
     if ($order === null) {
         return ['ok' => false, 'message' => 'غير مصرح: هذا الطلب ليس ضمن طلباتك.', 'status' => 403];
-    }
-    $sorted = $db->prepare('SELECT COUNT(*) FROM delegate_order_items WHERE delegate_order_id = ? AND is_sorted = 1');
-    $sorted->execute([$orderId]);
-    if ((int)$sorted->fetchColumn() > 0) {
-        return ['ok' => false, 'message' => 'لا يمكن حذف طلب بدأ فرزه.', 'status' => 422];
     }
     $own = !$db->inTransaction();
     if ($own) {

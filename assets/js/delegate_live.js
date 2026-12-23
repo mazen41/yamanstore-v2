@@ -186,11 +186,13 @@
             var id = Number(l.id);
             var orderId = Number(l.order_id || 0);
             var isSorted = Number(l.is_sorted) === 1;
-            var action = isSorted
-                ? '<button class="ds-btn ds-btn-ghost" type="button" style="min-height:44px" data-scan-action="unsort" data-line-id="' + id + '">إلغاء الفرز</button>'
-                : '<button class="ds-btn ds-btn-primary" type="button" style="min-height:44px" data-scan-action="sort" data-line-id="' + id + '">فرز</button>';
+            // Result row carries exactly two actions: معلومات الطلب and حذف الطلب.
+            // Sorting happens through the bulk buttons above the results.
             var infoLink = orderId > 0
                 ? '<a class="ds-btn ds-btn-ghost" style="min-height:44px" href="order.php?token=' + encodeURIComponent(pageToken) + '&id=' + orderId + '">معلومات الطلب</a>'
+                : '';
+            var deleteBtn = orderId > 0
+                ? '<button class="ds-btn ds-btn-danger" type="button" style="min-height:44px" data-scan-action="delete-order" data-order-id="' + orderId + '">حذف الطلب</button>'
                 : '';
             return '<article class="ds-line' + (isSorted ? ' is-sorted' : '') + '">'
                 + '<div><input type="checkbox" class="ds-pick" value="' + id + '" aria-label="تحديد" style="width:20px;height:20px"></div>'
@@ -198,7 +200,7 @@
                 + '<div class="sub">العميل: ' + esc(l.client_name) + ' · الطلب: <span class="ds-num">' + esc(l.order_number) + '</span>'
                 + ' · الكمية: <span class="ds-num">' + Number(l.qty) + '</span></div>'
                 + '<div style="margin-top:6px"><span class="ds-badge' + (isSorted ? ' ok' : '') + '">' + (isSorted ? 'مفروز' : 'غير مفروز') + '</span></div></div>'
-                + '<div style="display:flex;gap:6px;flex-wrap:wrap">' + action + infoLink + '</div>'
+                + '<div style="display:flex;gap:6px;flex-wrap:wrap">' + infoLink + deleteBtn + '</div>'
                 + '</article>';
         }).join('');
         updateBulkButtons();
@@ -300,6 +302,20 @@
         scanResults.addEventListener('click', function (event) {
             var btn = event.target.closest('[data-scan-action]');
             if (!btn) { return; }
+            if (btn.dataset.scanAction === 'delete-order') {
+                if (!window.confirm('سيتم حذف الطلب نهائياً بجميع منتجاته. هل تريد المتابعة؟')) { return; }
+                btn.disabled = true;
+                DS.postJson('ajax/order_delete.php', { order_id: Number(btn.dataset.orderId) }).then(function (res) {
+                    if (res.success) {
+                        DS.toast(res.message || 'تم حذف الطلب', 'ok');
+                        if (currentSku) { searchSku(currentSku, false); }
+                    } else {
+                        btn.disabled = false;
+                        DS.toast(res.message || 'تعذر حذف الطلب', 'err');
+                    }
+                });
+                return;
+            }
             applyLines([Number(btn.dataset.lineId)], btn.dataset.scanAction === 'sort');
         });
         scanResults.addEventListener('change', function (event) {

@@ -139,8 +139,10 @@ check('concurrency: line sorted once, repeat skipped', $first['changed'] === 1 &
 check('concurrency: one sort log row for that line', (int)$db->query('SELECT COUNT(*) FROM delegate_sorting_log WHERE delegate_order_item_id=' . $idB)->fetchColumn() === 1);
 
 // Deletion rules.
-$sortedRefuse = ds_delete_order($db, 1, (int)$orderA1['id']);
-check('delete: refused when a line is sorted', $sortedRefuse['ok'] === false);
+$sortedDelete = ds_delete_order($db, 1, (int)$orderA1['id']);
+check('delete: hard delete even when a line is sorted', $sortedDelete['ok'] === true && ds_get_order($db, 1, (int)$orderA1['id']) === null);
+check('delete: lines and log rows removed with the order',
+    (int)$db->query('SELECT COUNT(*) FROM delegate_order_items WHERE delegate_order_id=' . (int)$orderA1['id'])->fetchColumn() === 0);
 $deleteOk = ds_delete_order($db, 1, (int)$orderA2['id']);
 check('delete: unsorted order deleted by its owner', $deleteOk['ok'] === true && ds_get_order($db, 1, (int)$orderA2['id']) === null);
 

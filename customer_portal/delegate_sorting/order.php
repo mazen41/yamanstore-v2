@@ -90,7 +90,7 @@ try {
 
 <?php if ($sortedLines === 0): ?>
 <div class="ds-card" id="dsOrderDelete" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
-    <span class="sub">يمكن حذف الطلب قبل بدء فرزه.</span>
+    <span class="sub">حذف الطلب نهائي ويشمل جميع منتجاته.</span>
     <button class="ds-btn ds-btn-danger" type="button" data-ds-delete-order data-order-id="<?php echo (int)$order['id']; ?>">حذف الطلب</button>
 </div>
 <?php endif; ?>
