@@ -248,8 +248,16 @@ function openCashMovement(action) {
   document.getElementById('cashConfirmButton').textContent = deposit ? 'تأكيد الإيداع' : 'تأكيد السحب';
   document.getElementById('cashConfirmButton').className = `rounded-lg px-5 py-2 font-bold text-white hover:opacity-90 ${deposit ? 'bg-emerald-600' : 'bg-rose-600'}`;
   document.getElementById('cashAmount').value = '';
-  document.getElementById('cashAmount').max = deposit ? '' : String(cashBalanceBefore);
-  document.getElementById('cashCounterAccount').value = Array.from(document.getElementById('cashCounterAccount').options).find(o => o.text.includes('[3000]'))?.value || '';
+  if (deposit) {
+    document.getElementById('cashAmount').removeAttribute('max');
+  } else {
+    document.getElementById('cashAmount').max = String(cashBalanceBefore);
+  }
+  const counterEl = document.getElementById('cashCounterAccount');
+  if (counterEl) {
+    const capOpt = Array.from(counterEl.options).find(o => o.text.includes('[3000]'));
+    if (capOpt) counterEl.value = capOpt.value;
+  }
   document.getElementById('cashNote').value = '';
   modal.classList.remove('hidden'); modal.classList.add('flex');
   setTimeout(() => document.getElementById('cashAmount').focus(), 120);
@@ -274,8 +282,10 @@ function confirmCashCustomerRefund() {
 function confirmCashMovement() {
   const action=document.getElementById('cashMovementAction').value;
   const amount=Number(document.getElementById('cashAmount').value);
+  const counterId=document.getElementById('cashCounterAccount')?.value || '';
   const label=action === 'cash_deposit' ? 'إيداع نقدي' : 'سحب نقدي';
   if (!Number.isFinite(amount) || amount <= 0) { alert('أدخل مبلغاً رقمياً أكبر من صفر.'); return false; }
+  if (!counterId) { alert('اختر الحساب المقابل للحركة.'); return false; }
   if (action === 'cash_withdraw' && amount > cashBalanceBefore + 0.0001) { alert(`الرصيد النقدي غير كافٍ. الرصيد الحالي ${cashBalanceBefore.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})} ريال يمني.`); return false; }
   return window.confirm(`تأكيد ${label} بمبلغ ${amount.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})} ريال يمني؟`);
 }
