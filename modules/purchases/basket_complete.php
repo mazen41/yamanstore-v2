@@ -857,7 +857,11 @@ include '../../includes/header.php';
                 </div>
             <?php endif; ?>
 
-            <form method="POST" id="basketForm" enctype="multipart/form-data">
+            <?php
+            $isPost = $_SERVER['REQUEST_METHOD'] === 'POST';
+            $oldB = static fn(string $k, string $default = ''): string => htmlspecialchars($isPost ? (string)($_POST[$k] ?? $default) : $default, ENT_QUOTES, 'UTF-8');
+            ?>
+            <form method="POST" id="basketForm" enctype="multipart/form-data" data-has-post="<?php echo $isPost ? '1' : '0'; ?>">
                 <?php echo yaman_csrf_field(); ?>
                 <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
 
@@ -871,12 +875,14 @@ include '../../includes/header.php';
                                     <label class="form-label" for="basket_name"><span class="required">*</span> اسم
                                         السلة</label>
                                     <input type="text" id="basket_name" name="basket_name" class="form-control"
+                                        value="<?php echo $oldB('basket_name'); ?>"
                                         placeholder="مثال: سلة شراء يناير 2025" required>
                                 </div>
                                 <div class="form-group">
                                     <label class="form-label" for="basket_code"><i class="fas fa-barcode"></i> كود السلة
                                         (اختياري)</label>
                                     <input type="text" id="basket_code" name="basket_code" class="form-control"
+                                        value="<?php echo $oldB('basket_code'); ?>"
                                         placeholder="سيتم إنشاؤه تلقائياً إذا تُرك فارغاً">
                                     <small style="color: #6b7280; font-size: 0.75rem; margin-top: 0.25rem; display: block;">
                                         <i class="fas fa-info-circle"></i> اتركه فارغاً للإنشاء التلقائي (مثال: BASKET-20251115-123948)
@@ -884,21 +890,21 @@ include '../../includes/header.php';
                                 </div>
                                 <div class="form-group">
                                     <label class="form-label" for="account_number"><i class="fas fa-hashtag"></i> رقم الحساب</label>
-                                    <input type="text" id="account_number" name="account_number" class="form-control" placeholder="أدخل رقم الحساب العددي هنا">
+                                    <input type="text" id="account_number" name="account_number" class="form-control" value="<?php echo $oldB('account_number'); ?>" placeholder="أدخل رقم الحساب العددي هنا">
                                 </div>
                                 <div class="form-group">
                                     <label class="form-label" for="purchase_date"><i class="fas fa-calendar"></i> تاريخ الشراء</label>
                                     <input type="date" id="purchase_date" name="purchase_date" class="form-control"
-                                        value="<?php echo date('Y-m-d'); ?>">
+                                        value="<?php echo $oldB('purchase_date', date('Y-m-d')); ?>">
                                 </div>
                                 <div class="form-group">
                                     <label class="form-label" for="expected_delivery_date"><i class="fas fa-calendar-check"></i> تاريخ التسليم المتوقع</label>
-                                    <input type="date" id="expected_delivery_date" name="expected_delivery_date" class="form-control">
+                                    <input type="date" id="expected_delivery_date" name="expected_delivery_date" class="form-control" value="<?php echo $oldB('expected_delivery_date'); ?>">
                                 </div>
                                 <div class="form-group md:col-span-2">
                                     <label class="form-label" for="notes"><i class="fas fa-sticky-note"></i> ملاحظات / تفاصيل إضافية</label>
                                     <textarea name="notes" id="notes" class="form-control" rows="2"
-                                        placeholder="ملاحظات اختيارية"></textarea>
+                                        placeholder="ملاحظات اختيارية"><?php echo $oldB('notes'); ?></textarea>
                                 </div>
                                 <div class="form-group">
                                     <label class="form-label" for="attachment"><i class="fas fa-paperclip"></i> رفع مرفق (اختياري)</label>
@@ -917,22 +923,25 @@ include '../../includes/header.php';
                             <div class="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
                                 <div class="form-group">
                                     <label for="paymentSourceType" class="form-label">اختر نوع المصدر</label>
+                                    <?php $oldPayType = $isPost ? (string)($_POST['payment_source_type'] ?? '') : ''; ?>
                                     <select name="payment_source_type" id="paymentSourceType" class="form-select">
-                                        <option value="" selected>-- بدون تحديد --</option>
-                                        <option value="bank_account">حساب بنكي</option>
-                                        <option value="purchase_card">بطاقة شراء</option>
+                                        <option value="" <?php echo $oldPayType === '' ? 'selected' : ''; ?>>-- بدون تحديد --</option>
+                                        <option value="bank_account" <?php echo $oldPayType === 'bank_account' ? 'selected' : ''; ?>>حساب بنكي</option>
+                                        <option value="purchase_card" <?php echo $oldPayType === 'purchase_card' ? 'selected' : ''; ?>>بطاقة شراء</option>
                                     </select>
                                 </div>
-                                <div id="paymentSourceDetails" style="display: none;">
-                                    <div class="form-group" id="bankAccountSelector" style="display: none;">
+                                <div id="paymentSourceDetails" style="display: <?php echo $oldPayType !== '' ? 'block' : 'none'; ?>;">
+                                    <div class="form-group" id="bankAccountSelector" style="display: <?php echo $oldPayType === 'bank_account' ? 'block' : 'none'; ?>;">
                                         <label for="bankAccountSearch" class="form-label">ابحث عن الحساب البنكي</label>
                                         <input type="text" id="bankAccountSearch" class="form-control"
                                             placeholder="اكتب اسم البنك أو رقم الحساب..." style="margin-bottom: 10px;">
                                         <label for="bankAccountSelect" class="form-label">اختر الحساب البنكي</label>
+                                        <?php $oldBankId = $isPost ? (string)($_POST['payment_source_id_bank'] ?? '') : ''; ?>
                                         <select name="payment_source_id_bank" id="bankAccountSelect" class="form-select">
                                             <option value="">-- اختر الحساب --</option>
                                             <?php foreach ($bank_accounts as $account): ?>
                                                 <option value="<?php echo $account['id']; ?>"
+                                                    <?php echo $oldBankId === (string)$account['id'] ? 'selected' : ''; ?>
                                                     data-balance="<?php echo $account['current_balance']; ?>">
                                                     <?php echo htmlspecialchars($account['bank_name'] . ' (' . $account['account_number'] . ') - Balance: ' . number_format($account['current_balance'], 2) . ' YER'); ?>
                                                 </option>
@@ -940,15 +949,17 @@ include '../../includes/header.php';
                                         </select>
                                     </div>
 
-                                    <div class="form-group" id="purchaseCardSelector" style="display: none;">
+                                    <div class="form-group" id="purchaseCardSelector" style="display: <?php echo $oldPayType === 'purchase_card' ? 'block' : 'none'; ?>;">
                                         <label for="purchaseCardSearch" class="form-label">ابحث عن بطاقة الشراء</label>
                                         <input type="text" id="purchaseCardSearch" class="form-control"
                                             placeholder="اكتب اسم البطاقة أو رقمها..." style="margin-bottom: 10px;">
                                         <label for="purchaseCardSelect" class="form-label">اختر بطاقة الشراء</label>
+                                        <?php $oldCardId = $isPost ? (string)($_POST['payment_source_id_purchase'] ?? '') : ''; ?>
                                         <select name="payment_source_id_purchase" id="purchaseCardSelect" class="form-select">
                                             <option value="">-- اختر البطاقة --</option>
                                             <?php foreach ($purchase_cards as $card): ?>
                                                 <option value="<?php echo $card['id']; ?>"
+                                                    <?php echo $oldCardId === (string)$card['id'] ? 'selected' : ''; ?>
                                                     data-balance="<?php echo $card['balance']; ?>">
                                                     <?php echo htmlspecialchars($card['card_name'] . ' (' . $card['card_number'] . ') - الرصيد: ' . number_format($card['balance'], 2) . ' YER | المؤجل المتبقي: ' . number_format((float)($card['deferred_discount_remaining'] ?? 0), 2) . ' YER'); ?>
                                                 </option>
@@ -996,7 +1007,7 @@ include '../../includes/header.php';
                                 <div class="fin-row">
                                     <span class="fin-label"><i class="fas fa-box-open" style="color:var(--primary);"></i> عدد المنتجات</span>
                                     <input type="number" name="total_products" id="totalProductsInput"
-                                        class="fin-input" value="0" style="width:80px; direction:ltr;">
+                                        class="fin-input" value="<?php echo $oldB('total_products', '0'); ?>" style="width:80px; direction:ltr;">
                                 </div>
 
                                 <!-- ── Main Amounts ── -->
@@ -1007,12 +1018,12 @@ include '../../includes/header.php';
                                     <span class="fin-label"><i class="fas fa-file-invoice-dollar" style="color:var(--primary);"></i> المجموع قبل الخصم</span>
                                     <div class="fin-dual-inputs">
                                         <div class="fin-input-wrap sar">
-                                            <input type="number" name="sar_amount" id="sarInput" step="0.0001" min="0" value="0" class="fin-input" placeholder="0.0000">
-                                            <input type="hidden" name="basket_amount_source" id="basketAmountSource" value="yer">
+                                            <input type="number" name="sar_amount" id="sarInput" step="0.0001" min="0" value="<?php echo $oldB('sar_amount', '0'); ?>" class="fin-input" placeholder="0.0000">
+                                            <input type="hidden" name="basket_amount_source" id="basketAmountSource" value="<?php echo $oldB('basket_amount_source', 'yer'); ?>">
                                             <span class="fin-currency-badge">SAR</span>
                                         </div>
                                         <div class="fin-input-wrap yer">
-                                            <input type="number" name="subtotal_amount" id="subtotalInput" step="0.01" min="0" value="0" class="fin-input" placeholder="0.00">
+                                            <input type="number" name="subtotal_amount" id="subtotalInput" step="0.01" min="0" value="<?php echo $oldB('subtotal_amount', '0'); ?>" class="fin-input" placeholder="0.00">
                                             <span class="fin-currency-badge">YER</span>
                                         </div>
                                     </div>
@@ -1023,11 +1034,11 @@ include '../../includes/header.php';
                                     <span class="fin-label"><i class="fas fa-shipping-fast" style="color:#0ea5e9;"></i> تكلفة الشحن</span>
                                     <div class="fin-dual-inputs">
                                         <div class="fin-input-wrap sar">
-                                            <input type="number" name="shipping_cost_sar" id="shippingCostSar" step="0.01" min="0" value="0" class="fin-input" placeholder="0.00">
+                                            <input type="number" name="shipping_cost_sar" id="shippingCostSar" step="0.01" min="0" value="<?php echo $oldB('shipping_cost_sar', '0'); ?>" class="fin-input" placeholder="0.00">
                                             <span class="fin-currency-badge">SAR</span>
                                         </div>
                                         <div class="fin-input-wrap yer">
-                                            <input type="number" name="shipping_cost" id="shippingCost" step="0.01" min="0" value="0" class="fin-input" placeholder="0.00">
+                                            <input type="number" name="shipping_cost" id="shippingCost" step="0.01" min="0" value="<?php echo $oldB('shipping_cost', '0'); ?>" class="fin-input" placeholder="0.00">
                                             <span class="fin-currency-badge">YER</span>
                                         </div>
                                     </div>
@@ -1037,11 +1048,12 @@ include '../../includes/header.php';
                                 <div class="fin-row" style="flex-wrap:wrap; gap:6px;">
                                     <span class="fin-label"><i class="fas fa-percent" style="color:#f59e0b;"></i> نسبة الضريبة</span>
                                     <div style="display:flex; align-items:center; gap:7px;">
-                                        <input type="number" name="tax_rate" id="taxRate" step="0.01" min="0" max="100" value="0"
+                                        <input type="number" name="tax_rate" id="taxRate" step="0.01" min="0" max="100" value="<?php echo $oldB('tax_rate', '0'); ?>"
                                             class="fin-input" style="width:60px; direction:ltr;">
                                         <span style="font-size:12px; color:var(--gray-500); font-weight:700;">%</span>
                                         <label style="display:flex; align-items:center; gap:4px; font-size:12px; color:var(--gray-700); cursor:pointer; font-weight:600;">
                                             <input type="checkbox" name="tax_included" id="taxIncluded"
+                                                <?php echo ($isPost && !empty($_POST['tax_included'])) ? 'checked' : ''; ?>
                                                 style="accent-color:var(--primary); width:14px; height:14px;"> شامل
                                         </label>
                                     </div>

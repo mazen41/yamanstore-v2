@@ -533,6 +533,13 @@
             importedCart.items.forEach(item => { item._fetched_quantity = Number(item.quantity) || 1; });
         }
         requestedLineCount.value = String(initData.requestedLineCount || importedCart.items?.length || 1);
+    } else if (Array.isArray(window.yamanInitialManualSheinRows) && window.yamanInitialManualSheinRows.length > 0) {
+        manualRows = window.yamanInitialManualSheinRows.map(r => ({
+            name: String(r.name || ''),
+            sku: String(r.sku || r.goods_sn || ''),
+            unit_price_sar: r.unit_price_sar !== undefined ? String(r.unit_price_sar) : '',
+            quantity: r.quantity !== undefined ? String(r.quantity) : '1',
+        }));
     }
 
     renderRows();

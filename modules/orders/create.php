@@ -1385,6 +1385,10 @@ window.yamanInitialSheinImport = <?php echo json_encode(
     ] : null,
     JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
 ); ?>;
+window.yamanInitialManualSheinRows = <?php echo json_encode(
+    array_values(array_filter(is_array($_POST['shein_items'] ?? null) ? $_POST['shein_items'] : [], 'is_array')),
+    JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
+); ?>;
 document.addEventListener('DOMContentLoaded', () => {
     const basketUrlEl = document.getElementById('sheinBasketUrl');
     if (basketUrlEl && !basketUrlEl.value && <?php echo json_encode($oldBasketLink); ?>) {

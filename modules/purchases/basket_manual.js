@@ -31,8 +31,9 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     });
     const isEditPage = basketFormEl && basketFormEl.dataset.mode === 'edit';
+    const hasPostValues = basketFormEl && basketFormEl.dataset.hasPost === '1';
 
-    if (!isEditPage) {
+    if (!isEditPage && !hasPostValues) {
         const inputsToClear = [
             'sarInput', 'subtotalInput', 'shippingCost', 'shippingCostSar',
             'taxRate', 'manualDiscountInput', 'points_discount', 'club_discount',
