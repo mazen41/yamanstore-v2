@@ -62,7 +62,7 @@ function yaman_recalculate_invoice_and_order_paid(PDO $db, int $invoiceId, int $
                     $newStatus = 'partially_paid';
                 }
             }
-            $db->prepare("UPDATE customer_invoices SET paid_amount = ?, remaining_amount = GREATEST(0, total_amount - ?), status = ?, updated_at = NOW() WHERE id = ?")
+            $db->prepare("UPDATE customer_invoices SET paid_amount = ?, remaining_amount = total_amount - ?, status = ?, updated_at = NOW() WHERE id = ?")
                 ->execute([$netInvPaid, $netInvPaid, $newStatus, $invoiceId]);
         }
     }

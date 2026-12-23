@@ -121,7 +121,7 @@ if ($invoice_id > 0) {
     
     // Calculate remaining balance
     $remaining_amount = round($total_amount_for_invoice - $total_paid_for_invoice, 2);
-    if ($remaining_amount < 0) $remaining_amount = 0; // Prevent negative values due to float precision
+    if ($remaining_amount < 0 && $remaining_amount > -0.005) $remaining_amount = 0; // float dust only; real overpayment stays negative (credit)
 }
 
 // Fetch Customer Data and Unpaid Invoices if customer_id is provided (and no specific invoice was selected)
@@ -304,9 +304,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $real_paid = (float)($pd_stmt->fetchColumn() ?? 0);
             $current_remaining = $real_total - $real_paid;
 
-            if ($current_remaining <= 0 || $amount - $current_remaining > 0.009) {
-                $error_message = 'مبلغ الدفعة يتجاوز المبلغ المتبقي على الفاتورة (' . number_format(max(0, $current_remaining), 2) . ').';
-            }
+            // Overpayment is allowed: paying above the remaining leaves a
+            // negative remaining (customer credit) on the invoice/order.
         }
     }
 
@@ -335,10 +334,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $locked_out_stmt->execute([(int)$locked_invoice['order_id']]);
                     $locked_paid_val = max(0.0, $locked_paid_val - (float)$locked_out_stmt->fetchColumn());
                 }
-                $locked_remaining = (float)$locked_invoice['total_amount'] - $locked_paid_val;
-                if ($locked_remaining <= 0 || $amount - $locked_remaining > 0.009) {
-                    throw new Exception('مبلغ الدفعة يتجاوز المبلغ المتبقي على الفاتورة (' . number_format(max(0, $locked_remaining), 2) . ').');
-                }
+                // Overpayment allowed under the row lock too (see above).
             }
             $locked_source_order = null;
             if ($payment_method === 'order_transfer') {
