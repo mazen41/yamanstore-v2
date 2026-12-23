@@ -67,7 +67,7 @@ function ds_page_start(string $title, string $backHref = 'index.php', string $bo
         <nav class="ds-portal-nav" aria-label="تنقل بوابة المندوب">
             <a class="ds-nav-link<?php echo $activeNav === 'orders' ? ' is-active' : ''; ?>" href="index.php?<?php echo $tq; ?>">الطلبات</a>
             <a class="ds-nav-link<?php echo $activeNav === 'clients' ? ' is-active' : ''; ?>" href="clients.php?<?php echo $tq; ?>">العملاء</a>
-            <a class="ds-nav-link<?php echo $activeNav === 'sorting' ? ' is-active' : ''; ?>" href="scan.php?<?php echo $tq; ?>">الفرز</a>
+            <a class="ds-nav-link<?php echo $activeNav === 'sorting' ? ' is-active' : ''; ?>" href="sorting.php?<?php echo $tq; ?>">الفرز</a>
         </nav>
         <?php endif; ?>
     </div>

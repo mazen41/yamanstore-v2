@@ -494,3 +494,63 @@ function ds_find_owned_lines_by_sku(PDO $db, int $ownerId, string $sku): array
     $stmt->execute([$ownerId, $ownerId, $sku]);
     return $stmt->fetchAll(PDO::FETCH_ASSOC);
 }
+/**
+ * Every line of this delegate's orders for the sorting table (no money fields).
+ * Filters: free search, sorted state (all|sorted|unsorted), order date range,
+ * order sorting state (none|partial|complete).
+ */
+function ds_list_items(PDO $db, int $ownerId, array $filters = []): array
+{
+    $params = [$ownerId];
+    $where = 'o.delegate_customer_id = ?';
+    $search = trim((string)($filters['q'] ?? ''));
+    if ($search !== '') {
+        $where .= ' AND (i.product_name LIKE ? OR i.sku LIKE ? OR o.order_number LIKE ? OR c.name LIKE ?)';
+        $like = '%' . $search . '%';
+        array_push($params, $like, $like, $like, $like);
+    }
+    $state = (string)($filters['state'] ?? 'all');
+    if ($state === 'sorted') {
+        $where .= ' AND i.is_sorted = 1';
+    } elseif ($state === 'unsorted') {
+        $where .= ' AND i.is_sorted = 0';
+    }
+    $from = trim((string)($filters['from'] ?? ''));
+    if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $from)) {
+        $where .= ' AND DATE(o.created_at) >= ?';
+        $params[] = $from;
+    }
+    $to = trim((string)($filters['to'] ?? ''));
+    if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $to)) {
+        $where .= ' AND DATE(o.created_at) <= ?';
+        $params[] = $to;
+    }
+    $stmt = $db->prepare("
+        SELECT i.id, i.sku, i.product_name, i.image_url, i.variant, i.qty,
+               i.is_sorted, i.sorted_at, i.created_at,
+               o.id AS order_id, o.order_number, o.created_at AS order_created_at,
+               c.name AS client_name
+        FROM delegate_order_items i
+        JOIN delegate_orders o ON o.id = i.delegate_order_id AND o.delegate_customer_id = ?
+        JOIN delegate_clients c ON c.id = o.delegate_client_id AND c.delegate_customer_id = o.delegate_customer_id
+        WHERE $where
+        ORDER BY i.is_sorted ASC, o.id DESC, i.id ASC
+    ");
+    // First placeholder is the JOIN owner scope, the rest follow $where order.
+    $stmt->execute(array_merge([$ownerId], $params));
+    $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+    $orderState = (string)($filters['order_state'] ?? '');
+    if (in_array($orderState, ['none', 'partial', 'complete'], true)) {
+        $byOrder = [];
+        foreach ($rows as $row) {
+            $byOrder[(int)$row['order_id']][] = $row;
+        }
+        $rows = array_values(array_filter($rows, static function ($row) use ($byOrder, $orderState) {
+            $lines = $byOrder[(int)$row['order_id']];
+            $sorted = count(array_filter($lines, static fn($l) => (int)$l['is_sorted'] === 1));
+            return ds_order_state(count($lines), $sorted) === $orderState;
+        }));
+    }
+    return $rows;
+}
