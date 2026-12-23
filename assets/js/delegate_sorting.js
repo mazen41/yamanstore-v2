@@ -129,11 +129,6 @@
     // ---- Order: fetch basket, review, save ------------------------------------
     var currentImport = null;
 
-    function money(value, digits) {
-        var n = Number(value) || 0;
-        return n.toLocaleString('en-US', { minimumFractionDigits: digits || 2, maximumFractionDigits: digits || 2 });
-    }
-
     function escapeHtml(text) {
         var div = document.createElement('div');
         div.textContent = text == null ? '' : String(text);
@@ -297,5 +292,5 @@
         bindLineTabs();
     });
 
-    window.DelegateSorting = { toast: toast, postJson: postJson, money: money };
+    window.DelegateSorting = { toast: toast, postJson: postJson };
 })();

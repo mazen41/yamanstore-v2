@@ -62,6 +62,21 @@ try {
     $ownerId = $portalCustomerId > 0 ? $portalCustomerId : $userId;
     yaman_shein_store_import($token, $result, $ownerType, $ownerId);
     $result['import_token'] = $token;
+    if ($portalCustomerId > 0) {
+        // Delegate portal shows no money at all: strip every price, currency,
+        // exchange-rate, total, discount and remaining field from the payload
+        // sent to the browser. The session copy above keeps the full cart.
+        $stripMoney = static function ($value) use (&$stripMoney) {
+            if (!is_array($value)) return $value;
+            $out = [];
+            foreach ($value as $key => $item) {
+                if (is_string($key) && preg_match('/price|sar|yer|exchange|total|discount|remaining|amount|currency|cost/i', $key)) continue;
+                $out[$key] = $stripMoney($item);
+            }
+            return $out;
+        };
+        $result = $stripMoney($result);
+    }
     echo json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 } catch (Throwable $e) {
     http_response_code(422);
