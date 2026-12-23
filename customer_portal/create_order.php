@@ -543,7 +543,7 @@ $total_after_discounts = $subtotal_amount - $calculated_automatic_discount_amoun
                                 <div>
                                     <label for="paid_amount" class="block text-sm font-medium text-gray-700 mb-1">المبلغ المدفوع *</label>
                                     <input type="number" id="paid_amount" name="paid_amount" min="0" step="0.01" class="w-full p-2 border border-gray-300 rounded-md" required oninput="updateTotals()">
-                                    <p class="text-xs text-gray-500 mt-1">يجب أن يكون ربع الإجمالي على الأقل: <strong id="requiredPayment">0</strong> <?php echo htmlspecialchars($customer_currency); ?></p>
+                                    <p id="requiredPaymentHint" class="text-xs text-gray-500 mt-1">يجب أن يكون ربع الإجمالي على الأقل: <strong id="requiredPayment">0</strong> <?php echo htmlspecialchars($customer_currency); ?></p>
                                     <p class="text-xs text-red-500 mt-1">ملاحظة: مبلغ الريال السعودي يتم ضربه بـ 140.</p>
                                 </div>
 
@@ -815,7 +815,9 @@ $total_after_discounts = $subtotal_amount - $calculated_automatic_discount_amoun
                 }
                 
                 const reqEl = document.getElementById('requiredPayment');
-                if(reqEl) reqEl.textContent = fmt(requiredPayment);
+                if (reqEl) reqEl.textContent = fmt(requiredPayment);
+                const reqHint = document.getElementById('requiredPaymentHint');
+                if (reqHint) reqHint.classList.toggle('hidden', requiredPayment <= 0 || paidVal >= requiredPayment);
             }
         }
 
