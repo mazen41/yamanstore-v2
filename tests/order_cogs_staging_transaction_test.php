@@ -58,11 +58,9 @@ try {
     $db->prepare("INSERT INTO customer_orders (order_number,customer_id,order_date,total_amount,final_amount,status) VALUES (?, ?, CURRENT_DATE, 1, 1, 'new')")
         ->execute(['COGS-NO-SOURCE-' . bin2hex(random_bytes(4)),$customerId]);
     $noCostOrder=['id'=>(int)$db->lastInsertId(),'order_number'=>'COGS-NO-SOURCE','final_amount'=>1,'purchase_group_id'=>null,'basket_id'=>null];
-    $rejected=false;
-    try { yaman_post_order_cogs($db,$noCostOrder,1); }
-    catch (RuntimeException $e) { $rejected=str_contains($e->getMessage(),'تكلفة البضاعة'); }
-    cogs_test_assert($rejected,'An order without a cost source must be refused with the Arabic cost message.');
-    echo "PASS no-cost-source check: approval cost posting refused with the Arabic error.\n";
+    $noCostResult=yaman_post_order_cogs($db,$noCostOrder,1);
+    cogs_test_assert($noCostResult===null,'An order without a cost source must post no COGS and must not block the sale.');
+    echo "PASS no-cost-source check: no COGS posted, sale not blocked.\n";
 } finally {
     if ($db->inTransaction()) $db->rollBack();
 }

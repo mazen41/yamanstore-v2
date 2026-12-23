@@ -139,6 +139,20 @@ function yaman_apply_order_status_accounting(PDO $db, array $order, string $newS
         if ($restoredRevenue) yaman_post_order_cogs($db,$order,$userId);
         $db->prepare("UPDATE customer_invoices SET status='issued',updated_at=NOW() WHERE order_id=?")->execute([$orderId]);
     }
+
+    if (!$newCancelled && yaman_order_status_is_delivered($db,$newStatus)) {
+        // The sale is final on delivery. COGS may not have posted at
+        // create/approve time when the cost source (purchase group/basket)
+        // was only linked afterwards, so post it here -- exactly once,
+        // guarded inside yaman_post_order_cogs -- provided the revenue
+        // entry it belongs to is active.
+        $activeRevenue=$db->prepare("SELECT 1 FROM journal_entries je WHERE je.source_module='orders' AND je.source_id=?
+            AND NOT EXISTS (SELECT 1 FROM journal_entries r WHERE r.source_module='orders_reversal' AND r.source_id=je.id
+                AND NOT EXISTS (SELECT 1 FROM journal_entries rr WHERE rr.source_module='orders_reversal_reversal' AND rr.source_id=r.id))
+            LIMIT 1 FOR UPDATE");
+        $activeRevenue->execute([$orderId]);
+        if ($activeRevenue->fetchColumn()) yaman_post_order_cogs($db,$order,$userId);
+    }
 }
 
 function yaman_reverse_active_order_cogs(PDO $db, int $orderId, string $entryDate, string $description, int $userId): ?int
@@ -163,9 +177,11 @@ function yaman_post_order_cogs(PDO $db, array $order, int $userId): ?int
     $orderId = (int)$order['id'];
     if ($orderId < 1) throw new InvalidArgumentException('معرف الطلب غير صالح لحساب تكلفة المبيعات.');
 
-    $orderLock=$db->prepare('SELECT id FROM customer_orders WHERE id=? FOR UPDATE');
+    $orderLock=$db->prepare('SELECT * FROM customer_orders WHERE id=? FOR UPDATE');
     $orderLock->execute([$orderId]);
-    if (!$orderLock->fetchColumn()) throw new RuntimeException('الطلب غير موجود لحساب تكلفة المبيعات.');
+    $freshOrder=$orderLock->fetch(PDO::FETCH_ASSOC);
+    if (!$freshOrder) throw new RuntimeException('الطلب غير موجود لحساب تكلفة المبيعات.');
+    $order=array_merge($order,$freshOrder);
 
     // Code guard and the unique (order_id, entry_type) key protect retries.
     $active = $db->prepare("SELECT je.id FROM journal_entries je WHERE je.source_module='orders_cogs' AND je.source_id=?
@@ -211,9 +227,13 @@ function yaman_order_cost_from_lines(PDO $db, int $orderId): ?float
         if ($line['line_cost']===null || $line['line_cost']==='') return null;
         $unit=(float)$line['line_cost']; $qty=(int)$line['quantity'];
         if (!is_finite($unit) || $unit<0 || $qty<0) throw new RuntimeException('تكلفة أحد بنود الطلب أو كميته غير صالحة؛ راجع بيانات التكلفة قبل الاعتماد.');
+        // cost_price defaults to 0 when no purchase cost was recorded for a
+        // line. That must not mask the purchase-group/basket cost.
+        if ($qty>0 && $unit<=0) return null;
         $sum += $unit*$qty; $seen=true;
     }
-    return $seen ? round($sum,2) : null;
+    $sum=round($sum,2);
+    return ($seen && $sum>0) ? $sum : null;
 }
 
 /** Allocate the active inventory purchases in a purchase group by order value. */
@@ -226,13 +246,25 @@ function yaman_order_cost_from_purchase_group(PDO $db, array $order): ?float
     }
     if ($groupId<1) return null;
     $inventoryId=(int)(get_accounting_setting($db,'default_inventory_asset_id')?:0);
-    if ($inventoryId<1) return null;
-    $poolStmt=$db->prepare("SELECT COALESCE(SUM(CASE WHEN ji.type='debit' THEN ji.amount ELSE -ji.amount END),0)
-        FROM journal_entries je JOIN journal_entry_items ji ON ji.entry_id=je.id JOIN purchase_baskets pb ON pb.id=je.source_id
-        WHERE je.source_module='baskets' AND pb.purchase_group_id=? AND ji.account_id=?
-          AND NOT EXISTS (SELECT 1 FROM journal_entries r WHERE r.source_module='baskets_reversal' AND r.source_id=je.id
-            AND NOT EXISTS (SELECT 1 FROM journal_entries rr WHERE rr.source_module='baskets_reversal_reversal' AND rr.source_id=r.id))");
-    $poolStmt->execute([$groupId,$inventoryId]); $pool=round((float)$poolStmt->fetchColumn(),2);
+    $purchasesId=(int)(get_accounting_setting($db,'default_purchases_account_id')?:0);
+    $poolAccountIds=array_values(array_unique(array_filter([$inventoryId,$purchasesId])));
+    $pool=0.0;
+    if ($poolAccountIds) {
+        $placeholders=implode(',',array_fill(0,count($poolAccountIds),'?'));
+        $poolStmt=$db->prepare("SELECT COALESCE(SUM(CASE WHEN ji.type='debit' THEN ji.amount ELSE -ji.amount END),0)
+            FROM journal_entries je JOIN journal_entry_items ji ON ji.entry_id=je.id JOIN purchase_baskets pb ON pb.id=je.source_id
+            WHERE je.source_module='baskets' AND pb.purchase_group_id=? AND ji.account_id IN ($placeholders)
+              AND NOT EXISTS (SELECT 1 FROM journal_entries r WHERE r.source_module='baskets_reversal' AND r.source_id=je.id
+                AND NOT EXISTS (SELECT 1 FROM journal_entries rr WHERE rr.source_module='baskets_reversal_reversal' AND rr.source_id=r.id))");
+        $poolStmt->execute(array_merge([$groupId],$poolAccountIds)); $pool=round((float)$poolStmt->fetchColumn(),2);
+    }
+    if ($pool<=0) {
+        // No journal pool (e.g. basket saved before accounting was linked):
+        // use the baskets' recorded purchase totals for the group.
+        $basketStmt=$db->prepare("SELECT COALESCE(SUM(COALESCE(grand_total_yer, final_amount, 0)),0)
+            FROM purchase_baskets WHERE purchase_group_id=? AND COALESCE(status,'') NOT IN ('cancelled','canceled','rejected')");
+        $basketStmt->execute([$groupId]); $pool=round((float)$basketStmt->fetchColumn(),2);
+    }
     $orderId=(int)($order['id']??0);
     $valueStmt=$db->prepare("SELECT COALESCE(SUM(final_amount),0) FROM customer_orders WHERE purchase_group_id=? AND (status NOT IN ('cancelled','canceled','returned') OR id=?)");
     $valueStmt->execute([$groupId,$orderId]); $groupValue=(float)$valueStmt->fetchColumn();
