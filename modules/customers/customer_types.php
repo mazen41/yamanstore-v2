@@ -163,6 +163,10 @@ try {
         $tiers_stmt->execute([$type['id']]);
         $type['tiers'] = $tiers_stmt->fetchAll(PDO::FETCH_ASSOC);
     }
+    // Break the reference: without this, the rendering foreach below writes
+    // each row into the last element, duplicating the second-last type
+    // (same id twice) and dropping the last one.
+    unset($type);
 } catch (PDOException $e) {
     $customer_types = [];
     $error_message = "خطأ في الاتصال بقاعدة البيانات: " . $e->getMessage();
