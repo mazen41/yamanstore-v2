@@ -210,7 +210,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
             || (is_numeric($item['total'] ?? null) && is_finite((float)$item['total']) && (float)$item['total'] > 0);
         $isGenericManual = ($name === 'قطع يدوية' && $sku === '');
         if ($id === 0 && $name === '' && $sku === '' && !$hasPrice) return false;
-        if ($name === '' || (!$isGenericManual && $sku === '' && !$hasPrice)) {
+        // A line carrying only an SKU (or only a price) is valid, as at create time;
+        // its name may be empty and is preserved from the stored line on save.
+        if (!$isGenericManual && $sku === '' && !$hasPrice) {
             if ($id > 0 && $name === '' && $sku === '' && !$hasPrice) {
                 foreach ($original_items as $original) {
                     if ((int)$original['id'] !== $id) continue;
@@ -578,8 +580,11 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                 }
                 $item_notes  = $item['notes'] ?? ($item['notes_hidden'] ?? '');
                 $item_link   = $item['link'] ?? ($item['link_hidden'] ?? '');
-                $item_name   = $item['name'] ?? '';
                 $item_id     = intval($item['id'] ?? 0);
+                $item_name   = trim((string)($item['name'] ?? ''));
+                if ($item_name === '' && $item_id > 0 && isset($existing_items_map[$item_id])) {
+                    $item_name = (string)($existing_items_map[$item_id]['product_name'] ?? '');
+                }
                 $itemImagePath = null;
                 $existing_item_for_image = $existing_items_map[$item_id] ?? [];
                 $isImportedSheinLine = $isSheinImportedOrder
@@ -969,13 +974,14 @@ include '../../includes/header.php';
     <div class="max-w-7xl mx-auto px-4">
 
         <?php if ($error_message): ?>
-            <div class="bg-red-100 border-r-4 border-red-500 text-red-700 p-4 mb-4 rounded shadow-sm">
+            <div id="editSaveError" role="alert" class="bg-red-100 border-r-4 border-red-500 text-red-700 p-4 mb-4 rounded shadow-sm">
                 <p class="font-bold">خطأ!</p>
                 <p><?php echo htmlspecialchars($error_message); ?></p>
                 <?php if (str_contains($error_message, 'أعد تحميل الصفحة')): ?>
                     <a class="inline-flex mt-2 underline font-semibold" href="edit.php?id=<?php echo $order_id; ?>">إعادة تحميل الصفحة</a>
                 <?php endif; ?>
             </div>
+            <script>document.getElementById('editSaveError')?.scrollIntoView({behavior:'smooth',block:'center'});</script>
         <?php endif; ?>
 
         <form method="POST" id="editOrderForm" enctype="multipart/form-data" novalidate>
@@ -1111,7 +1117,7 @@ include '../../includes/header.php';
                                             </div>
                                         </td>
                                         <td class="p-2">
-                                            <input type="number" name="items[<?php echo $index; ?>][quantity]" value="<?php echo $item['quantity'] ?? 1; ?>" min="1" class="form-input text-center item-quantity text-sm">
+                                            <input type="number" name="items[<?php echo $index; ?>][quantity]" value="<?php echo $item['quantity'] ?? 1; ?>" data-previous-quantity="<?php echo max(1, (int)($item['quantity'] ?? 1)); ?>" min="1" max="10000" class="form-input text-center item-quantity text-sm">
                                         </td>
                                         <td class="p-2">
                                             <label class="text-xs text-gray-500">سعر الوحدة (YER)
@@ -1595,8 +1601,22 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!event.target.matches('.item-quantity')) return;
         const row = event.target.closest('.item-row');
         if (row.querySelector('.shein-cart-card')) updateSheinLineTotal(row.querySelector('.shein-cart-card'));
-        else if (row.querySelector('.price-edited-flag')?.value === '1' && row.querySelector('.item-unit-price')?.value.trim() !== '') updateLineTotal(row);
-        else updateAllTotals();
+        else if (row.querySelector('.item-unit-price')?.value.trim() !== '') updateLineTotal(row);
+        else {
+            // No unit price recorded: scale the line total by the quantity change
+            // so raising quantity recalculates the total instead of keeping it flat.
+            const qtyInput = event.target;
+            const totalInput = row.querySelector('.item-total');
+            const quantity = Math.max(1, Math.min(10000, parseInt(qtyInput.value, 10) || 1));
+            const previous = Math.max(1, parseInt(qtyInput.dataset.previousQuantity, 10) || quantity);
+            if (totalInput && previous !== quantity) {
+                const unitYer = (parseFloat(totalInput.value) || 0) / previous;
+                totalInput.value = (Math.round(unitYer * quantity * 100) / 100).toFixed(2);
+            }
+            qtyInput.value = String(quantity);
+            qtyInput.dataset.previousQuantity = String(quantity);
+            updateAllTotals();
+        }
     });
     itemsContainer?.addEventListener('input', event => {
         if (event.target.matches('.item-unit-price')) {
@@ -1816,7 +1836,18 @@ function updateAllTotals() {
     const livePieceCount = Array.from(document.querySelectorAll('#items-container .item-quantity'))
         .reduce((sum, input) => sum + (parseInt(input.value, 10) || 0), 0);
     const piecesInput = document.getElementById('edit_total_pieces_input');
-    if (piecesInput) piecesInput.value = String(livePieceCount);
+    if (piecesInput) {
+        // Follow line-quantity changes, but never erase extra pieces the admin
+        // typed into عدد القطع (they become new empty lines on save).
+        const lastLive = parseInt(piecesInput.dataset.lastLivePieces || '', 10);
+        const typed = parseInt(piecesInput.value, 10) || 0;
+        if (Number.isFinite(lastLive) && typed > lastLive) {
+            piecesInput.value = String(Math.max(livePieceCount, typed + (livePieceCount - lastLive)));
+        } else {
+            piecesInput.value = String(livePieceCount);
+        }
+        piecesInput.dataset.lastLivePieces = String(livePieceCount);
+    }
     // Minimum = pieces of SHEIN/SKU rows still in the list (never the originally fetched count)
     if (piecesInput) {
         let liveFetchedPieces = 0;
