@@ -83,6 +83,7 @@ try {
             .no-print { display: none; }
         }
     </style>
+<link rel="stylesheet" href="../assets/css/portal-responsive.css">
 </head>
 <body>
     <div class="invoice-container">
@@ -170,5 +171,6 @@ try {
         // Auto print on load (optional)
         // window.onload = function() { window.print(); }
     </script>
+<script>document.addEventListener('DOMContentLoaded',function(){document.querySelectorAll('table').forEach(function(t){if(t.parentElement&&!t.parentElement.classList.contains('portal-table-wrap')&&!t.parentElement.classList.contains('sort-table-wrap')){var w=document.createElement('div');w.className='portal-table-wrap';t.parentNode.insertBefore(w,t);w.appendChild(t);}});});</script>
 </body>
 </html>

@@ -41,6 +41,7 @@ $orders = $orders_stmt->fetchAll(PDO::FETCH_ASSOC);
         * { font-family: 'Cairo', sans-serif; }
         .status-badge { @apply px-3 py-1 rounded-full text-xs font-bold; }
     </style>
+<link rel="stylesheet" href="../assets/css/portal-responsive.css">
 </head>
 <body class="bg-gray-50">
 
@@ -208,5 +209,6 @@ $orders = $orders_stmt->fetchAll(PDO::FETCH_ASSOC);
             }
         }
     </script>
+<script>document.addEventListener('DOMContentLoaded',function(){document.querySelectorAll('table').forEach(function(t){if(t.parentElement&&!t.parentElement.classList.contains('portal-table-wrap')&&!t.parentElement.classList.contains('sort-table-wrap')){var w=document.createElement('div');w.className='portal-table-wrap';t.parentNode.insertBefore(w,t);w.appendChild(t);}});});</script>
 </body>
 </html>

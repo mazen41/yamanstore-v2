@@ -45,6 +45,7 @@ $payment_method_ar = $payment_methods_ar[$payment['payment_method']] ?? $payment
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta charset="UTF-8">
     <title>إيصال دفع - <?php echo htmlspecialchars($payment['payment_number']); ?></title>
     <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&display=swap" rel="stylesheet">
@@ -72,6 +73,7 @@ $payment_method_ar = $payment_methods_ar[$payment['payment_method']] ?? $payment
             .print-btn { display: none; }
         }
     </style>
+<link rel="stylesheet" href="../assets/css/portal-responsive.css">
 </head>
 <body>
     <div class="receipt">
@@ -143,5 +145,6 @@ $payment_method_ar = $payment_methods_ar[$payment['payment_method']] ?? $payment
 
         <button class="print-btn" onclick="window.print()">طباعة الإيصال</button>
     </div>
+<script>document.addEventListener('DOMContentLoaded',function(){document.querySelectorAll('table').forEach(function(t){if(t.parentElement&&!t.parentElement.classList.contains('portal-table-wrap')&&!t.parentElement.classList.contains('sort-table-wrap')){var w=document.createElement('div');w.className='portal-table-wrap';t.parentNode.insertBefore(w,t);w.appendChild(t);}});});</script>
 </body>
 </html>

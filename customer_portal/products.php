@@ -128,7 +128,7 @@ foreach ($products as $key => $product) {
 <html lang="ar" dir="rtl">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>متجر المنتجات</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
@@ -254,6 +254,7 @@ foreach ($products as $key => $product) {
         @keyframes bounceCart { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.3); } }
         .bounce-cart { animation: bounceCart 0.3s ease-in-out; }
     </style>
+<link rel="stylesheet" href="../assets/css/portal-responsive.css">
 </head>
 <body class="pb-24">
 
@@ -1276,5 +1277,6 @@ window.addEventListener('storage', function (e) {
 
 document.addEventListener('DOMContentLoaded', init);
     </script>
+<script>document.addEventListener('DOMContentLoaded',function(){document.querySelectorAll('table').forEach(function(t){if(t.parentElement&&!t.parentElement.classList.contains('portal-table-wrap')&&!t.parentElement.classList.contains('sort-table-wrap')){var w=document.createElement('div');w.className='portal-table-wrap';t.parentNode.insertBefore(w,t);w.appendChild(t);}});});</script>
 </body>
 </html>

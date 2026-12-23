@@ -459,6 +459,7 @@ $total_after_discounts = $subtotal_amount - $calculated_automatic_discount_amoun
         .coupon-input-success { border-color: #10B981; }
         .coupon-input-error { border-color: #EF4444; }
     </style>
+<link rel="stylesheet" href="../assets/css/portal-responsive.css">
 </head>
 <body class="bg-gray-100">
 
@@ -956,5 +957,6 @@ $total_after_discounts = $subtotal_amount - $calculated_automatic_discount_amoun
         document.getElementById('whatsappSuccessModal').classList.add('hidden');
     }
 </script>
+<script>document.addEventListener('DOMContentLoaded',function(){document.querySelectorAll('table').forEach(function(t){if(t.parentElement&&!t.parentElement.classList.contains('portal-table-wrap')&&!t.parentElement.classList.contains('sort-table-wrap')){var w=document.createElement('div');w.className='portal-table-wrap';t.parentNode.insertBefore(w,t);w.appendChild(t);}});});</script>
 </body>
 </html>

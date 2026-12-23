@@ -201,6 +201,7 @@ function translateHistoryNote($note) {
             margin-bottom: 0.25rem;
         }
     </style>
+<link rel="stylesheet" href="../assets/css/portal-responsive.css">
 </head>
 <body class="bg-gray-50">
     <!-- Header -->
@@ -519,5 +520,6 @@ function translateHistoryNote($note) {
             </div>
         </div>
     </div>
+<script>document.addEventListener('DOMContentLoaded',function(){document.querySelectorAll('table').forEach(function(t){if(t.parentElement&&!t.parentElement.classList.contains('portal-table-wrap')&&!t.parentElement.classList.contains('sort-table-wrap')){var w=document.createElement('div');w.className='portal-table-wrap';t.parentNode.insertBefore(w,t);w.appendChild(t);}});});</script>
 </body>
 </html>

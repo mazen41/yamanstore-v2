@@ -60,6 +60,7 @@ $customerNameJson = json_encode((string)$customer['name'], JSON_HEX_TAG | JSON_H
         .item[hidden] { display: none !important; }
         .scan-guide { position:absolute; inset-inline:7%; top:35%; height:30%; border:2px solid #fbbf24; border-radius:12px; box-shadow:0 0 0 9999px rgba(15,23,42,.28); pointer-events:none; }
     </style>
+<link rel="stylesheet" href="../assets/css/portal-responsive.css">
 </head>
 <body class="min-h-screen bg-slate-50 text-slate-800">
 <main class="mx-auto w-full max-w-5xl min-w-0 px-3 py-4 sm:px-6 sm:py-7">
@@ -504,5 +505,6 @@ document.getElementById('confirmRecognized').addEventListener('click', async () 
 });
 applyFilters();
 </script>
+<script>document.addEventListener('DOMContentLoaded',function(){document.querySelectorAll('table').forEach(function(t){if(t.parentElement&&!t.parentElement.classList.contains('portal-table-wrap')&&!t.parentElement.classList.contains('sort-table-wrap')){var w=document.createElement('div');w.className='portal-table-wrap';t.parentNode.insertBefore(w,t);w.appendChild(t);}});});</script>
 </body>
 </html>

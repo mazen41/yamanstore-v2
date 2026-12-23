@@ -9,6 +9,8 @@ $errorHint = (string)($errorHint ?? 'اطلب من مرسل رابط السلة 
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title><?= htmlspecialchars($errorTitle, ENT_QUOTES, 'UTF-8') ?></title>
     <script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="../assets/css/portal-responsive.css">
+<link rel="stylesheet" href="../../assets/css/portal-responsive.css">
 </head>
 <body class="min-h-screen bg-slate-50 px-4 py-8 text-slate-800">
     <main class="mx-auto flex min-h-[75vh] w-full max-w-lg items-center justify-center">
@@ -19,5 +21,6 @@ $errorHint = (string)($errorHint ?? 'اطلب من مرسل رابط السلة 
             <a href="javascript:history.back()" class="mt-6 inline-flex rounded-lg bg-indigo-600 px-5 py-2.5 font-semibold text-white hover:bg-indigo-700">رجوع</a>
         </section>
     </main>
+<script>document.addEventListener('DOMContentLoaded',function(){document.querySelectorAll('table').forEach(function(t){if(t.parentElement&&!t.parentElement.classList.contains('portal-table-wrap')&&!t.parentElement.classList.contains('sort-table-wrap')){var w=document.createElement('div');w.className='portal-table-wrap';t.parentNode.insertBefore(w,t);w.appendChild(t);}});});</script>
 </body>
 </html>

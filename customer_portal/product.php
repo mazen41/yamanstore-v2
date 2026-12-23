@@ -127,7 +127,7 @@ $main_image = !empty($images) ? $images[0]['image_url'] : '';
 <html lang="ar" dir="rtl">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><?php echo htmlspecialchars($product['name']); ?></title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&display=swap" rel="stylesheet">
@@ -149,6 +149,7 @@ $main_image = !empty($images) ? $images[0]['image_url'] : '';
         .navbar-custom-gradient { background: linear-gradient(135deg, #C7A46D, #9e7f4e); }
         .cart-item { background: #fff; border-radius: 16px; padding: 12px; display: flex; gap: 12px; border: 1px solid #f0f0ee; }
     </style>
+<link rel="stylesheet" href="../assets/css/portal-responsive.css">
 </head>
 <body class="bg-[#F5F4F0] pb-12">
 
@@ -719,5 +720,6 @@ $main_image = !empty($images) ? $images[0]['image_url'] : '';
         function checkout() { if (cart.length === 0) return; window.location.href = `checkout.php?token=${TOKEN}`; }
 
     </script>
+<script>document.addEventListener('DOMContentLoaded',function(){document.querySelectorAll('table').forEach(function(t){if(t.parentElement&&!t.parentElement.classList.contains('portal-table-wrap')&&!t.parentElement.classList.contains('sort-table-wrap')){var w=document.createElement('div');w.className='portal-table-wrap';t.parentNode.insertBefore(w,t);w.appendChild(t);}});});</script>
 </body>
 </html>

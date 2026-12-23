@@ -1,0 +1,56 @@
+/* Customer portal responsive layer (portal only, never admin).
+   Loaded last on every customer_portal page. Phone target: 360-430px. */
+*, *::before, *::after { box-sizing: border-box; }
+html, body { max-width: 100%; overflow-x: hidden; }
+img, video, iframe, canvas, svg { max-width: 100%; height: auto; }
+.portal-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
+.portal-table-wrap > table { min-width: 560px; }
+.portal-table-wrap td:last-child, .portal-table-wrap th:last-child {
+  position: sticky; inset-inline-end: 0; background: #fff;
+}
+
+@media (max-width: 768px) {
+  body { font-size: 16px; }
+  /* Fluid layout: nothing wider than the viewport */
+  .container, .max-w-6xl, .max-w-7xl, .max-w-5xl, .max-w-4xl, .wrapper, .content,
+  [class*="sidebar"], aside { max-width: 100% !important; width: auto; }
+  [style*="width: 768px"], [style*="width:768px"], [style*="width: 800px"], [style*="width:800px"],
+  [style*="width: 600px"], [style*="width:600px"] { width: 100% !important; max-width: 100% !important; }
+  /* Forms: one column, labels above, 16px (no iOS zoom), 44px targets */
+  form .grid, form [class*="grid-cols-"], .form-grid, .form-row { grid-template-columns: 1fr !important; }
+  label { display: block; margin-bottom: 4px; }
+  input, select, textarea {
+    width: 100% !important; max-width: 100%; font-size: 16px !important; min-height: 44px;
+  }
+  input[type="checkbox"], input[type="radio"], input[type="hidden"], input[type="file"] { width: auto !important; min-height: 0; }
+  button, .btn, a.btn, input[type="submit"], input[type="button"] {
+    min-height: 44px; display: inline-flex; align-items: center; justify-content: center;
+  }
+  /* Modals/dialogs fit viewport, body scrolls, actions stay visible */
+  .modal, [role="dialog"], .modal-dialog, .dialog {
+    max-width: calc(100vw - 24px) !important; width: auto !important;
+    max-height: calc(100dvh - 24px); margin: 12px auto;
+  }
+  .modal-content, .modal-body { max-height: calc(100dvh - 140px); overflow-y: auto; }
+  .modal-footer, .modal-actions {
+    position: sticky; bottom: 0; background: #fff; display: flex; flex-wrap: wrap; gap: 8px;
+  }
+  .modal-footer button, .modal-actions button { flex: 1 1 auto; }
+  /* Nav/top bar: compact, tabs scroll horizontally */
+  nav, .navbar, .topbar, .portal-nav, .tabs, .nav-tabs {
+    max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; flex-wrap: nowrap;
+  }
+  nav a, .tabs a, .nav-tabs a { white-space: nowrap; min-height: 44px; }
+  /* Product cards stack; summary/filter cards two per row at most */
+  .products-grid, .product-grid, [class*="products"] .grid { grid-template-columns: 1fr !important; }
+  .product-card, .card { max-width: 100%; }
+  .product-card img, .card img { width: 100%; object-fit: cover; aspect-ratio: auto; }
+  .stats, .summary-cards, .filters, .filter-bar {
+    display: flex; flex-wrap: wrap; gap: 8px;
+  }
+  .stats > *, .summary-cards > *, .filters > *, .filter-bar > * {
+    flex: 1 1 calc(50% - 8px); min-width: 0;
+  }
+  table { font-size: 14px; }
+  h1 { font-size: 1.4rem; } h2 { font-size: 1.2rem; }
+}
