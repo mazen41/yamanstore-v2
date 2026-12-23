@@ -59,8 +59,8 @@ try {
                     <td><?php echo ds_state_badge($state); ?></td>
                     <td>
                         <div style="display:flex;gap:6px;flex-wrap:wrap">
-                            <a class="s-btn s-btn-muted s-btn-sm" href="order.php?<?php echo $tq; ?>&amp;id=<?php echo (int)$o['id']; ?>">تعديل</a>
-                            <button class="s-btn s-btn-danger s-btn-sm" type="button" data-ds-delete-order data-order-id="<?php echo (int)$o['id']; ?>" data-redirect="index.php?<?php echo ds_h($tq); ?>">حذف</button>
+                            <a class="s-btn s-btn-muted s-btn-sm" href="order.php?<?php echo $tq; ?>&amp;id=<?php echo (int)$o['id']; ?>">عرض الطلب</a>
+                            <button class="s-btn s-btn-danger s-btn-sm" type="button" data-ds-delete-order data-order-id="<?php echo (int)$o['id']; ?>" data-redirect="index.php?<?php echo ds_h($tq); ?>">حذف الطلب</button>
                         </div>
                     </td>
                 </tr>
