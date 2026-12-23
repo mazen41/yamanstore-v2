@@ -137,3 +137,34 @@ function yaman_reverse_outgoing_order_transfers(PDO $db, int $sourceOrderId, str
 
     return $totalRestored;
 }
+
+/**
+ * Orders of one customer that carry an available credit (paid > final),
+ * excluding the target order and cancelled orders. Orders that still owe
+ * money never belong in the credit-transfer picker.
+ *
+ * @return array<int, array<string, mixed>> rows with available_credit set
+ */
+function yaman_credit_source_orders(PDO $db, int $customerId, int $targetOrderId = 0): array
+{
+    $stmt = $db->prepare("
+        SELECT id, order_number, final_amount, paid_amount
+        FROM customer_orders
+        WHERE customer_id = ?
+          AND id <> ?
+          AND LOWER(status) NOT IN ('cancelled', 'canceled', 'ملغي', 'ملغى')
+          AND status NOT LIKE '%ملغ%'
+          AND (COALESCE(paid_amount, 0) - COALESCE(final_amount, 0)) > 0.009
+        ORDER BY id DESC
+    ");
+    $stmt->execute([$customerId, $targetOrderId]);
+    $out = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $credit = round((float)$row['paid_amount'] - (float)$row['final_amount'], 2);
+        if ($credit > 0.009) {
+            $row['available_credit'] = $credit;
+            $out[] = $row;
+        }
+    }
+    return $out;
+}

@@ -178,26 +178,8 @@ if ($customer_id > 0) { // Check for customer_id regardless of invoice presence
         }
     }
 
-    // Load other non-cancelled orders for this customer that have an available credit (paid_amount > final_amount)
-    $targetOrderId = (int)($invoice['order_id'] ?? 0);
-    $srcStmt = $db->prepare("
-        SELECT id, order_number, final_amount, paid_amount
-        FROM customer_orders
-        WHERE customer_id = ?
-          AND id <> ?
-          AND LOWER(status) NOT IN ('cancelled', 'canceled', 'ملغي', 'ملغى')
-          AND status NOT LIKE '%ملغ%'
-          AND (COALESCE(paid_amount, 0) - COALESCE(final_amount, 0)) > 0.009
-        ORDER BY id DESC
-    ");
-    $srcStmt->execute([$customer_id, $targetOrderId]);
-    foreach ($srcStmt->fetchAll(PDO::FETCH_ASSOC) as $srcRow) {
-        $credit = round((float)$srcRow['paid_amount'] - (float)$srcRow['final_amount'], 2);
-        if ($credit > 0.009) {
-            $srcRow['available_credit'] = $credit;
-            $credit_source_orders[] = $srcRow;
-        }
-    }
+    // Only orders carrying a credit belong in the transfer picker.
+    $credit_source_orders = yaman_credit_source_orders($db, (int)$customer_id, (int)($invoice['order_id'] ?? 0));
 }
 
 
