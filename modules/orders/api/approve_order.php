@@ -757,7 +757,7 @@ try {
     header('Location: ../approvals.php');
     exit();
 
-} catch (Exception $e) {
+} catch (Throwable $e) {
     if ($db->inTransaction()) { $db->rollBack(); }
     if (!empty($new_proof_absolute_path) && is_file($new_proof_absolute_path)) {
         $project_root = realpath(__DIR__ . '/../../..');

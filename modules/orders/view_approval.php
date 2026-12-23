@@ -594,12 +594,13 @@ include '../../includes/header.php';
         let finalAmount = taxableAmount + taxAmount;
         let finalAmountAfterPaid = finalAmount - paidAmount;
 
-        document.getElementById('subtotalDisplay').textContent = subtotal.toFixed(2);
-        document.getElementById('totalDiscountDisplay').textContent = totalDiscount.toFixed(2);
-        document.getElementById('shippingDisplay').textContent = shippingCost.toFixed(2);
-        document.getElementById('taxAmountDisplay').textContent = taxAmount.toFixed(2);
-        document.getElementById('paidAmountDisplay').textContent = paidAmount.toFixed(2);
-        document.getElementById('finalTotalDisplay').textContent = finalAmountAfterPaid.toFixed(2);
+        const setText = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+        setText('subtotalDisplay', subtotal.toFixed(2));
+        setText('totalDiscountDisplay', totalDiscount.toFixed(2));
+        setText('shippingDisplay', shippingCost.toFixed(2));
+        setText('taxAmountDisplay', taxAmount.toFixed(2));
+        setText('paidAmountDisplay', paidAmount.toFixed(2));
+        setText('finalTotalDisplay', finalAmountAfterPaid.toFixed(2));
     }
 
     function previewPaymentProof(input) {
