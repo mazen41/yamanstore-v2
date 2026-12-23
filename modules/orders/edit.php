@@ -116,7 +116,10 @@ try {
 // ---------------------------------------------------------
 // HANDLE FORM SUBMISSION
 // ---------------------------------------------------------
-if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
+if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order) && yaman_order_status_is_cancelled($db, (string)$order['status'])) {
+    // Cancelled orders are frozen: amounts stay as they were at cancellation.
+    $error_message = 'هذا الطلب ملغي ولا يمكن تعديله؛ مبالغه مجمدة كما كانت وقت الإلغاء.';
+} elseif ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
     yaman_setup_gate_response($db);
 
     $notes        = trim($_POST['notes'] ?? '');
@@ -972,6 +975,13 @@ include '../../includes/header.php';
 
 <div class="min-h-screen bg-gray-50 py-8" dir="rtl">
     <div class="max-w-7xl mx-auto px-4">
+
+        <?php if (!empty($order) && yaman_order_status_is_cancelled($db, (string)$order['status'])): ?>
+            <div role="alert" class="bg-amber-100 border-r-4 border-amber-500 text-amber-800 p-4 mb-4 rounded shadow-sm">
+                <p class="font-bold">طلب ملغي</p>
+                <p>هذا الطلب ملغي ولا يمكن تعديله؛ مبالغه مجمدة كما كانت وقت الإلغاء.</p>
+            </div>
+        <?php endif; ?>
 
         <?php if ($error_message): ?>
             <div id="editSaveError" role="alert" class="bg-red-100 border-r-4 border-red-500 text-red-700 p-4 mb-4 rounded shadow-sm">
