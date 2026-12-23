@@ -282,8 +282,15 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
                         throw new Exception('بطاقة الشراء المحددة غير صالحة.');
                     }
                     if (!empty($locked_card['closed_at'])) throw new Exception('بطاقة الشراء مغلقة ولا يمكن استخدامها في سلة جديدة.');
-                    if ((float)$locked_card['balance'] < $amount_to_deduct) {
-                        throw new Exception('الرصيد في بطاقة الشراء غير كافٍ. الرصيد الحالي: ' . $locked_card['balance']);
+                    if ((float)$locked_card['balance'] + 0.0001 < $amount_to_deduct) {
+                        $avail = (float)$locked_card['balance'];
+                        $shortfall = max(0.0, round($amount_to_deduct - $avail, 2));
+                        throw new Exception(
+                            'الرصيد في بطاقة الشراء غير كافٍ. المتاح: '
+                            . number_format($avail, 2) . ' ر.ي، المطلوب: '
+                            . number_format($amount_to_deduct, 2) . ' ر.ي (العجز: '
+                            . number_format($shortfall, 2) . ' ر.ي).'
+                        );
                     }
                     $card_new_balance = round((float)$locked_card['balance'] - $amount_to_deduct, 2);
                     $recognized_deferred = yamanCalculateDeferredDiscountRecognition(
