@@ -451,7 +451,11 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
                 $tax_amount = round($taxable_amount * ($configured_tax_rate / 100), 2);
                 $final_amount = round($taxable_amount + $tax_amount, 2);
                 if ($manual_override && $manual_final_total > 0 && abs($manual_final_total - $final_amount) > 0.01) {
-                    throw new Exception('الإجمالي النهائي اليدوي لا يطابق الإجمالي بعد الضريبة.');
+                    throw new Exception(sprintf(
+                        'الإجمالي النهائي اليدوي (%s ريال) لا يطابق الإجمالي المحسوب بعد الضريبة (%s ريال). عدّل حقل «الإجمالي النهائي» في الملخص المالي أو صحّح الخصم/الشحن ثم أعد الحفظ.',
+                        number_format($manual_final_total, 2, '.', ','),
+                        number_format($final_amount, 2, '.', ',')
+                    ));
                 }
 
                 $total_discount_for_journal = yaman_order_edit_journal_discount_total($calculated_discount, $additional_discount, $damaged_total);
@@ -466,7 +470,15 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
             if ($manual_override) {
                 $expectedManualTotal = $subtotal_amount - $damaged_total - $calculated_discount - $additional_discount;
                 if (abs($manual_subtotal - $subtotal_amount) > 0.01 || abs($total_amount - $expectedManualTotal) > 0.01) {
-                    throw new Exception('إجمالي الطلب اليدوي لا يطابق مجموع المنتجات والخصومات والشحن. راجع القيم ثم أعد الحفظ.');
+                    throw new Exception(sprintf(
+                        'إجمالي الطلب اليدوي بعد الخصم (%s ريال) لا يطابق المحسوب من المجموع الفرعي والخصومات (%s ريال = %s − تالف %s − خصم %s − خصم إضافي %s). عدّل حقل «الإجمالي بعد الخصم» أو «المجموع الفرعي» في الملخص المالي ثم أعد الحفظ.',
+                        number_format($total_amount, 2, '.', ','),
+                        number_format($expectedManualTotal, 2, '.', ','),
+                        number_format($subtotal_amount, 2, '.', ','),
+                        number_format($damaged_total, 2, '.', ','),
+                        number_format($calculated_discount, 2, '.', ','),
+                        number_format($additional_discount, 2, '.', ',')
+                    ));
                 }
             }
 
@@ -829,12 +841,16 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order)) {
             $knownValidationMessages = [
                 'قيمة التالف أكبر من إجمالي الطلب.',
                 'لا يمكن أن تكون تكاليف الشحن أو الإضافات أو الخصم سالبة.',
-                'الإجمالي النهائي اليدوي لا يطابق الإجمالي بعد الضريبة.',
-                'إجمالي الطلب اليدوي لا يطابق مجموع المنتجات والخصومات والشحن. راجع القيم ثم أعد الحفظ.',
+                'الإجمالي النهائي اليدوي',
+                'إجمالي الطلب اليدوي بعد الخصم',
             ];
+            $isKnownValidation = $e instanceof InvalidArgumentException;
+            foreach ($knownValidationMessages as $knownPrefix) {
+                if (str_starts_with($e->getMessage(), $knownPrefix)) $isKnownValidation = true;
+            }
             if ($e instanceof RuntimeException && $e->getMessage() === 'STALE_ORDER_EDIT') {
                 $error_message = 'تم تعديل هذا الطلب في تبويب آخر. أعد تحميل الصفحة قبل حفظ تغييراتك.';
-            } elseif ($e instanceof InvalidArgumentException || in_array($e->getMessage(), $knownValidationMessages, true)) {
+            } elseif ($isKnownValidation) {
                 $error_message = $e->getMessage();
             } else {
                 $error_message = 'حدث خطأ أثناء تحديث الطلب. لم يتم حفظ أي تغييرات.';
@@ -966,7 +982,7 @@ include '../../includes/header.php';
             <div id="editValidationBanner" class="hidden mb-4 p-4 rounded-lg border border-red-300 bg-red-50 text-red-800 font-bold text-sm" role="alert">تعذر الحفظ: تحقق من الحقول المظللة</div>
             <?php echo yaman_csrf_field(); ?>
             <input type="hidden" name="order_updated_at" value="<?php echo htmlspecialchars((string)($order['updated_at'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>">
-            <?php if (($order['flat_item_count'] ?? null) !== null): ?><div class="mb-5 rounded-xl border border-gray-200 bg-white p-5"><h3 class="mb-3 text-lg font-bold">بيانات الطلب</h3><label class="block text-sm font-semibold">عدد القطع<input type="number" name="flat_item_count" value="<?php echo (int)$order['flat_item_count']; ?>" min="1" step="1" class="form-input mt-1"></label><div class="mt-2 text-sm text-gray-600">الإجمالي الحالي: <?php echo number_format((float)$order['subtotal_amount'], 2, '.', ','); ?> ريال</div></div><?php endif; ?>
+            <?php if (($order['flat_item_count'] ?? null) !== null): ?><div class="mb-5 rounded-xl border border-gray-200 bg-white p-5"><h3 class="mb-3 text-lg font-bold">بيانات الطلب</h3><label class="block text-sm font-semibold">عدد القطع<input type="number" name="flat_item_count" value="<?php echo (int)$order['flat_item_count']; ?>" min="1" step="1" class="form-input mt-1"></label><div class="mt-2 text-sm text-gray-600">الإجمالي الحالي: <?php echo number_format((float)$order['subtotal_amount'], 2, '.', ','); ?> ريال — لتعديله فعّل «التعديل اليدوي» وعدّل حقل «المجموع الفرعي» في الملخص المالي.</div></div><?php endif; ?>
             <?php $sheinImportEndpoint = 'ajax/fetch_shein_cart.php'; $sheinOrderLinkSelector = '#order_link'; $sheinAllowManualRows = true; include '../../includes/shein_cart_import_form.php'; ?>
             <?php if ($isSheinImportedOrder && (float)($order['shein_exchange_rate_sar_yer'] ?? 0) > 0): ?>
                 <div class="mb-5 rounded-lg border border-purple-200 bg-purple-50 p-3 text-sm text-purple-900">
@@ -1196,6 +1212,7 @@ include '../../includes/header.php';
                             <input type="hidden" name="manual_primary_discount"      id="manual_primary_discount_hidden"    value="<?php echo number_format($val_primary_discount, 2, '.', ''); ?>">
                             <input type="hidden" name="manual_total_after_discount"  id="manual_total_after_discount_hidden" value="<?php echo number_format($val_total_after_discount, 2, '.', ''); ?>">
                             <input type="hidden" name="manual_final_total"           id="manual_final_total_hidden"         value="<?php echo number_format($val_final, 2, '.', ''); ?>">
+                            <div id="manualTotalsWarning" class="hidden mx-5 mt-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm font-semibold text-amber-900" role="alert"></div>
                             <div class="p-5 space-y-1">
                                 <?php if (!empty($original_items)):
                                     $editTotalPieces = array_sum(array_map(static fn($i) => max(1, (int)($i['quantity'] ?? 1)), $original_items));
@@ -1420,7 +1437,7 @@ function toggleManualOverride() {
         icon.className         = 'fas fa-lock-open';
         btnText.textContent    = 'إلغاء التعديل اليدوي';
         flag.value             = '1';
-        summaryFields.forEach(f => f.addEventListener('input', syncHiddenManualFields));
+        summaryFields.forEach(f => f.addEventListener('input', () => reconcileManualTotals(f.id)));
         syncHiddenManualFields();
     } else {
         summaryFields.forEach(f => {
@@ -1436,7 +1453,9 @@ function toggleManualOverride() {
         icon.className         = 'fas fa-lock';
         btnText.textContent    = 'تفعيل التعديل اليدوي';
         flag.value             = '0';
-        summaryFields.forEach(f => f.removeEventListener('input', syncHiddenManualFields));
+        manualTotalTypedByAdmin = false;
+        const warning = document.getElementById('manualTotalsWarning');
+        if (warning) { warning.textContent = ''; warning.classList.add('hidden'); }
         // Restore original values instead of resetting to zero
         if (savedSummaryValues) {
             document.getElementById('subtotal_input').value             = savedSummaryValues.subtotal;
@@ -1450,6 +1469,45 @@ function toggleManualOverride() {
             updateAllTotals();
         }
     }
+}
+
+let manualTotalTypedByAdmin = false;
+function reconcileManualTotals(changedId) {
+    if (!manualOverrideActive) return;
+    const num = id => parseFloat(document.getElementById(id)?.value) || 0;
+    if (changedId === 'total_after_discount' || changedId === 'final_total_display') {
+        manualTotalTypedByAdmin = true;
+    }
+    const subtotal = num('subtotal_input');
+    const damaged = num('damaged_total_input');
+    const primaryDiscount = num('primary_discount_input');
+    const additionalDiscount = num('additional_discount_input');
+    const shipping = num('shipping_cost_input');
+    const expectedAfterDiscount = Math.round((subtotal - damaged - primaryDiscount - additionalDiscount) * 100) / 100;
+    if (!manualTotalTypedByAdmin) {
+        document.getElementById('total_after_discount').value = expectedAfterDiscount.toFixed(2);
+        const taxRate = <?php echo json_encode($configured_tax_rate); ?>;
+        const taxable = Math.max(0, expectedAfterDiscount + shipping);
+        const taxAmount = Math.round(taxable * taxRate) / 100;
+        const finalTotal = Math.round((taxable + taxAmount) * 100) / 100;
+        document.getElementById('tax_amount_display').value = taxAmount.toFixed(2);
+        document.getElementById('final_total_display').value = finalTotal.toFixed(2);
+        const remaining = document.getElementById('remaining_preview');
+        if (remaining) remaining.value = (finalTotal - PAID_AMOUNT).toFixed(2);
+    }
+    const typedAfterDiscount = num('total_after_discount');
+    const warning = document.getElementById('manualTotalsWarning');
+    if (warning) {
+        if (Math.abs(typedAfterDiscount - expectedAfterDiscount) > 0.01) {
+            const fmt = v => v.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+            warning.textContent = `الإجمالي بعد الخصم المكتوب (${fmt(typedAfterDiscount)} ريال) لا يطابق المحسوب (${fmt(expectedAfterDiscount)} ريال = المجموع الفرعي ${fmt(subtotal)} − تالف ${fmt(damaged)} − خصم ${fmt(primaryDiscount)} − خصم إضافي ${fmt(additionalDiscount)}). عدّل أحد الحقلين قبل الحفظ.`;
+            warning.classList.remove('hidden');
+        } else {
+            warning.textContent = '';
+            warning.classList.add('hidden');
+        }
+    }
+    syncHiddenManualFields();
 }
 
 function syncHiddenManualFields() {
@@ -1566,8 +1624,8 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    document.getElementById('shipping_cost_input').addEventListener('input',      () => { if (!manualOverrideActive) updateAllTotals(); });
-    document.getElementById('shipping_cost_input').addEventListener('change',     () => { if (!manualOverrideActive) updateAllTotals(); });
+    document.getElementById('shipping_cost_input').addEventListener('input',      () => { if (!manualOverrideActive) updateAllTotals(); else reconcileManualTotals('shipping_cost_input'); });
+    document.getElementById('shipping_cost_input').addEventListener('change',     () => { if (!manualOverrideActive) updateAllTotals(); else reconcileManualTotals('shipping_cost_input'); });
     document.getElementById('addons_price_input')?.addEventListener('input',      () => { if (!manualOverrideActive) updateAllTotals(); });
     document.getElementById('addons_price_input')?.addEventListener('change',     () => { if (!manualOverrideActive) updateAllTotals(); });
     const editPiecesInput = document.getElementById('edit_total_pieces_input');
@@ -1598,8 +1656,8 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         addonsEditInput.addEventListener('input', () => addonsEditInput.setCustomValidity(''));
     }
-    document.getElementById('additional_discount_input').addEventListener('input', () => { if (!manualOverrideActive) updateAllTotals(); });
-    document.getElementById('additional_discount_input').addEventListener('change',() => { if (!manualOverrideActive) updateAllTotals(); });
+    document.getElementById('additional_discount_input').addEventListener('input', () => { if (!manualOverrideActive) updateAllTotals(); else reconcileManualTotals('additional_discount_input'); });
+    document.getElementById('additional_discount_input').addEventListener('change',() => { if (!manualOverrideActive) updateAllTotals(); else reconcileManualTotals('additional_discount_input'); });
 
     function clearEditInlineErrors(scopeEl) {
         (scopeEl || document).querySelectorAll('[data-edit-field-error]').forEach(el => el.remove());
