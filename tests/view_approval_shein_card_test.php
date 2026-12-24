@@ -35,4 +35,11 @@ card_assert(str_contains($basket, 'shein_quantity_available'), 'quantity_availab
 card_assert(str_contains($view, "shein_quantity_available']) && (int)\$item['shein_quantity_available'] === 0"), 'Hint must show only when quantity was missing.');
 // Edited SAR price reaches the approved order line.
 card_assert(str_contains($approve, "item_data['unit_price_sar']"), 'Approve must honour edited SAR price.');
+// Exchange rate: configured rate only, same as create.php. No allocated
+// pool, no per-row effective rate derived from the stored total.
+card_assert(str_contains($view, "setting_key = 'exchange_rate_sar_yer'"), 'Approval must read configured rate.');
+card_assert(str_contains($view, '$approvalRowRate = $configured_exchange_rate;'), 'Row rate must be configured rate.');
+card_assert(!str_contains($view, '$approvalItemTotal / ($approvalUnitSar'), 'Effective-rate derivation must be gone.');
+card_assert(!str_contains($basket, '$pool'), 'Entered-total allocation pool must be gone.');
+card_assert(str_contains($basket, "round(\$unitSar * \$exchangeRate, 2)"), 'Fetch must price YER at configured rate.');
 echo "view_approval SHEIN card checks passed.\n";

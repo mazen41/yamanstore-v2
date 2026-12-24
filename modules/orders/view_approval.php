@@ -53,6 +53,24 @@ if (!$approval || $approval['status'] !== 'pending') {
 $items_stmt = $db->prepare("SELECT * FROM order_approval_items WHERE approval_id = ?");
 $items_stmt->execute([$approval_id]);
 $items = $items_stmt->fetchAll(PDO::FETCH_ASSOC);
+// Same configured rate create.php reads. SHEIN row YER totals derive from
+// it (SAR x qty x rate); a stored total priced any other way (the old
+// entered-total allocation) must not reach the approver or the save.
+$configured_exchange_rate = 140.0;
+try {
+    $rate_stmt = $db->query("SELECT setting_value FROM system_settings WHERE setting_key = 'exchange_rate_sar_yer' LIMIT 1");
+    $loaded_rate = (float)$rate_stmt->fetchColumn();
+    if ($loaded_rate > 0) $configured_exchange_rate = $loaded_rate;
+} catch (PDOException $rateSettingError) {
+    error_log('Could not load exchange rate for approval preview: ' . $rateSettingError->getMessage());
+}
+foreach ($items as &$approvalItemRow) {
+    if (!empty($approvalItemRow['shein_sku']) && isset($approvalItemRow['unit_price_sar']) && (float)$approvalItemRow['unit_price_sar'] > 0) {
+        $approvalItemRow['total'] = round((float)$approvalItemRow['unit_price_sar'] * max(1, (int)($approvalItemRow['item_count'] ?? 1)) * $configured_exchange_rate, 2);
+        $approvalItemRow['unit_price_yer'] = round((float)$approvalItemRow['unit_price_sar'] * $configured_exchange_rate, 2);
+    }
+}
+unset($approvalItemRow);
 $approvalBasketLink = yaman_approval_basket_link($items);
 $approvalSheinFetchedCount = count(array_filter($items, static fn($item) => !empty($item['shein_sku'])));
 
@@ -288,17 +306,10 @@ include '../../includes/header.php';
                                 $approvalOriginalSar = isset($item['shein_original_unit_price_sar']) && $item['shein_original_unit_price_sar'] !== null ? (float)$item['shein_original_unit_price_sar'] : $approvalUnitSar;
                                 $approvalDiscountPercent = ($approvalUnitSar !== null && $approvalOriginalSar !== null && $approvalOriginalSar > $approvalUnitSar && $approvalOriginalSar > 0)
                                     ? (int)round((1 - $approvalUnitSar / $approvalOriginalSar) * 100) : 0;
-                                // Effective per-row rate: preserves the stored YER total
-                                // exactly on load (it may be an allocated share of the
-                                // approved total) while SAR/qty edits scale proportionally.
-                                $approvalRowRate = 0.0;
-                                if ($approvalUnitSar !== null && $approvalUnitSar > 0 && $approvalItemTotal > 0) {
-                                    $approvalRowRate = $approvalItemTotal / ($approvalUnitSar * $approvalItemQty);
-                                } elseif (!empty($approval['shein_exchange_rate_sar_yer'])) {
-                                    $approvalRowRate = (float)$approval['shein_exchange_rate_sar_yer'];
-                                } elseif ($approvalUnitSar !== null && $approvalUnitSar > 0 && !empty($item['unit_price_yer'])) {
-                                    $approvalRowRate = (float)$item['unit_price_yer'] / $approvalUnitSar;
-                                }
+                                // Configured rate, same as create.php. Never derive a
+                                // per-row effective rate from the stored total: that
+                                // preserved the old allocated pricing (~92.27 vs 140).
+                                $approvalRowRate = $configured_exchange_rate;
                                 $approvalVariant = trim(trim((string)($item['shein_color'] ?? '')) . ' / ' . trim((string)($item['shein_size'] ?? '')), ' /');
                                 $approvalSheinImage = (string)($item['shein_image_url'] ?? '');
                                 $approvalSheinHost = strtolower((string)parse_url($approvalSheinImage, PHP_URL_HOST));

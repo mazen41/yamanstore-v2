@@ -72,10 +72,12 @@ function yaman_approval_has_shein_rows(array $rows): bool
 /**
  * Replaces the fetched SHEIN product rows of a pending approval.
  *
- * Portal manual lines (is_manual_line = 1) are kept as they are. The approved
- * total of the replaced rows is split across the fetched products by YER value
- * (quantity x unit price), so the approval total does not change. If the
- * approval has no approved total yet, the fetched YER values are used.
+ * Portal manual lines (is_manual_line = 1) are kept as they are. Fetched
+ * products are priced exactly like create.php: YER = SAR x the configured
+ * exchange_rate_sar_yer. The customer's entered total is NOT allocated
+ * across the products -- doing that silently repriced every line at an
+ * effective rate below the configured one (e.g. a 5,000 YER entered total
+ * over a 54.19 SAR basket priced lines at ~92.27 instead of 140).
  * Every fetched product is stored, even when its quantity differs from the
  * customer's declared piece count.
  *
@@ -90,49 +92,35 @@ function yaman_approval_store_shein_items(PDO $db, int $approvalId, array $cartI
     try {
         $existingStmt = $db->prepare('SELECT id, item_count, total, is_manual_line FROM order_approval_items WHERE approval_id = ?');
         $existingStmt->execute([$approvalId]);
-        $approvedTotal = 0.0;
         $enteredPieces = 0;
         $hasNonManualRows = false;
         foreach ($existingStmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
             if (empty($row['is_manual_line'])) {
                 $hasNonManualRows = true;
-                $approvedTotal += (float)$row['total'];
                 $enteredPieces += max(1, (int)($row['item_count'] ?? 1));
             }
         }
-        $approvedTotal = round($approvedTotal, 2);
 
         $lines = [];
-        $weightSum = 0.0;
         foreach (array_values($cartItems) as $item) {
             if (!is_array($item)) {
                 continue;
             }
             $qty = max(1, (int)($item['quantity'] ?? 1));
             $unitSar = round(max(0.0, (float)($item['unit_price_sar'] ?? 0)), 2);
-            $unitYer = round(max(0.0, (float)($item['unit_price_yer'] ?? 0)), 2);
-            if ($unitYer <= 0 && $exchangeRate > 0) {
-                $unitYer = round($unitSar * $exchangeRate, 2);
-            }
+            // Same conversion as create.php: configured rate, always.
+            $unitYer = $exchangeRate > 0
+                ? round($unitSar * $exchangeRate, 2)
+                : round(max(0.0, (float)($item['unit_price_yer'] ?? 0)), 2);
             $weight = round($unitYer * $qty, 2);
-            $weightSum += $weight;
             $lines[] = ['item' => $item, 'qty' => $qty, 'unit_sar' => $unitSar, 'unit_yer' => $unitYer, 'weight' => $weight];
         }
         if ($lines === []) {
             throw new RuntimeException('لا توجد منتجات في السلة المجلوبة.');
         }
 
-        $pool = $approvedTotal > 0 ? $approvedTotal : round($weightSum, 2);
-        $allocated = 0.0;
-        $lastIndex = count($lines) - 1;
         foreach ($lines as $i => $line) {
-            if ($i === $lastIndex) {
-                $share = round($pool - $allocated, 2);
-            } else {
-                $share = $weightSum > 0 ? round($pool * $line['weight'] / $weightSum, 2) : 0.0;
-                $allocated += $share;
-            }
-            $lines[$i]['share'] = $share;
+            $lines[$i]['share'] = $line['weight'];
         }
 
         $db->prepare('DELETE FROM order_approval_items WHERE approval_id = ? AND is_manual_line = 0')
