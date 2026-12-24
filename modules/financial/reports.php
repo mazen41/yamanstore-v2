@@ -109,7 +109,7 @@ include '../../includes/header.php';
                     </div>
                     <h3 class="text-lg font-semibold text-gray-900 text-center mb-2">التدفقات النقدية</h3>
                     <p class="text-sm text-gray-600 text-center mb-4">تتبع حركة النقد الداخل والخارج</p>
-                    <a href="/modules/reports/revenue_income.php?date_from=<?php echo $from_date; ?>&to_date=<?php echo $to_date; ?>" 
+                    <a href="/modules/reports/cash_flow.php?date_from=<?php echo $from_date; ?>&to_date=<?php echo $to_date; ?>" 
                        class="block w-full text-center px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition duration-200">
                         <i class="fas fa-eye ml-2"></i>عرض التقرير
                     </a>
