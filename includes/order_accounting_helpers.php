@@ -193,6 +193,7 @@ function yaman_post_order_cogs(PDO $db, array $order, int $userId): ?int
 
     $cost = yaman_order_cost_from_lines($db, $orderId);
     if ($cost === null) $cost = yaman_order_cost_from_purchase_group($db, $order);
+    if ($cost === null) $cost = yaman_order_cost_from_basket($db, $order);
     if ($cost === null || $cost <= 0) {
         return null;
     }
@@ -271,4 +272,37 @@ function yaman_order_cost_from_purchase_group(PDO $db, array $order): ?float
     $orderValue=(float)($order['final_amount']??0);
     if ($pool<=0 || $groupValue<=0 || $orderValue<=0) return null;
     return round($pool*($orderValue/$groupValue),2);
+}
+
+/** F8: direct basket cost when the basket has no purchase group. */
+function yaman_order_cost_from_basket(PDO $db, array $order): ?float
+{
+    $basketId = (int)($order['basket_id'] ?? 0);
+    if ($basketId < 1) return null;
+    $stmt = $db->prepare("SELECT COALESCE(grand_total_yer, final_amount, 0) FROM purchase_baskets WHERE id=?");
+    $stmt->execute([$basketId]);
+    $pool = round((float)$stmt->fetchColumn(), 2);
+    if ($pool <= 0) return null;
+    $val = $db->prepare("SELECT COALESCE(SUM(final_amount),0) FROM customer_orders WHERE basket_id=? AND status NOT IN ('cancelled','canceled','returned')");
+    $val->execute([$basketId]);
+    $basketValue = (float)$val->fetchColumn();
+    $orderValue = (float)($order['final_amount'] ?? 0);
+    if ($basketValue <= 0 || $orderValue <= 0) return $pool;
+    return round($pool * ($orderValue / $basketValue), 2);
+}
+
+/** F8: backfill COGS for already-delivered orders that never posted it. Idempotent. */
+function yaman_backfill_delivered_cogs(PDO $db, int $userId): int
+{
+    $rows = $db->query("SELECT o.* FROM customer_orders o
+        WHERE EXISTS (SELECT 1 FROM journal_entries je WHERE je.source_module='orders' AND je.source_id=o.id)
+          AND NOT EXISTS (SELECT 1 FROM journal_entries je WHERE je.source_module='orders_cogs' AND je.source_id=o.id)
+        ORDER BY o.id")->fetchAll(PDO::FETCH_ASSOC);
+    $posted = 0;
+    foreach ($rows as $order) {
+        if (!yaman_order_status_is_delivered($db, (string)$order['status'])) continue;
+        if (yaman_order_status_is_cancelled($db, (string)$order['status'])) continue;
+        try { if (yaman_post_order_cogs($db, $order, $userId)) $posted++; } catch (Throwable $e) { /* leave for manual review */ }
+    }
+    return $posted;
 }

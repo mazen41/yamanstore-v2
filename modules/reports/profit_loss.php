@@ -17,6 +17,7 @@ require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/financial_calc.php';
 require_once '../../includes/ledger_reports.php';
+require_once '../../includes/order_accounting_helpers.php';
 
 $page_title = 'تقرير الأرباح والخسائر';
 
@@ -34,6 +35,7 @@ $error_message = '';
 $invalidMargin = false;
 $credit_expense_accounts = [];
 try {
+    yaman_backfill_delivered_cogs($db, (int)$_SESSION['user_id']); // F8
     $pl = getProfitReport($db, $date_from, $date_to);
     $ledger_pl = yaman_ledger_profit_loss($db, $date_from, $date_to);
     $pl['revenue'] = $ledger_pl['revenue'];
@@ -151,7 +153,7 @@ include '../../includes/header.php';
                 <div class="mt-3 pt-3 border-t">
                     <div class="text-xs font-semibold text-gray-600">صافي الربح من القيود المحاسبية</div>
                     <div class="text-lg font-bold mt-1 <?php echo $pl['net_after_basket_cost'] >= 0 ? 'text-emerald-600' : 'text-red-600'; ?>"><?php echo fmt($pl['net_after_basket_cost']); ?> ر.ي</div>
-                    <p class="text-xs text-gray-500">لا تُخصم تكلفة السلال مرة ثانية خارج دفتر اليومية.</p>
+                    <p class="text-xs text-gray-500">تكلفة البضاعة المباعة (5000) مثبتة في دفتر اليومية عند التسليم، وصافي الربح بعد خصمها.</p>
                 </div>
             </div>
             <div class="bg-white rounded-2xl shadow-md p-5 border-r-4 border-amber-500">
@@ -190,7 +192,7 @@ include '../../includes/header.php';
 
         <!-- Purchase baskets: sale value minus purchase cost -->
         <div class="bg-white rounded-2xl shadow-md p-5 overflow-x-auto">
-            <h3 class="font-bold text-gray-800 mb-1">مؤشرات تشغيلية للسلال (ليست قيوداً محاسبية)</h3>
+            <h3 class="font-bold text-gray-800 mb-1">مشتريات السلال</h3>
             <p class="text-xs text-gray-500 mb-3">قيمة الطلبات المرتبطة بالسلال ناقص تكلفة الشراء وفق سجلات التشغيل. لا تستخدم هذه الأرقام بديلاً عن الربح المسجل في دفتر اليومية أعلاه.</p>
             <table class="min-w-full text-sm">
                 <thead class="bg-gray-50 text-gray-600">
