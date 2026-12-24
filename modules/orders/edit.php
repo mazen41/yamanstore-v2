@@ -1182,7 +1182,7 @@ include '../../includes/header.php';
                                     <label><span>المجموع الفرعي:</span></label>
                                     <div class="input-wrapper">
                                         <span class="currency">ريال</span>
-                                        <input type="number" id="subtotal_input" readonly class="form-input bg-gray-50 text-gray-700 summary-field" value="<?php echo number_format($val_subtotal, 2, '.', ''); ?>">
+                                        <input type="number" id="subtotal_input" step="0.01" readonly class="form-input bg-gray-50 text-gray-700 summary-field" value="<?php echo number_format($val_subtotal, 2, '.', ''); ?>">
                                     </div>
                                 </div>
 
@@ -1190,7 +1190,7 @@ include '../../includes/header.php';
                                     <label><span class="text-red-600">خصم التوالف:</span></label>
                                     <div class="input-wrapper">
                                         <span class="currency">ريال</span>
-                                        <input type="number" id="damaged_total_input" readonly class="form-input bg-red-50 text-red-700 border-red-200 summary-field" value="<?php echo number_format($val_damaged, 2, '.', ''); ?>">
+                                        <input type="number" id="damaged_total_input" step="0.01" readonly class="form-input bg-red-50 text-red-700 border-red-200 summary-field" value="<?php echo number_format($val_damaged, 2, '.', ''); ?>">
                                     </div>
                                 </div>
 
@@ -1228,7 +1228,7 @@ include '../../includes/header.php';
                                     <label><span>الإجمالي بعد الخصم:</span></label>
                                     <div class="input-wrapper">
                                         <span class="currency">ريال</span>
-                                        <input type="number" id="total_after_discount" readonly class="form-input bg-gray-50 summary-field" value="<?php echo number_format($val_total_after_discount, 2, '.', ''); ?>">
+                                        <input type="number" id="total_after_discount" step="0.01" readonly class="form-input bg-gray-50 summary-field" value="<?php echo number_format($val_total_after_discount, 2, '.', ''); ?>">
                                     </div>
                                 </div>
 
@@ -1244,7 +1244,7 @@ include '../../includes/header.php';
                                     <label><span>ضريبة القيمة المضافة (<?php echo number_format($configured_tax_rate, 2); ?>%):</span></label>
                                     <div class="input-wrapper">
                                         <span class="currency">ريال</span>
-                                        <input type="number" id="tax_amount_display" readonly class="form-input bg-gray-50 summary-field" value="<?php echo number_format((float)($order['tax_amount'] ?? 0), 2, '.', ''); ?>">
+                                        <input type="number" id="tax_amount_display" step="0.01" readonly class="form-input bg-gray-50 summary-field" value="<?php echo number_format((float)($order['tax_amount'] ?? 0), 2, '.', ''); ?>">
                                     </div>
                                 </div>
 
@@ -1253,10 +1253,10 @@ include '../../includes/header.php';
                                         <span class="text-xl font-bold text-indigo-700">الإجمالي النهائي:</span>
                                     </div>
                                     <div class="input-wrapper">
-                                        <input type="number" id="final_total_display" readonly class="form-input bg-white text-2xl text-indigo-700 border-indigo-200 text-center font-black summary-field" value="<?php echo number_format($val_final, 2, '.', ''); ?>">
+                                        <input type="number" id="final_total_display" step="0.01" readonly class="form-input bg-white text-2xl text-indigo-700 border-indigo-200 text-center font-black summary-field" value="<?php echo number_format($val_final, 2, '.', ''); ?>">
                                     </div>
                                     <div class="text-center text-gray-400 text-xs mt-1">ريال يمني</div>
-                                    <div class="money-input-group mt-3"><label><span>المتبقي بعد التعديل:</span></label><div class="input-wrapper"><span class="currency">ريال</span><input type="number" id="remaining_preview" readonly class="form-input bg-white text-center font-bold" value="<?php echo number_format($val_final - (float)($order['paid_amount'] ?? 0), 2, '.', ''); ?>"></div></div>
+                                    <div class="money-input-group mt-3"><label><span>المتبقي بعد التعديل:</span></label><div class="input-wrapper"><span class="currency">ريال</span><input type="number" id="remaining_preview" step="0.01" readonly class="form-input bg-white text-center font-bold" value="<?php echo number_format($val_final - (float)($order['paid_amount'] ?? 0), 2, '.', ''); ?>"></div></div>
                                 </div>
                             </div>
                         </div>
