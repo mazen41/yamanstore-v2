@@ -460,6 +460,8 @@ $total_after_discounts = $subtotal_amount - $calculated_automatic_discount_amoun
         .coupon-input-error { border-color: #EF4444; }
     </style>
 <link rel="stylesheet" href="../assets/css/portal-responsive.css">
+<style>@media(max-width:430px){html,body{overflow-x:hidden;max-width:100%}*{box-sizing:border-box}img,video{max-width:100%;height:auto}input,select,textarea,button{max-width:100%;font-size:16px}.grid{grid-template-columns:1fr!important}table{display:block;overflow-x:auto;max-width:100%}}</style>
+
 </head>
 <body class="bg-gray-100">
 
