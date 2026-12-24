@@ -297,38 +297,6 @@ include '../../includes/header.php';
             <i class="fas fa-barcode scan-input-icon"></i>
           </div>
 
-          <div>
-            <label for="purchaseGroupSelect" style="display:block;font-size:.82rem;font-weight:700;color:var(--sort-muted);margin-bottom:6px;">فلتر مجموعة الشراء (اختياري)</label>
-            <input id="purchaseGroupSearch" type="text" class="scan-input"
-                   placeholder="ابحث باسم/رقم المجموعة..."
-                   style="direction:rtl;text-align:right;font-family:'Tajawal',sans-serif;letter-spacing:0;padding:12px 14px;margin-bottom:8px;">
-            <select id="purchaseGroupSelect" class="scan-input" style="direction:rtl;text-align:right;font-family:'Tajawal',sans-serif;letter-spacing:0;padding:12px 14px;">
-              <option value="">كل المجموعات</option>
-              <?php
-              try {
-                  $selectedGroupId = (int)($_GET['purchase_group_id'] ?? 0);
-                  $groupsStmt = $db->query("SELECT id, group_name, group_number FROM purchase_groups ORDER BY created_at DESC LIMIT 500");
-                  foreach ($groupsStmt->fetchAll(PDO::FETCH_ASSOC) as $pgRow) {
-                      $gLabel = trim(($pgRow['group_number'] ?? '') . ' - ' . ($pgRow['group_name'] ?? ''));
-                      if ($gLabel === '-') { $gLabel = 'مجموعة #' . (int)$pgRow['id']; }
-                      echo '<option value="' . (int)$pgRow['id'] . '"' . ((int)$pgRow['id'] === $selectedGroupId ? ' selected' : '') . '>' . htmlspecialchars($gLabel) . '</option>';
-                  }
-              } catch (Throwable $e) {
-                  // keep dropdown with default option only if table is not available
-              }
-              ?>
-            </select>
-          </div>
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;">
-            <label>من تاريخ<input id="sortDateFrom" type="date" class="scan-input" style="direction:ltr;padding:10px;"></label>
-            <label>إلى تاريخ<input id="sortDateTo" type="date" class="scan-input" style="direction:ltr;padding:10px;"></label>
-            <label>حالة الطلب<select id="sortOrderStatus" class="scan-input" style="direction:rtl;padding:10px;">
-              <option value="">كل الحالات</option>
-              <?php foreach ($db->query('SELECT status_key,status_name_ar FROM customer_order_statuses ORDER BY status_name_ar')->fetchAll(PDO::FETCH_ASSOC) as $sortStatus): ?>
-                <option value="<?= htmlspecialchars($sortStatus['status_key'], ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($sortStatus['status_name_ar'], ENT_QUOTES, 'UTF-8') ?></option>
-              <?php endforeach; ?>
-            </select></label>
-          </div>
 
           <div id="sortSpinner" class="sort-spinner">
             <div class="ring"></div>
@@ -540,6 +508,40 @@ include '../../includes/header.php';
           </button>
         </div>
 
+        <div class="sort-table-filters" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;margin-bottom:12px;">
+          <div>
+            <label for="purchaseGroupSelect" style="display:block;font-size:.82rem;font-weight:700;color:var(--sort-muted);margin-bottom:6px;">فلتر مجموعة الشراء (اختياري)</label>
+            <input id="purchaseGroupSearch" type="text" class="scan-input"
+                   placeholder="ابحث باسم/رقم المجموعة..."
+                   style="direction:rtl;text-align:right;font-family:'Tajawal',sans-serif;letter-spacing:0;padding:12px 14px;margin-bottom:8px;">
+            <select id="purchaseGroupSelect" class="scan-input" style="direction:rtl;text-align:right;font-family:'Tajawal',sans-serif;letter-spacing:0;padding:12px 14px;">
+              <option value="">كل المجموعات</option>
+              <?php
+              try {
+                  $selectedGroupId = (int)($_GET['purchase_group_id'] ?? 0);
+                  $groupsStmt = $db->query("SELECT id, group_name, group_number FROM purchase_groups ORDER BY created_at DESC LIMIT 500");
+                  foreach ($groupsStmt->fetchAll(PDO::FETCH_ASSOC) as $pgRow) {
+                      $gLabel = trim(($pgRow['group_number'] ?? '') . ' - ' . ($pgRow['group_name'] ?? ''));
+                      if ($gLabel === '-') { $gLabel = 'مجموعة #' . (int)$pgRow['id']; }
+                      echo '<option value="' . (int)$pgRow['id'] . '"' . ((int)$pgRow['id'] === $selectedGroupId ? ' selected' : '') . '>' . htmlspecialchars($gLabel) . '</option>';
+                  }
+              } catch (Throwable $e) {
+                  // keep dropdown with default option only if table is not available
+              }
+              ?>
+            </select>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;">
+            <label>من تاريخ<input id="sortDateFrom" type="date" class="scan-input" style="direction:ltr;padding:10px;"></label>
+            <label>إلى تاريخ<input id="sortDateTo" type="date" class="scan-input" style="direction:ltr;padding:10px;"></label>
+            <label>حالة الطلب<select id="sortOrderStatus" class="scan-input" style="direction:rtl;padding:10px;">
+              <option value="">كل الحالات</option>
+              <?php foreach ($db->query('SELECT status_key,status_name_ar FROM customer_order_statuses ORDER BY status_name_ar')->fetchAll(PDO::FETCH_ASSOC) as $sortStatus): ?>
+                <option value="<?= htmlspecialchars($sortStatus['status_key'], ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($sortStatus['status_name_ar'], ENT_QUOTES, 'UTF-8') ?></option>
+              <?php endforeach; ?>
+            </select></label>
+          </div>
+        </div>
         <div class="sort-table-wrap">
           <table class="sort-table">
             <thead>
