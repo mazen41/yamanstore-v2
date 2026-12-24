@@ -122,13 +122,15 @@ if (isset($_GET['action'])) {
                 $feature = $_GET['feature'] ?? '';
                 $bulk_state = $_GET['state'] ?? '';
                 $allowed_features = [
+                    'self_order' => ['column' => 'enable_create_self_order', 'label' => 'الطلب الذاتي', 'enable' => "'active'", 'disable' => "'inactive'"],
                     'no_deposit' => ['column' => 'allow_no_deposit_orders', 'label' => 'بدون دفعة أولى'],
                     'show_shop' => ['column' => 'show_shop_for_customer', 'label' => 'عرض المتجر'],
+                    'delegate_sorting' => ['column' => 'is_sorting_delegate', 'label' => 'فرز المندوب'],
                 ];
                 if (!isset($allowed_features[$feature]) || !in_array($bulk_state, ['enable', 'disable'], true)) {
                     throw new Exception('طلب غير صالح لتحديث الميزة.');
                 }
-                $new_value = $bulk_state === 'enable' ? 1 : 0;
+                $new_value = $allowed_features[$feature][$bulk_state] ?? ($bulk_state === 'enable' ? 1 : 0);
                 $column = $allowed_features[$feature]['column'];
                 $db->exec("UPDATE customers SET {$column} = {$new_value}, updated_at = NOW()");
                 $success_message = ($bulk_state === 'enable' ? 'تم تفعيل ' : 'تم تعطيل ') . $allowed_features[$feature]['label'] . ' لجميع العملاء.';
@@ -436,58 +438,7 @@ include '../../includes/header.php';
                             </div>
                         </div>
 
-                        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
-                            <div class="rounded-xl border border-gray-200 bg-white p-3 shadow-sm">
-                                <div class="mb-3 flex items-center text-sm font-bold text-gray-800">
-                                    <i class="fas fa-users-cog text-blue-500 ml-2"></i>
-                                    حالة العملاء
-                                </div>
-                                <div class="grid grid-cols-2 gap-2">
-                                    <a href="index.php?action=enable_all_customers" onclick="return confirm('تفعيل جميع العملاء؟');"
-                                        class="inline-flex items-center justify-center rounded-lg bg-green-600 px-3 py-2 text-xs font-semibold text-white transition duration-200 hover:bg-green-700">
-                                        <i class="fas fa-check-circle ml-1"></i> تفعيل الكل
-                                    </a>
-                                    <a href="index.php?action=disable_all_customers" onclick="return confirm('تعطيل جميع العملاء؟');"
-                                        class="inline-flex items-center justify-center rounded-lg bg-red-600 px-3 py-2 text-xs font-semibold text-white transition duration-200 hover:bg-red-700">
-                                        <i class="fas fa-ban ml-1"></i> تعطيل الكل
-                                    </a>
-                                </div>
-                            </div>
-
-                            <div class="rounded-xl border border-gray-200 bg-white p-3 shadow-sm">
-                                <div class="mb-3 flex items-center text-sm font-bold text-gray-800">
-                                    <i class="fas fa-sliders-h text-green-500 ml-2"></i>
-                                    كل الميزات
-                                </div>
-                                <div class="grid grid-cols-2 gap-2">
-                                    <a href="index.php?action=bulk_all_customer_features&state=enable" onclick="return confirm('تفعيل الطلب الذاتي وبدون دفعة أولى وعرض المتجر لجميع العملاء؟');"
-                                        class="inline-flex items-center justify-center rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white transition duration-200 hover:bg-emerald-700">
-                                        <i class="fas fa-toggle-on ml-1"></i> تفعيل
-                                    </a>
-                                    <a href="index.php?action=bulk_all_customer_features&state=disable" onclick="return confirm('تعطيل الطلب الذاتي وبدون دفعة أولى وعرض المتجر لجميع العملاء؟');"
-                                        class="inline-flex items-center justify-center rounded-lg bg-gray-700 px-3 py-2 text-xs font-semibold text-white transition duration-200 hover:bg-gray-800">
-                                        <i class="fas fa-toggle-off ml-1"></i> تعطيل
-                                    </a>
-                                </div>
-                            </div>
-
-                            <div class="rounded-xl border border-gray-200 bg-white p-3 shadow-sm">
-                                <div class="mb-3 flex items-center text-sm font-bold text-gray-800">
-                                    <i class="fas fa-user-edit text-purple-500 ml-2"></i>
-                                    الطلب الذاتي
-                                </div>
-                                <div class="grid grid-cols-2 gap-2">
-                                    <a href="index.php?action=bulk_self_order&state=enable" onclick="return confirm('تفعيل الطلب الذاتي لجميع العملاء؟');"
-                                        class="inline-flex items-center justify-center rounded-lg bg-purple-600 px-3 py-2 text-xs font-semibold text-white transition duration-200 hover:bg-purple-700">
-                                        <i class="fas fa-check ml-1"></i> تفعيل
-                                    </a>
-                                    <a href="index.php?action=bulk_self_order&state=disable" onclick="return confirm('تعطيل الطلب الذاتي لجميع العملاء؟');"
-                                        class="inline-flex items-center justify-center rounded-lg bg-gray-100 px-3 py-2 text-xs font-semibold text-gray-700 transition duration-200 hover:bg-gray-200">
-                                        <i class="fas fa-times ml-1"></i> تعطيل
-                                    </a>
-                                </div>
-                            </div>
-
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                             <form method="GET" class="rounded-xl border border-gray-200 bg-white p-3 shadow-sm">
                                 <input type="hidden" name="action" value="bulk_feature_toggle">
                                 <label class="mb-3 flex items-center text-sm font-bold text-gray-800">
@@ -496,8 +447,10 @@ include '../../includes/header.php';
                                 </label>
                                 <div class="grid grid-cols-1 sm:grid-cols-3 xl:grid-cols-1 gap-2">
                                     <select name="feature" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-xs text-gray-700 focus:border-blue-500 focus:ring-blue-500">
+                                        <option value="self_order">الطلب الذاتي</option>
                                         <option value="no_deposit">بدون دفعة أولى</option>
                                         <option value="show_shop">عرض المتجر</option>
+                                        <option value="delegate_sorting">فرز المندوب</option>
                                     </select>
                                     <select name="state" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-xs text-gray-700 focus:border-blue-500 focus:ring-blue-500">
                                         <option value="enable">تفعيل الكل</option>
@@ -532,10 +485,6 @@ include '../../includes/header.php';
                             <a href="index.php"
                                 class="w-full text-center px-4 py-2 bg-gray-300 text-gray-800 rounded-lg hover:bg-gray-400"><i
                                     class="fas fa-times ml-1"></i>إلغاء</a>
-                            <?php if ($can_edit): ?>
-                                <button type="button" id="enableDelegateSortingAll" class="whitespace-nowrap px-3 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700">تفعيل الفرز للكل</button>
-                                <button type="button" id="disableDelegateSortingAll" class="whitespace-nowrap px-3 py-2 bg-gray-500 text-white rounded-lg hover:bg-gray-600">تعطيل الفرز للكل</button>
-                            <?php endif; ?>
                         </div>
                     </div>
                 </div>
@@ -687,6 +636,7 @@ include '../../includes/header.php';
                                 class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">
                                 عرض المتجر</th>
                             <!-- END NEW -->
+                            <th class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">فرز المندوب</th>
                             <th
                                 class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">
                                 الطلبات</th>
@@ -714,7 +664,6 @@ include '../../includes/header.php';
                             <th
                                 class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">
                                 العمليات</th>
-                            <th class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">فرز المندوب</th>
                         </tr>
                     </thead>
                     <tbody class="bg-white divide-y divide-gray-200">
@@ -841,6 +790,16 @@ include '../../includes/header.php';
                                     </td>
                                     <!-- END NEW -->
 
+                                    <td class="px-4 py-4 whitespace-nowrap text-sm text-center">
+                                        <?php $delegate_sorting_enabled = (int)($customer['is_sorting_delegate'] ?? 0) === 1; ?>
+                                        <?php if ($can_edit): ?>
+                                            <button type="button" class="delegate-sorting-toggle inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold transition <?php echo $delegate_sorting_enabled ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-600'; ?>" role="switch" aria-checked="<?php echo $delegate_sorting_enabled ? 'true' : 'false'; ?>" data-customer-id="<?php echo (int)$customer['id']; ?>" data-state="<?php echo $delegate_sorting_enabled ? '1' : '0'; ?>">
+                                                <?php echo $delegate_sorting_enabled ? 'مفعل' : 'معطل'; ?>
+                                            </button>
+                                        <?php else: ?>
+                                            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold <?php echo $delegate_sorting_enabled ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-600'; ?>"><?php echo $delegate_sorting_enabled ? 'مفعل' : 'معطل'; ?></span>
+                                        <?php endif; ?>
+                                    </td>
                                     <td class="px-4 py-4 whitespace-nowrap text-sm text-gray-900 text-center font-medium">
                                         <?php echo number_format($customer['total_orders'], 0, '', ','); ?>
                                     </td>
@@ -884,16 +843,6 @@ include '../../includes/header.php';
                                                 </a>
                                             <?php endif; ?>
                                         </div>
-                                    </td>
-                                    <td class="px-4 py-4 whitespace-nowrap text-sm text-center">
-                                        <?php $delegate_sorting_enabled = (int)($customer['is_sorting_delegate'] ?? 0) === 1; ?>
-                                        <?php if ($can_edit): ?>
-                                            <button type="button" class="delegate-sorting-toggle inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold transition <?php echo $delegate_sorting_enabled ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-600'; ?>" role="switch" aria-checked="<?php echo $delegate_sorting_enabled ? 'true' : 'false'; ?>" data-customer-id="<?php echo (int)$customer['id']; ?>" data-state="<?php echo $delegate_sorting_enabled ? '1' : '0'; ?>">
-                                                <?php echo $delegate_sorting_enabled ? 'مفعل' : 'معطل'; ?>
-                                            </button>
-                                        <?php else: ?>
-                                            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold <?php echo $delegate_sorting_enabled ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-600'; ?>"><?php echo $delegate_sorting_enabled ? 'مفعل' : 'معطل'; ?></span>
-                                        <?php endif; ?>
                                     </td>
                                 </tr>
                             <?php endforeach; ?>
@@ -1015,31 +964,6 @@ include '../../includes/header.php';
                     button.classList.toggle('text-green-800', !!result.state);
                     button.classList.toggle('bg-gray-100', !result.state);
                     button.classList.toggle('text-gray-600', !result.state);
-                    showSortingNotice(result.message);
-                } catch (error) {
-                    showSortingNotice(error.message, true);
-                } finally {
-                    button.disabled = false;
-                }
-            });
-        });
-        [['enableDelegateSortingAll', 1], ['disableDelegateSortingAll', 0]].forEach(([id, state]) => {
-            document.getElementById(id)?.addEventListener('click', async event => {
-                const action = state ? 'تفعيل' : 'تعطيل';
-                if (!window.confirm(`هل تريد ${action} فرز المندوب لجميع العملاء؟`)) return;
-                const button = event.currentTarget;
-                button.disabled = true;
-                try {
-                    const result = await saveSortingState({action: 'bulk', state});
-                    document.querySelectorAll('.delegate-sorting-toggle').forEach(toggle => {
-                        toggle.dataset.state = String(result.state);
-                        toggle.setAttribute('aria-checked', result.state ? 'true' : 'false');
-                        toggle.textContent = result.state ? 'مفعل' : 'معطل';
-                        toggle.classList.toggle('bg-green-100', !!result.state);
-                        toggle.classList.toggle('text-green-800', !!result.state);
-                        toggle.classList.toggle('bg-gray-100', !result.state);
-                        toggle.classList.toggle('text-gray-600', !result.state);
-                    });
                     showSortingNotice(result.message);
                 } catch (error) {
                     showSortingNotice(error.message, true);
