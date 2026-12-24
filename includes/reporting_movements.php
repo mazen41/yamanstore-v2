@@ -64,6 +64,7 @@ function yaman_cash_flow_category(string $sourceModule, array $counterCodes, arr
     if (str_contains($src, 'basket')) return 'basket_purchases';
     if (str_contains($src, 'purchase_card') || str_contains($src, 'card')) return 'card_purchases';
     if (str_contains($src, 'universal_transfer') || str_contains($src, 'transfer')) return $isIn ? 'transfers_in' : 'transfers_out';
+    if (str_contains($src, 'cash_withdraw')) return 'transfers_out';
     if (str_contains($src, 'cash_deposit') || str_contains($src, 'opening')) return 'deposits';
     if (str_contains($src, 'expense')) return 'expenses';
     if (in_array('1100', $counterCodes, true) || str_contains($src, 'payment')) {
@@ -121,8 +122,14 @@ function yaman_cash_flow(PDO $db, string $fromDate, string $toDate): array
             ? normalizeArabicDigits((string)$c['code']) : (string)$c['code'], $counters);
         $types = array_column($counters, 'type');
         $isIn = $delta > 0;
-        $cat = yaman_cash_flow_category((string)($entry['source_module'] ?? ''), $codes, $types, $isIn);
-        if ($isIn) { $result['in'][$cat] = round(($result['in'][$cat] ?? 0) + $delta, 2); $result['total_in'] = round($result['total_in'] + $delta, 2); }
+        $src = (string)($entry['source_module'] ?? '');
+        $cat = yaman_cash_flow_category($src, $codes, $types, $isIn);
+        if (str_contains(strtolower($src), 'reversal')) {
+            // A reversal nets against its original category instead of
+            // inflating the opposite side (basket 999.60 + reversal = 0).
+            if ($isIn) { $result['out'][$cat] = round(($result['out'][$cat] ?? 0) - $delta, 2); $result['total_out'] = round($result['total_out'] - $delta, 2); }
+            else { $result['in'][$cat] = round(($result['in'][$cat] ?? 0) + $delta, 2); $result['total_in'] = round($result['total_in'] + $delta, 2); }
+        } elseif ($isIn) { $result['in'][$cat] = round(($result['in'][$cat] ?? 0) + $delta, 2); $result['total_in'] = round($result['total_in'] + $delta, 2); }
         else { $result['out'][$cat] = round(($result['out'][$cat] ?? 0) - $delta, 2); $result['total_out'] = round($result['total_out'] - $delta, 2); }
     }
     return $result;
