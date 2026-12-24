@@ -368,6 +368,13 @@ if (is_array($orders)) {
         }
     </style>
 <link rel="stylesheet" href="../assets/css/portal-responsive.css">
+<style>
+/* portal.php only: actions (عرض) column is a normal table column and
+   scrolls with the table, like live (portal-responsive.css sticks it). */
+.portal-table-wrap td:last-child, .portal-table-wrap th:last-child {
+    position: static; inset-inline-end: auto; background: transparent;
+}
+</style>
 </head>
 <body class="bg-gray-50 pb-10">
     

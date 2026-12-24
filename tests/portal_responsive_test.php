@@ -23,6 +23,13 @@ pr_assert(str_contains($ordersPage, '.portal-table-wrap td:last-child, .portal-t
     'orders.php un-sticks the actions column.');
 pr_assert(strpos($ordersPage, 'position: static') > strpos($ordersPage, 'portal-responsive.css'),
     'orders.php override loads after portal-responsive.css.');
+// portal.php: actions column normal, scrolls with table like live.
+$portalPage = file_get_contents(__DIR__ . '/../customer_portal/portal.php');
+pr_assert(str_contains($portalPage, '.portal-table-wrap td:last-child, .portal-table-wrap th:last-child')
+    && str_contains($portalPage, 'position: static'),
+    'portal.php un-sticks the actions column.');
+pr_assert(strpos($portalPage, 'position: static') > strpos($portalPage, 'portal-responsive.css'),
+    'portal.php override loads after portal-responsive.css.');
 $delegate = file_get_contents(__DIR__ . '/../assets/css/delegate_sorting.css');
 pr_assert(str_contains($delegate, 'Phone hardening'), 'Delegate CSS phone rules.');
 echo "Portal responsive checks passed.\n";
