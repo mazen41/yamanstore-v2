@@ -27,7 +27,10 @@ try {
 <div id="results"></div>
 </div></div>
 <script>
-(function(){
+// delegate_sorting.js is loaded with defer, so window.DelegateSorting only
+// exists after deferred scripts run, i.e. by DOMContentLoaded. Running this
+// inline script immediately left DS undefined and every postJson threw.
+document.addEventListener('DOMContentLoaded',function(){
  var DS=window.DelegateSorting,$=function(id){return document.getElementById(id)};
  function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]})}
  function showMsg(t){var e=$('sortMsg');e.textContent=t;e.style.display='flex'}
@@ -92,6 +95,6 @@ try {
    scanner.start().catch(function(){});
  });
  $('btnCamStop').addEventListener('click',function(){if(scanner)scanner.stop()});
-})();
+});
 </script>
 <?php ds_page_end(); ?>

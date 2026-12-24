@@ -568,10 +568,10 @@ function ds_suggest_owned_lines(PDO $db, int $ownerId, string $prefix, int $limi
         FROM delegate_order_items i
         JOIN delegate_orders o ON o.id = i.delegate_order_id AND o.delegate_customer_id = ?
         JOIN delegate_clients c ON c.id = o.delegate_client_id AND c.delegate_customer_id = ?
-        WHERE UPPER(TRIM(i.sku)) LIKE ? ESCAPE \'\\\\\'
+        WHERE UPPER(TRIM(i.sku)) LIKE ? ESCAPE \'!\'
         ORDER BY i.is_sorted ASC, i.sku ASC, o.id ASC, i.id ASC
         LIMIT ' . max(1, min(20, $limit)) . '
     ');
-    $stmt->execute([$ownerId, $ownerId, addcslashes($prefix, '%_\\') . '%']);
+    $stmt->execute([$ownerId, $ownerId, str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $prefix) . '%']);
     return $stmt->fetchAll(PDO::FETCH_ASSOC);
 }

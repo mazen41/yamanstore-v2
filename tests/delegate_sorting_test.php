@@ -105,6 +105,18 @@ check('scan: delegate 1 sees only his own SKU-1 lines', count($found) === 4, 'co
 check('scan: delegate 1 never sees delegate 2 lines', count(array_filter($found, fn($r) => (int)$r['order_id'] === (int)$orderB1['id'])) === 0);
 check('scan: unknown SKU returns nothing', ds_find_owned_lines_by_sku($db, 1, 'NOPE') === []);
 
+// SKU type-ahead: lowercase 3-char prefix matches, owner-scoped, no money fields.
+$sug = ds_suggest_owned_lines($db, 1, 'sku');
+check('suggest: lowercase prefix sku matches own lines', count($sug) > 0, 'count=' . count($sug));
+check('suggest: never another delegate lines', count(array_filter($sug, fn($r) => (int)$r['order_id'] === (int)$orderB1['id'])) === 0);
+check('suggest: rows carry sku/product/client, no money', isset($sug[0]['sku'], $sug[0]['product_name'], $sug[0]['client_name']) && !isset($sug[0]['price_sar'], $sug[0]['price_yer']));
+check('suggest: prefix under 3 chars returns nothing', ds_suggest_owned_lines($db, 1, 'sk') === []);
+// Regression: sorting.php inline script must wait for the deferred
+// delegate_sorting.js (window.DelegateSorting) via DOMContentLoaded.
+$sortingSrc = (string)file_get_contents(__DIR__ . '/../customer_portal/delegate_sorting/sorting.php');
+check('suggest: sorting page waits for DOMContentLoaded before using DelegateSorting',
+    str_contains($sortingSrc, "addEventListener('DOMContentLoaded'") && strpos($sortingSrc, 'DOMContentLoaded') < strpos($sortingSrc, 'var DS=window.DelegateSorting'));
+
 // Delegate sorting (owner id = delegate 1 for his own orders).
 $firstSku1 = array_values(array_filter($found, fn($r) => (int)$r['order_id'] === (int)$orderA1['id'] && $r['sku'] === 'SKU-1'));
 $idA1Sku1 = (int)$firstSku1[0]['id'];
