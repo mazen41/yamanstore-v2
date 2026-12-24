@@ -2066,6 +2066,18 @@ document.addEventListener('DOMContentLoaded', () => {
             setTimeout(() => piecesInput?.focus({ preventScroll: true }), 0);
             return;
         }
+        const typedLines = document.querySelectorAll('#sheinProductGroups [data-shein-index]').length;
+        const typedTotal = parseFloat(document.querySelector('input[name="items[0][total]"]')?.value || '0') || 0;
+        if (typedLines > 0 && typedTotal <= 0) {
+            event.preventDefault();
+            if (createBanner) {
+                createBanner.textContent = 'تعذر الحفظ: إجمالي الطلب صفر — أدخل الإجمالي قبل الحفظ.';
+                createBanner.classList.remove('hidden');
+                createBanner.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+            document.querySelector('input[name="items[0][total]"]')?.focus({ preventScroll: true });
+            return;
+        }
         const hasToken = !!(document.getElementById('sheinCartImportToken')?.value || '').trim();
         const liveSheinLines = document.querySelectorAll('#sheinProductGroups [data-shein-index]').length;
         const manualTotalVal = parseFloat(document.querySelector('input[name="items[0][total]"]')?.value || '0') || 0;
