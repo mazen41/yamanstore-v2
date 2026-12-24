@@ -77,7 +77,7 @@ if ($action === 'seed_statuses') {
 
 // Approvals with SHEIN rows: stored total vs SAR*qty*rate
 $approvals = $db->query(
-    "SELECT oa.id, oa.status, oa.shein_exchange_rate_sar_yer, oa.total_amount, oa.final_amount,
+    "SELECT oa.id, oa.status, oa.shein_exchange_rate_sar_yer, oa.subtotal_amount, oa.total_after_discounts, oa.final_order_id,
             COUNT(ai.id) AS shein_rows,
             SUM(ai.total) AS stored_total,
             SUM(ROUND(ai.unit_price_sar * ai.item_count * {$rate}, 2)) AS rate_total,
