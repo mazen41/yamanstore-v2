@@ -254,13 +254,13 @@ include '../../includes/header.php';
                             <td class="px-6 py-4 whitespace-nowrap text-sm font-semibold text-gray-900"><?php echo htmlspecialchars($item['card_number']); ?></td>
                             <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-800"><?php echo htmlspecialchars($item['card_name']); ?></td>
                             <td class="px-6 py-4 whitespace-nowrap text-sm text-purple-600 font-medium">
-                                <?php echo number_format($card_purchase_amount, 0, '', ''); ?> <?php echo $currency_symbol; ?>
+                                <?php echo number_format($card_purchase_amount, 2); ?> <?php echo $currency_symbol; ?>
                             </td>
                             <td class="px-6 py-4 whitespace-nowrap text-sm text-blue-600 font-medium">
                                 <?php echo number_format($display_initial_balance, 2); ?> <?php echo $currency_symbol; ?>
                             </td>
                             <td class="px-6 py-4 whitespace-nowrap text-sm text-red-600 font-medium">
-                                <?php echo number_format($purchase_amount, 0, '', ''); ?> <?php echo $currency_symbol; ?>
+                                <?php echo number_format($purchase_amount, 2); ?> <?php echo $currency_symbol; ?>
                             </td>
                             <td class="px-6 py-4 whitespace-nowrap text-sm font-bold text-green-600">
                                 <div><?php echo number_format($current_balance, 2); ?> <?php echo $currency_symbol; ?></div>
