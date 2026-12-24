@@ -279,45 +279,99 @@ include '../../includes/header.php';
                         </div>
                         <div id="itemsContainer" class="space-y-4 hidden">
                             <?php foreach($items as $i => $item): ?>
+                            <?php
+                                $approvalItemQty = max(1, (int)($item['item_count'] ?? 1));
+                                $approvalItemTotal = (float)($item['total'] ?? 0);
+                                $approvalIsSheinCard = !empty($item['shein_sku']);
+                                $approvalUnitSar = isset($item['unit_price_sar']) && $item['unit_price_sar'] !== null ? (float)$item['unit_price_sar'] : null;
+                                $approvalImportedSar = isset($item['shein_imported_unit_price_sar']) && $item['shein_imported_unit_price_sar'] !== null ? (float)$item['shein_imported_unit_price_sar'] : $approvalUnitSar;
+                                $approvalOriginalSar = isset($item['shein_original_unit_price_sar']) && $item['shein_original_unit_price_sar'] !== null ? (float)$item['shein_original_unit_price_sar'] : $approvalUnitSar;
+                                $approvalDiscountPercent = ($approvalUnitSar !== null && $approvalOriginalSar !== null && $approvalOriginalSar > $approvalUnitSar && $approvalOriginalSar > 0)
+                                    ? (int)round((1 - $approvalUnitSar / $approvalOriginalSar) * 100) : 0;
+                                // Effective per-row rate: preserves the stored YER total
+                                // exactly on load (it may be an allocated share of the
+                                // approved total) while SAR/qty edits scale proportionally.
+                                $approvalRowRate = 0.0;
+                                if ($approvalUnitSar !== null && $approvalUnitSar > 0 && $approvalItemTotal > 0) {
+                                    $approvalRowRate = $approvalItemTotal / ($approvalUnitSar * $approvalItemQty);
+                                } elseif (!empty($approval['shein_exchange_rate_sar_yer'])) {
+                                    $approvalRowRate = (float)$approval['shein_exchange_rate_sar_yer'];
+                                } elseif ($approvalUnitSar !== null && $approvalUnitSar > 0 && !empty($item['unit_price_yer'])) {
+                                    $approvalRowRate = (float)$item['unit_price_yer'] / $approvalUnitSar;
+                                }
+                                $approvalVariant = trim(trim((string)($item['shein_color'] ?? '')) . ' / ' . trim((string)($item['shein_size'] ?? '')), ' /');
+                                $approvalSheinImage = (string)($item['shein_image_url'] ?? '');
+                                $approvalSheinHost = strtolower((string)parse_url($approvalSheinImage, PHP_URL_HOST));
+                                $approvalSheinImageOk = parse_url($approvalSheinImage, PHP_URL_SCHEME) === 'https' && in_array($approvalSheinHost, ['img.ltwebstatic.com', 'img.shein.com'], true);
+                                $approvalQtyMissing = isset($item['shein_quantity_available']) && (int)$item['shein_quantity_available'] === 0;
+                            ?>
                             <div class="item-card item-row" data-index="<?php echo $i; ?>">
                                 <div class="item-card-header">
                                     <h4 class="item-number">المنتج #<span><?php echo $i + 1; ?></span></h4>
+                                    <button type="button" class="shein-remove-row rounded border border-red-200 px-2 py-1 text-sm text-red-700" aria-label="حذف السطر" onclick="removeItem(this)">حذف</button>
                                 </div>
                                 <div class="item-card-body">
+                                    <?php if ($approvalIsSheinCard): ?>
+                                    <article class="shein-cart-card<?php echo $approvalSheinImageOk ? '' : ' shein-cart-card-no-image'; ?>" dir="rtl" data-rate="<?php echo htmlspecialchars((string)$approvalRowRate, ENT_QUOTES, 'UTF-8'); ?>" data-original-sar="<?php echo htmlspecialchars((string)($approvalOriginalSar ?? 0), ENT_QUOTES, 'UTF-8'); ?>" data-imported-sar="<?php echo htmlspecialchars((string)($approvalImportedSar ?? 0), ENT_QUOTES, 'UTF-8'); ?>">
+                                        <?php if ($approvalSheinImageOk): ?><img class="shein-cart-image" src="<?php echo htmlspecialchars($approvalSheinImage, ENT_QUOTES, 'UTF-8'); ?>" alt="<?php echo htmlspecialchars($item['shein_product_name'] ?? '', ENT_QUOTES, 'UTF-8'); ?>" loading="eager"><?php endif; ?>
+                                        <div class="shein-cart-content">
+                                            <h4 class="shein-cart-title" title="<?php echo htmlspecialchars($item['shein_product_name'] ?? 'منتج SHEIN', ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($item['shein_product_name'] ?? 'منتج SHEIN'); ?></h4>
+                                            <?php if (!empty($item['shein_store_name'])): ?><div class="shein-cart-seller"><i class="fas fa-store shein-cart-store-icon" aria-hidden="true"></i><?php echo htmlspecialchars($item['shein_store_name']); ?></div><?php endif; ?>
+                                            <?php if ($approvalVariant !== ''): ?><div class="shein-cart-variant"><?php echo htmlspecialchars($approvalVariant); ?></div><?php endif; ?>
+                                            <?php if (!empty($item['shein_details'])): ?><div class="shein-cart-variant">تفاصيل: <?php echo htmlspecialchars($item['shein_details']); ?></div><?php endif; ?>
+                                            <?php if (!empty($item['shein_short_note'])): ?><div class="shein-cart-note"><?php echo htmlspecialchars($item['shein_short_note']); ?></div><?php endif; ?>
+                                            <?php if ($approvalUnitSar !== null): ?>
+                                            <div class="shein-cart-price-line">
+                                                <input type="number" min="0" step="0.0001" inputmode="decimal" aria-label="سعر الوحدة بالريال السعودي" name="items[<?php echo $i; ?>][unit_price_sar]" value="<?php echo htmlspecialchars((string)$approvalUnitSar, ENT_QUOTES, 'UTF-8'); ?>" class="shein-item-price-sar shein-cart-edit-price approval-sar-unit" oninput="approvalCardRecalc(this, 'unit')">
+                                                <span class="shein-price-edited shein-cart-price-edited<?php echo ($approvalImportedSar !== null && abs($approvalUnitSar - $approvalImportedSar) >= 0.005) ? '' : ' hidden'; ?>">edited</span>
+                                                <s class="shein-cart-original-price<?php echo ($approvalOriginalSar !== null && $approvalOriginalSar > $approvalUnitSar) ? '' : ' hidden'; ?>"><?php echo number_format((float)$approvalOriginalSar, 2, '.', ','); ?> SAR</s>
+                                                <span class="shein-cart-discount shein-discount-badge<?php echo $approvalDiscountPercent > 0 ? '' : ' hidden'; ?>">−<?php echo $approvalDiscountPercent; ?>%</span>
+                                            </div>
+                                            <div class="mt-1 flex items-center gap-2 text-xs text-gray-600">
+                                                <span>الإجمالي (SAR):</span>
+                                                <input type="number" min="0" step="0.01" inputmode="decimal" aria-label="إجمالي السطر بالريال السعودي" value="<?php echo number_format(round($approvalUnitSar * $approvalItemQty, 2), 2, '.', ''); ?>" class="shein-item-total-sar shein-cart-edit-price approval-sar-total" oninput="approvalCardRecalc(this, 'totalSar')">
+                                            </div>
+                                            <div class="shein-cart-yer-line"><input type="number" name="items[<?php echo $i; ?>][total]" value="<?php echo number_format($approvalItemTotal, 2, '.', ''); ?>" min="0" step="0.01" readonly aria-label="إجمالي السطر بالريال اليمني" class="item-total-input approval-yer-total"> YER</div>
+                                            <?php else: ?>
+                                            <div class="mt-2">
+                                                <label class="block text-sm font-medium text-gray-700 mb-1">السعر (<?php echo $customer_currency; ?>)</label>
+                                                <input type="number" name="items[<?php echo $i; ?>][total]" value="<?php echo number_format($approvalItemTotal, 2, '.', ''); ?>" min="0" step="0.01" class="modern-input item-total-input" oninput="updateTotals()">
+                                            </div>
+                                            <?php endif; ?>
+                                            <div class="font-mono text-xs text-gray-500" dir="ltr">SKU: <?php echo htmlspecialchars($item['shein_sku']); ?></div>
+                                            <div class="shein-cart-quantity-selector">
+                                                <button type="button" class="shein-quantity-step" data-delta="-1" aria-label="تقليل الكمية" onclick="approvalStepQuantity(this)">−</button>
+                                                <input type="number" min="1" max="10000" name="items[<?php echo $i; ?>][item_count]" value="<?php echo $approvalItemQty; ?>" class="shein-item-quantity item-quantity" aria-label="الكمية" inputmode="numeric" oninput="approvalCardRecalc(this, 'qty')" onchange="approvalCardRecalc(this, 'qtyClamp')">
+                                                <button type="button" class="shein-quantity-step" data-delta="1" aria-label="زيادة الكمية" onclick="approvalStepQuantity(this)">+</button>
+                                            </div>
+                                            <?php if ($approvalQtyMissing): ?><p class="text-xs text-amber-700">الكمية غير متاحة من الرابط، عدلها يدوي</p><?php endif; ?>
+                                        </div>
+                                    </article>
+                                    <?php endif; ?>
                                     <div>
                                         <label class="block text-sm font-medium text-gray-700 mb-1">المنتج / الرابط الأول</label>
                                         <input type="text" name="items[<?php echo $i; ?>][product_link]" value="<?php echo htmlspecialchars($item['product_link'] ?? ''); ?>" class="modern-input" placeholder="رابط المنتج أو وصف">
-                                        <?php if (!empty($item['shein_sku'])): ?>
-                                            <?php
-                                                $approvalSheinImage = (string)($item['shein_image_url'] ?? '');
-                                                $approvalSheinHost = strtolower((string)parse_url($approvalSheinImage, PHP_URL_HOST));
-                                                $approvalSheinImageOk = parse_url($approvalSheinImage, PHP_URL_SCHEME) === 'https' && in_array($approvalSheinHost, ['img.ltwebstatic.com', 'img.shein.com'], true);
-                                            ?>
-                                            <div class="mt-2 flex items-start gap-3 rounded-lg bg-purple-50 p-2 text-xs text-gray-700">
-                                                <?php if ($approvalSheinImageOk): ?><img src="<?php echo htmlspecialchars($approvalSheinImage, ENT_QUOTES, 'UTF-8'); ?>" alt="<?php echo htmlspecialchars($item['shein_product_name'] ?? '', ENT_QUOTES, 'UTF-8'); ?>" class="h-16 w-16 rounded bg-white object-contain"><?php endif; ?>
-                                                <div>
-                                                    <strong><?php echo htmlspecialchars($item['shein_product_name'] ?? 'منتج SHEIN'); ?></strong>
-                                                    <div>SKU: <span dir="ltr"><?php echo htmlspecialchars($item['shein_sku']); ?></span></div>
-                                                    <?php if (!empty($item['shein_color']) || !empty($item['shein_size'])): ?><div><?php echo htmlspecialchars(trim(($item['shein_color'] ?? '') . ' / ' . ($item['shein_size'] ?? ''), ' /')); ?></div><?php endif; ?>
-                                                    <?php if (!empty($item['shein_details'])): ?><div>تفاصيل: <?php echo htmlspecialchars($item['shein_details']); ?></div><?php endif; ?>
-                                                </div>
-                                            </div>
-                                        <?php endif; ?>
                                     </div>
                                     <div>
                                         <label class="block text-sm font-medium text-gray-700 mb-1">الرابط الإضافي</label>
                                         <input type="text" name="items[<?php echo $i; ?>][additional_link]" value="<?php echo htmlspecialchars($item['additional_link'] ?? ''); ?>" class="modern-input" placeholder="رابط إضافي للمنتج">
                                     </div>
+                                    <?php if (!$approvalIsSheinCard): ?>
                                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                         <div>
                                             <label class="block text-sm font-medium text-gray-700 mb-1">الكمية</label>
-                                            <input type="number" name="items[<?php echo $i; ?>][item_count]" value="<?php echo $item['item_count'] ?? 1; ?>" min="1" class="modern-input item-quantity" oninput="updateTotals()">
+                                            <div class="shein-cart-quantity-selector" style="position:static;">
+                                                <button type="button" class="shein-quantity-step" data-delta="-1" aria-label="تقليل الكمية" onclick="approvalStepQuantity(this)">−</button>
+                                                <input type="number" name="items[<?php echo $i; ?>][item_count]" value="<?php echo $approvalItemQty; ?>" min="1" max="10000" class="shein-item-quantity item-quantity" aria-label="الكمية" inputmode="numeric" oninput="updateTotals()">
+                                                <button type="button" class="shein-quantity-step" data-delta="1" aria-label="زيادة الكمية" onclick="approvalStepQuantity(this)">+</button>
+                                            </div>
                                         </div>
                                         <div>
                                             <label class="block text-sm font-medium text-gray-700 mb-1">السعر (<?php echo $customer_currency; ?>)</label>
                                             <input type="number" name="items[<?php echo $i; ?>][total]" value="<?php echo $item['total'] ?? 0; ?>" min="0" step="0.01" class="modern-input item-total-input" oninput="updateTotals()">
                                         </div>
                                     </div>
+                                    <?php endif; ?>
                                     <div>
                                         <label class="block text-sm font-medium text-gray-700 mb-1">ملاحظات</label>
                                         <textarea name="items[<?php echo $i; ?>][notes]" rows="2" class="modern-input" placeholder="ملاحظات خاصة بالمنتج"><?php echo htmlspecialchars($item['notes'] ?? ''); ?></textarea>
@@ -437,6 +491,7 @@ include '../../includes/header.php';
     <div class="item-card item-row" data-index="_INDEX_">
         <div class="item-card-header">
             <h4 class="item-number">المنتج #<span></span></h4>
+            <button type="button" class="shein-remove-row rounded border border-red-200 px-2 py-1 text-sm text-red-700" aria-label="حذف السطر" onclick="removeItem(this)">حذف</button>
         </div>
         <div class="item-card-body">
             <div>
@@ -450,7 +505,11 @@ include '../../includes/header.php';
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                     <label class="block text-sm font-medium text-gray-700 mb-1">الكمية</label>
-                    <input type="number" name="items[_INDEX_][item_count]" value="1" min="1" class="modern-input item-quantity" oninput="updateTotals()">
+                    <div class="shein-cart-quantity-selector" style="position:static;">
+                        <button type="button" class="shein-quantity-step" data-delta="-1" aria-label="تقليل الكمية" onclick="approvalStepQuantity(this)">−</button>
+                        <input type="number" name="items[_INDEX_][item_count]" value="1" min="1" max="10000" class="shein-item-quantity item-quantity" aria-label="الكمية" inputmode="numeric" oninput="updateTotals()">
+                        <button type="button" class="shein-quantity-step" data-delta="1" aria-label="زيادة الكمية" onclick="approvalStepQuantity(this)">+</button>
+                    </div>
                 </div>
                 <div>
                     <label class="block text-sm font-medium text-gray-700 mb-1">السعر (<?php echo $customer_currency; ?>)</label>
@@ -548,19 +607,80 @@ include '../../includes/header.php';
 
     let itemIndex = <?php echo count($items); ?>;
     function removeItem(button) {
-        button.closest('.item-row').remove();
+        const row = button.closest('.item-row');
+        if (!row) return;
+        // Keep the declared piece count in step with the rows that remain,
+        // so approval does not backfill the deleted row as zero-price pieces.
+        const qty = Math.max(1, parseInt(row.querySelector('.item-quantity')?.value, 10) || 1);
+        const declared = document.getElementById('declaredTotalPieces');
+        if (declared) declared.value = String(Math.max(1, (parseInt(declared.value, 10) || 1) - qty));
+        row.remove();
         updateItemCardNumbers();
         updateTotals();
     }
-    
+
     function updateItemCardNumbers() {
-        document.querySelectorAll('#itemsContainer .item-row').forEach((card, index) => {
+        // Only the visible numbering follows row order. Input names keep
+        // their original index: approve_order.php maps items[key] back to
+        // the stored approval row at that key (SKU, name, prices), so
+        // renumbering names after a delete would shift every later row
+        // onto the wrong stored product.
+        const rows = document.querySelectorAll('#itemsContainer .item-row');
+        rows.forEach((card, index) => {
             const numberEl = card.querySelector('.item-number span');
             if (numberEl) numberEl.textContent = index + 1;
-            card.querySelectorAll('[name^="items["]').forEach(input => {
-                input.name = input.name.replace(/items\[\d+\]/, `items[${index}]`);
-            });
         });
+        const label = document.querySelector('[data-approval-toggle-label]');
+        const container = document.getElementById('itemsContainer');
+        if (label && container) {
+            label.textContent = (container.classList.contains('hidden') ? 'عرض المنتجات' : 'إخفاء المنتجات') + ' (' + rows.length + ')';
+        }
+    }
+
+    function approvalStepQuantity(button) {
+        const row = button.closest('.item-row');
+        const input = row?.querySelector('.item-quantity');
+        if (!input) return;
+        input.value = String(Math.max(1, Math.min(10000, (parseInt(input.value, 10) || 1) + Number(button.dataset.delta || 0))));
+        approvalCardRecalc(input, 'qtyClamp');
+    }
+
+    // Same arithmetic as the create.php basket card: SAR unit x qty = SAR
+    // line total, YER line total = SAR total x rate. The YER input keeps
+    // the posted items[i][total] name, so the side-card subtotal (sum of
+    // .item-total-input) always equals the sum of the rows.
+    function approvalCardRecalc(el, source) {
+        const card = el.closest('.shein-cart-card');
+        if (!card) { updateTotals(); return; }
+        const qtyInput = card.querySelector('.item-quantity');
+        const unitInput = card.querySelector('.approval-sar-unit');
+        const totalSarInput = card.querySelector('.approval-sar-total');
+        const yerInput = card.querySelector('.approval-yer-total');
+        if (!qtyInput || !unitInput || !totalSarInput || !yerInput) { updateTotals(); return; }
+        let qty = parseInt(qtyInput.value, 10) || 1;
+        qty = Math.max(1, Math.min(10000, qty));
+        if (source === 'qtyClamp') qtyInput.value = String(qty);
+        let unit = Math.max(0, Number(unitInput.value) || 0);
+        if (source === 'totalSar') {
+            unit = Math.round(((Math.max(0, Number(totalSarInput.value) || 0) / qty) + Number.EPSILON) * 100) / 100;
+            unitInput.value = unit.toFixed(2);
+        }
+        const lineSar = Math.round((unit * qty + Number.EPSILON) * 100) / 100;
+        if (source !== 'totalSar') totalSarInput.value = lineSar.toFixed(2);
+        const rate = Number(card.dataset.rate) || 0;
+        if (rate > 0) {
+            yerInput.value = (Math.round((lineSar * rate + Number.EPSILON) * 100) / 100).toFixed(2);
+        }
+        const original = Number(card.dataset.originalSar) || unit;
+        const imported = Number(card.dataset.importedSar) || unit;
+        const discountPercent = original > unit && original > 0 ? Math.round((1 - unit / original) * 100) : 0;
+        const badge = card.querySelector('.shein-discount-badge');
+        if (badge) { badge.textContent = '−' + discountPercent + '%'; badge.classList.toggle('hidden', discountPercent <= 0); }
+        const originalEl = card.querySelector('.shein-cart-original-price');
+        if (originalEl) originalEl.classList.toggle('hidden', original <= unit);
+        const editedEl = card.querySelector('.shein-price-edited');
+        if (editedEl) editedEl.classList.toggle('hidden', Math.abs(unit - imported) < 0.005);
+        updateTotals();
     }
 
     function addItem() {

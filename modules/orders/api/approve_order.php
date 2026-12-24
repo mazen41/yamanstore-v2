@@ -329,6 +329,15 @@ try {
         $storedItem = $storedApprovalItems[$key] ?? [];
         if (!empty($storedItem['shein_sku']) && empty($storedItem['is_manual_line'])) {
             $product_name = trim((string)($storedItem['shein_product_name'] ?? '')) ?: 'SHEIN SKU ' . $storedItem['shein_sku'];
+            // The approval card's SAR unit price is editable like create.php;
+            // when posted it replaces the stored SAR price on the order line.
+            $postedUnitSar = isset($item_data['unit_price_sar']) && is_numeric($item_data['unit_price_sar'])
+                ? round(max(0.0, (float)$item_data['unit_price_sar']), 4) : null;
+            $effectiveUnitSar = $postedUnitSar ?? ($storedItem['unit_price_sar'] ?? null);
+            $sarPriceEdited = $postedUnitSar !== null && abs($postedUnitSar - (float)($storedItem['unit_price_sar'] ?? 0)) >= 0.00005;
+            $effectiveUnitYer = $sarPriceEdited
+                ? ($qty > 0 ? round($total / $qty, 2) : 0)
+                : ($storedItem['unit_price_yer'] ?? null);
             $savedUnitYer = (float)($storedItem['unit_price_yer'] ?? 0);
             $unit_price = $savedUnitYer > 0 && abs(round($savedUnitYer * $qty, 2) - $total) < 0.011
                 ? $savedUnitYer
@@ -347,7 +356,7 @@ try {
                     $storedItem['shein_details'] ?: null,
                     $storedItem['shein_store_name'] ?: null,
                     $storedItem['shein_short_note'] ?: null,
-                    $storedItem['unit_price_sar'] ?? null,
+                    $effectiveUnitSar,
                     $storedItem['shein_imported_unit_price_sar'] ?? $storedItem['unit_price_sar'] ?? null,
                     $storedItem['shein_original_unit_price_sar'] ?? null,
                     1,
@@ -358,8 +367,8 @@ try {
                 ]);
                 $totalInsertedPieces++;
             }
-            $db->prepare("UPDATE order_approval_items SET product_link = ?, item_count = ?, total = ?, notes = ?, additional_link = ? WHERE id = ? AND approval_id = ?")
-                ->execute([$prod_link_val, $qty, round($total, 2), $item_notes, $additional_link_val, $storedItem['id'], $approval_id]);
+            $db->prepare("UPDATE order_approval_items SET product_link = ?, item_count = ?, total = ?, notes = ?, additional_link = ?, unit_price_sar = ?, unit_price_yer = ? WHERE id = ? AND approval_id = ?")
+                ->execute([$prod_link_val, $qty, round($total, 2), $item_notes, $additional_link_val, $effectiveUnitSar, $effectiveUnitYer, $storedItem['id'], $approval_id]);
             continue;
         }
 

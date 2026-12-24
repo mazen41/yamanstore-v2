@@ -138,13 +138,28 @@ function yaman_approval_store_shein_items(PDO $db, int $approvalId, array $cartI
         $db->prepare('DELETE FROM order_approval_items WHERE approval_id = ? AND is_manual_line = 0')
             ->execute([$approvalId]);
 
+        // The approval card shows the amber "quantity missing from link"
+        // hint after the fetch reloads the page, so the flag must persist.
+        $hasQtyAvailableColumn = false;
+        try {
+            $colStmt = $db->query("SHOW COLUMNS FROM order_approval_items LIKE 'shein_quantity_available'");
+            $hasQtyAvailableColumn = (bool)$colStmt->fetch(PDO::FETCH_ASSOC);
+            if (!$hasQtyAvailableColumn) {
+                $db->exec('ALTER TABLE order_approval_items ADD COLUMN shein_quantity_available TINYINT(1) NOT NULL DEFAULT 1 AFTER shein_short_note');
+                $hasQtyAvailableColumn = true;
+            }
+        } catch (Throwable $qtyColumnError) {
+            error_log('Could not ensure shein_quantity_available column: ' . $qtyColumnError->getMessage());
+        }
         $insert = $db->prepare('
             INSERT INTO order_approval_items
             (approval_id, product_link, additional_link, shein_sku, shein_product_name, shein_image_url,
-             shein_color, shein_size, shein_details, shein_store_name, shein_short_note, is_manual_line,
+             shein_color, shein_size, shein_details, shein_store_name, shein_short_note, is_manual_line,'
+             . ($hasQtyAvailableColumn ? ' shein_quantity_available,' : '') . '
              unit_price_sar, shein_imported_unit_price_sar, shein_original_unit_price_sar, unit_price_yer,
              item_count, total, notes)
-            VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, \'\')
+            VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 0,'
+             . ($hasQtyAvailableColumn ? ' ?,' : '') . ' ?, ?, ?, ?, ?, ?, \'\')
         ');
         foreach ($lines as $i => $line) {
             $item = $line['item'];
@@ -162,6 +177,7 @@ function yaman_approval_store_shein_items(PDO $db, int $approvalId, array $cartI
                 mb_substr(trim((string)($item['attributes'] ?? '')), 0, 500, 'UTF-8') ?: null,
                 mb_substr(trim((string)($item['seller_name'] ?? '')), 0, 255, 'UTF-8') ?: null,
                 mb_substr(trim((string)($item['short_note'] ?? '')), 0, 255, 'UTF-8') ?: null,
+                ...($hasQtyAvailableColumn ? [(isset($item['quantity_available']) && $item['quantity_available'] === false) ? 0 : 1] : []),
                 $line['unit_sar'],
                 $importedSar,
                 $originalSar,
