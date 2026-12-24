@@ -5,8 +5,6 @@
 
     const urlInput = document.getElementById('sheinBasketUrl');
     const fetchButton = document.getElementById('fetchSheinCartBtn');
-    const addRowButton = document.getElementById('sheinAddManualRow');
-    const requestedLineCount = document.getElementById('sheinRequestedLineCount');
     const message = document.getElementById('sheinCartImportMessage');
     const tokenInput = document.getElementById('sheinCartImportToken');
     const rows = document.getElementById('sheinProductGroups');
@@ -20,16 +18,11 @@
     const priceDifferenceWarning = document.getElementById('sheinPriceDifferenceWarning');
     const lineCounter = document.getElementById('sheinLineCounter');
     const toggleProductsBtn = document.getElementById('sheinToggleProductsBtn');
-    const canAddManualRows = panel.dataset.allowManualRows === '1';
     const hideSummary = panel.dataset.hideSummary === '1';
     const collapsibleProducts = panel.dataset.collapsibleProducts === '1';
     let importedCart = null;
     let appTotalManuallyEdited = false;
-    let manualRows = [];
     let productsExpanded = !collapsibleProducts;
-
-    addRowButton.disabled = !canAddManualRows;
-    if (!canAddManualRows) addRowButton.classList.add('hidden');
 
     function escapeHtml(value) {
         return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' }[char]));
@@ -50,68 +43,33 @@
         message.className = `rounded-lg p-3 text-sm ${type === 'error' ? 'bg-red-100 text-red-800' : 'bg-green-100 text-green-800'}`;
     }
 
+    // Existing order lines (edit page table) count toward the SKU counter
+    // before any basket fetch, and stay counted alongside fetched lines.
+    function existingLineCounts() {
+        let skuPieces = 0;
+        let totalPieces = 0;
+        document.querySelectorAll('#items-container .item-row').forEach(row => {
+            const qty = Math.max(1, parseInt(row.querySelector('.item-quantity')?.value, 10) || 1);
+            const hasSku = Array.from(row.querySelectorAll('input[name$="[sku]"], input[name$="[shein_sku]"]'))
+                .some(input => input.value.trim() !== '');
+            totalPieces += qty;
+            if (hasSku) skuPieces += qty;
+        });
+        return { skuPieces, totalPieces };
+    }
+
     function updateLineCounter() {
         const liveImported = importedCart?.items.filter(item => !item._removed) || [];
         const importedPieces = liveImported.reduce((sum, item) => sum + Math.max(1, parseInt(item.quantity, 10) || 1), 0);
         const importedSkuCount = liveImported.reduce((sum, item) => sum + (String(item.goods_sn || '').trim() !== '' ? Math.max(1, parseInt(item.quantity, 10) || 1) : 0), 0);
-        const manualPieces = manualRows.reduce((sum, item) => {
-            const hasData = String(item.name || '').trim() !== '' || String(item.sku || '').trim() !== '' || (Number(item.unit_price_sar) || 0) > 0;
-            return sum + (hasData ? Math.max(1, parseInt(item.quantity, 10) || 1) : 1);
-        }, 0);
-        const manualSkuCount = manualRows.reduce((sum, item) => sum + (String(item.sku || '').trim() !== '' ? Math.max(1, parseInt(item.quantity, 10) || 1) : 0), 0);
-        const totalPieces = importedPieces + manualPieces;
-        lineCounter.textContent = `SKU: ${importedSkuCount + manualSkuCount}/${totalPieces}`;
-    }
-
-    function syncRequestedLineCount() {
-        if (!importedCart) return;
-        const fetchedLineCount = importedCart.items.filter(item => !item._removed).length;
-        let requested = parseInt(requestedLineCount.value, 10);
-        if (!Number.isInteger(requested) || requested < 1) requested = fetchedLineCount;
-        requested = Math.max(fetchedLineCount, requested);
-        requestedLineCount.value = String(requested);
-        let desiredManualRows = requested - fetchedLineCount;
-        while (manualRows.length < desiredManualRows) manualRows.push({ name: '', sku: '', unit_price_sar: '', quantity: '' });
-        while (manualRows.length > desiredManualRows) {
-            const last = manualRows[manualRows.length - 1];
-            const blank = !String(last.name || '').trim() && !String(last.sku || '').trim()
-                && !String(last.unit_price_sar || '').trim() && !String(last.quantity || '').trim();
-            if (!blank) break;
-            manualRows.pop();
-        }
-        requestedLineCount.value = String(fetchedLineCount + manualRows.length);
+        const existing = existingLineCounts();
+        lineCounter.textContent = `SKU: ${existing.skuPieces + importedSkuCount}/${existing.totalPieces + importedPieces}`;
     }
 
     function recalculate() {
         if (!importedCart) {
             priceDifferenceWarning.classList.add('hidden');
             updateLineCounter();
-            if (manualRows.length > 0) {
-                const fallbackRate = Number(panel.dataset.exchangeRate || 0) || 140;
-                let mQty = 0;
-                let mTotalYer = 0;
-                manualRows.forEach((item, index) => {
-                    const card = rows.querySelector(`[data-shein-manual-index="${index}"]`);
-                    if (!card) return;
-                    const priceInput = card.querySelector('.shein-item-price-sar');
-                    const quantityInput = card.querySelector('.shein-item-quantity');
-                    item.name = card.querySelector('.shein-item-name').value;
-                    item.sku = card.querySelector('.shein-item-sku').value;
-                    item.unit_price_sar = priceInput.value;
-                    const qty = Math.max(1, Math.min(10000, parseInt(quantityInput.value, 10) || 1));
-                    item.quantity = String(qty);
-                    const unitSar = item.unit_price_sar.trim() === '' ? 0 : Math.max(0, Number(item.unit_price_sar) || 0);
-                    const lineSar = Math.round((unitSar * qty + Number.EPSILON) * 100) / 100;
-                    const lineYer = Math.round((lineSar * fallbackRate + Number.EPSILON) * 100) / 100;
-                    const hasData = String(item.name || '').trim() !== '' || String(item.sku || '').trim() !== '' || unitSar > 0;
-                    if (hasData) mQty += qty;
-                    mTotalYer = Math.round((mTotalYer + lineYer + Number.EPSILON) * 100) / 100;
-                    card.querySelector('.shein-line-sar').textContent = formatMoney(lineSar);
-                    card.querySelector('.shein-line-yer').textContent = formatMoney(lineYer);
-                    card.querySelector('.shein-cart-yer-line').textContent = `${formatMoney(lineYer)} YER`;
-                });
-                document.dispatchEvent(new CustomEvent('yaman:shein-manual-only-change', { detail: { count: mQty, totalYer: mTotalYer } }));
-            }
             return;
         }
         const rate = Number(importedCart.exchange_rate_sar_yer);
@@ -156,34 +114,6 @@
             originalPrice.textContent = `${formatMoney(Number(item.original_unit_price_sar) || item.unit_price_sar)} SAR`;
             originalPrice.classList.toggle('hidden', (Number(item.original_unit_price_sar) || item.unit_price_sar) <= item.unit_price_sar);
             card.querySelector('.shein-price-edited').classList.toggle('hidden', Math.abs(item.unit_price_sar - item.imported_unit_price_sar) < 0.005);
-        });
-
-        manualRows.forEach((item, index) => {
-            const card = rows.querySelector(`[data-shein-manual-index="${index}"]`);
-            if (!card) return;
-            const priceInput = card.querySelector('.shein-item-price-sar');
-            const quantityInput = card.querySelector('.shein-item-quantity');
-            item.name = card.querySelector('.shein-item-name').value;
-            item.sku = card.querySelector('.shein-item-sku').value;
-            item.unit_price_sar = priceInput.value;
-            const qty = Math.max(1, Math.min(10000, parseInt(quantityInput.value, 10) || 1));
-            item.quantity = quantityInput.value;
-            const unitSar = item.unit_price_sar.trim() === '' ? 0 : Math.max(0, Number(item.unit_price_sar) || 0);
-            item.unit_price_yer = Math.round((unitSar * rate + Number.EPSILON) * 100) / 100;
-            const lineSar = Math.round((unitSar * qty + Number.EPSILON) * 100) / 100;
-            const lineYer = Math.round((item.unit_price_yer * qty + Number.EPSILON) * 100) / 100;
-            const hasManualProduct = String(item.name || '').trim() !== '' || String(item.sku || '').trim() !== '' || unitSar > 0;
-            if (hasManualProduct) quantity += qty;
-            totalSar += lineSar;
-            totalYer += lineYer;
-            originalSar += lineSar;
-            card.querySelector('.shein-line-sar').textContent = formatMoney(lineSar);
-            card.querySelector('.shein-line-yer').textContent = formatMoney(lineYer);
-            const totalSarInput = card.querySelector('.shein-item-total-sar');
-            if (totalSarInput && document.activeElement !== totalSarInput) {
-                totalSarInput.value = lineSar.toFixed(2);
-            }
-            card.querySelector('.shein-cart-yer-line').textContent = `${formatMoney(lineYer)} YER`;
         });
 
         totalSar = Math.round((totalSar + Number.EPSILON) * 100) / 100;
@@ -286,39 +216,8 @@
         rows.appendChild(card);
     }
 
-    function renderManualRow(item, index) {
-        const formIndex = (importedCart?.items.length || 0) + index;
-        const card = document.createElement('article');
-        card.className = 'shein-cart-card shein-cart-card-no-image shein-manual-row';
-        card.dataset.sheinManualIndex = String(index);
-        card.innerHTML = `<div class="shein-cart-content w-full">
-            <span class="inline-block mb-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">يدوي</span>
-            <label class="block text-sm font-semibold">اسم المنتج<input type="text" class="shein-item-name mt-1 w-full rounded border p-2" name="shein_items[${formIndex}][name]" value="${escapeHtml(item.name)}"></label>
-            <label class="block text-sm font-semibold">سعر الوحدة (SAR)<input type="number" min="0" step="0.0001" inputmode="decimal" class="shein-item-price-sar mt-1 w-full rounded border p-2" name="shein_items[${formIndex}][unit_price_sar]" value="${escapeHtml(item.unit_price_sar)}"></label>
-            <label class="block text-sm font-semibold">الكمية<input type="number" min="1" max="10000" class="shein-item-quantity mt-1 w-full rounded border p-2" name="shein_items[${formIndex}][quantity]" value="${escapeHtml(item.quantity)}"></label>
-            <label class="block text-sm font-semibold">SKU<input type="text" class="shein-item-sku mt-1 w-full rounded border p-2 dir-ltr" name="shein_items[${formIndex}][sku]" value="${escapeHtml(item.sku)}"></label>
-            <label class="block text-sm font-semibold">صورة المنتج<input type="file" accept="image/*" class="item-image-upload mt-1 w-full rounded border p-2" name="item_images[${formIndex}]"></label>
-            <div class="shein-cart-price-line">إجمالي السطر: <strong class="shein-line-sar">0.00</strong> SAR</div>
-            <div class="shein-cart-yer-line">0.00 YER</div><span class="shein-line-yer hidden">0.00</span>
-        </div><button type="button" class="shein-remove-row rounded border border-red-200 px-2 py-1 text-sm text-red-700" aria-label="حذف السطر">حذف</button>`;
-        rows.appendChild(card);
-        const imageInput = card.querySelector('.item-image-upload');
-        imageInput?.addEventListener('change', () => { item.imageFile = imageInput.files?.[0] || null; });
-        if (item.imageFile && imageInput) {
-            try { const transfer = new DataTransfer(); transfer.items.add(item.imageFile); imageInput.files = transfer.files; } catch (_) { item.imageFile = null; }
-        }
-    }
-
-    function captureManualFiles() {
-        rows.querySelectorAll('[data-shein-manual-index]').forEach(card => {
-            const item = manualRows[Number(card.dataset.sheinManualIndex)];
-            const file = card.querySelector('.item-image-upload')?.files?.[0];
-            if (item && file) item.imageFile = file;
-        });
-    }
-
     function syncProductsToggleUi() {
-        const hasAnyRows = Boolean(importedCart && importedCart.items.some(item => !item._removed)) || manualRows.length > 0;
+        const hasAnyRows = Boolean(importedCart && importedCart.items.some(item => !item._removed));
         if (toggleProductsBtn) {
             toggleProductsBtn.classList.toggle('hidden', !hasAnyRows);
             toggleProductsBtn.setAttribute('aria-expanded', productsExpanded ? 'true' : 'false');
@@ -331,23 +230,11 @@
     }
 
     function renderRows() {
-        syncRequestedLineCount();
-        captureManualFiles();
         rows.replaceChildren();
         if (importedCart) importedCart.items.forEach(renderImportedItem);
-        manualRows.forEach(renderManualRow);
         summary.classList.toggle('hidden', hideSummary || !importedCart);
         syncProductsToggleUi();
         recalculate();
-    }
-
-    function addManualRow() {
-        if (!canAddManualRows) return;
-        manualRows.push({ name: '', sku: '', unit_price_sar: '', quantity: '' });
-        if (collapsibleProducts) productsExpanded = true;
-        requestedLineCount.value = String(importedCart ? importedCart.items.filter(item => !item._removed).length + manualRows.length : manualRows.length);
-        renderRows();
-        manualRows[manualRows.length - 1] && rows.querySelector(`[data-shein-manual-index="${manualRows.length - 1}"] .shein-item-name`)?.focus();
     }
 
     toggleProductsBtn?.addEventListener('click', () => {
@@ -358,7 +245,7 @@
     rows.addEventListener('click', event => {
         const step = event.target.closest('.shein-quantity-step');
         if (step) {
-            const card = step.closest('[data-shein-index], [data-shein-manual-index]');
+            const card = step.closest('[data-shein-index]');
             const input = card?.querySelector('.shein-item-quantity');
             if (input) {
                 input.value = String(Math.max(1, (parseInt(input.value, 10) || 1) + Number(step.dataset.delta || 0)));
@@ -370,24 +257,9 @@
         if (!remove) return;
         const importedCard = remove.closest('[data-shein-index]');
         if (importedCard && importedCart) importedCart.items[Number(importedCard.dataset.sheinIndex)]._removed = true;
-        const manualCard = remove.closest('[data-shein-manual-index]');
-        if (manualCard) manualRows.splice(Number(manualCard.dataset.sheinManualIndex), 1);
-        // Keep the requested line count in step with live rows (never re-expand deleted lines)
-        const liveImportedCount = importedCart ? importedCart.items.filter(item => !item._removed).length : 0;
-        requestedLineCount.value = String(Math.max(1, liveImportedCount + manualRows.length));
         renderRows();
     });
     rows.addEventListener('input', event => {
-        const manualCard = event.target.closest('[data-shein-manual-index]');
-        if (manualCard) {
-            const item = manualRows[Number(manualCard.dataset.sheinManualIndex)];
-            if (item) {
-                if (event.target.matches('.shein-item-name')) item.name = event.target.value;
-                if (event.target.matches('.shein-item-sku')) item.sku = event.target.value;
-                if (event.target.matches('.shein-item-price-sar')) item.unit_price_sar = event.target.value;
-                if (event.target.matches('.shein-item-quantity')) item.quantity = event.target.value;
-            }
-        }
         if (event.target.matches('.shein-item-total-sar')) {
             const card = event.target.closest('[data-shein-index]');
             if (card) {
@@ -400,7 +272,7 @@
             recalculate();
             return;
         }
-        if (event.target.matches('.shein-item-quantity, .shein-item-price-sar, .shein-item-name, .shein-item-sku')) recalculate();
+        if (event.target.matches('.shein-item-quantity, .shein-item-price-sar')) recalculate();
     });
     rows.addEventListener('change', event => {
         if (event.target.matches('.shein-item-price-sar') && event.target.value.trim() !== '') {
@@ -413,13 +285,6 @@
             recalculate();
         }
     });
-    addRowButton.addEventListener('click', addManualRow);
-    requestedLineCount.addEventListener('change', () => {
-        if (!importedCart) return;
-        syncRequestedLineCount();
-        renderRows();
-    });
-
     appTotalInput.addEventListener('input', () => { appTotalManuallyEdited = true; appTotalEditedCurrency.value = 'sar'; recalculate(); });
     appTotalYerInput.addEventListener('input', () => { appTotalManuallyEdited = true; appTotalEditedCurrency.value = 'yer'; recalculate(); });
     useComputedTotalButton.addEventListener('click', () => {
@@ -444,7 +309,7 @@
         panel.closest('form')?.querySelectorAll('[data-flat-mode-fields]').forEach(element => element.classList.toggle('hidden', basketMode));
         panel.querySelectorAll('[data-shein-only]').forEach(element => element.classList.toggle('hidden', !basketMode));
         summary.classList.toggle('hidden', hideSummary || !importedCart);
-        lineCounter.closest('.flex')?.classList.toggle('hidden', !importedCart && !canAddManualRows);
+        lineCounter.closest('.flex')?.classList.toggle('hidden', !importedCart && existingLineCounts().totalPieces === 0);
         syncProductsToggleUi();
     }
 
@@ -465,7 +330,7 @@
             importedCart.items.some(item => !item._removed && (
                 Math.abs((Number(item.quantity) || 1) - (Number(item._fetched_quantity) || Number(item.quantity) || 1)) > 0
                 || Math.abs((Number(item.unit_price_sar) || 0) - (Number(item.imported_unit_price_sar) || 0)) > 0.005
-            )) || manualRows.some(item => String(item.name || '').trim() || String(item.sku || '').trim() || String(item.unit_price_sar || '').trim())
+            ))
         );
         if (hasManualEdits && !window.confirm('سيؤدي جلب السلة مجددًا إلى استبدال التعديلات اليدوية على الكميات والأسعار. هل تريد المتابعة؟')) return;
         fetchButton.disabled = true;
@@ -486,7 +351,6 @@
             data.items.forEach(item => { item._fetched_quantity = Number(item.quantity) || 1; });
             importedCart = data;
             if (collapsibleProducts) productsExpanded = false;
-            requestedLineCount.value = String(data.items.filter(item => !item._removed).length + manualRows.length);
             renderRows();
             syncStructureMode();
             formWarning.classList.add('hidden');
@@ -496,7 +360,6 @@
             if (!previousUrl) {
                 tokenInput.value = '';
                 importedCart = null;
-                requestedLineCount.value = manualRows.length > 0 ? String(manualRows.length) : '';
             }
             renderRows();
             syncStructureMode();
@@ -511,7 +374,6 @@
         if (tokenInput.value) {
             tokenInput.value = '';
             importedCart = null;
-            requestedLineCount.value = '';
             appTotalInput.value = '';
             appTotalYerInput.value = '';
             appTotalManuallyEdited = false;
@@ -532,15 +394,12 @@
         if (Array.isArray(importedCart.items)) {
             importedCart.items.forEach(item => { item._fetched_quantity = Number(item.quantity) || 1; });
         }
-        requestedLineCount.value = String(initData.requestedLineCount || importedCart.items?.length || 1);
-    } else if (Array.isArray(window.yamanInitialManualSheinRows) && window.yamanInitialManualSheinRows.length > 0) {
-        manualRows = window.yamanInitialManualSheinRows.map(r => ({
-            name: String(r.name || ''),
-            sku: String(r.sku || r.goods_sn || ''),
-            unit_price_sar: r.unit_price_sar !== undefined ? String(r.unit_price_sar) : '',
-            quantity: r.quantity !== undefined ? String(r.quantity) : '1',
-        }));
     }
+
+    // Keep the SKU counter in step with existing-line edits/removals on the
+    // edit page (quantity, SKU, or a removed row).
+    document.addEventListener('yaman:existing-lines-change', updateLineCounter);
+    document.getElementById('items-container')?.addEventListener('input', updateLineCounter);
 
     renderRows();
     syncStructureMode();

@@ -3,13 +3,13 @@ $sheinImportEndpoint = $sheinImportEndpoint ?? '';
 $sheinImportUrlName = $sheinImportUrlName ?? '';
 $sheinManualFieldsSelector = $sheinManualFieldsSelector ?? '';
 $sheinOrderLinkSelector = $sheinOrderLinkSelector ?? '';
-$sheinAllowManualRows = !empty($sheinAllowManualRows);
+$sheinExistingLinesCounter = !empty($sheinExistingLinesCounter);
 $sheinHideSummary = !empty($sheinHideSummary);
 $sheinCollapsibleProducts = !empty($sheinCollapsibleProducts);
 $sheinBasketLabel = $sheinBasketLabel ?? 'رابط سلة SHEIN';
 $sheinFlatBasketLabel = $sheinFlatBasketLabel ?? $sheinBasketLabel;
 ?>
-<section id="sheinImportPanel" data-allow-manual-rows="<?php echo $sheinAllowManualRows ? '1' : '0'; ?>" data-hide-summary="<?php echo $sheinHideSummary ? '1' : '0'; ?>" data-collapsible-products="<?php echo $sheinCollapsibleProducts ? '1' : '0'; ?>" data-endpoint="<?php echo htmlspecialchars($sheinImportEndpoint, ENT_QUOTES, 'UTF-8'); ?>" data-manual-fields-selector="<?php echo htmlspecialchars($sheinManualFieldsSelector, ENT_QUOTES, 'UTF-8'); ?>" data-order-link-selector="<?php echo htmlspecialchars($sheinOrderLinkSelector, ENT_QUOTES, 'UTF-8'); ?>" class="rounded-xl border border-purple-200 bg-purple-50 p-4 space-y-3" dir="rtl">
+<section id="sheinImportPanel" data-hide-summary="<?php echo $sheinHideSummary ? '1' : '0'; ?>" data-collapsible-products="<?php echo $sheinCollapsibleProducts ? '1' : '0'; ?>" data-endpoint="<?php echo htmlspecialchars($sheinImportEndpoint, ENT_QUOTES, 'UTF-8'); ?>" data-manual-fields-selector="<?php echo htmlspecialchars($sheinManualFieldsSelector, ENT_QUOTES, 'UTF-8'); ?>" data-order-link-selector="<?php echo htmlspecialchars($sheinOrderLinkSelector, ENT_QUOTES, 'UTF-8'); ?>" class="rounded-xl border border-purple-200 bg-purple-50 p-4 space-y-3" dir="rtl">
     <label for="sheinBasketUrl" class="block text-sm font-semibold text-gray-700" data-flat-label="<?php echo htmlspecialchars($sheinFlatBasketLabel, ENT_QUOTES, 'UTF-8'); ?>" data-shein-label="<?php echo htmlspecialchars($sheinBasketLabel, ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($sheinFlatBasketLabel, ENT_QUOTES, 'UTF-8'); ?></label>
     <div class="flex gap-2">
         <input type="url" id="sheinBasketUrl" <?php if ($sheinImportUrlName !== ''): ?>name="<?php echo htmlspecialchars($sheinImportUrlName, ENT_QUOTES, 'UTF-8'); ?>"<?php endif; ?> class="form-input flex-1 dir-ltr" placeholder="https://onelink.shein.com/...">
@@ -27,9 +27,6 @@ $sheinFlatBasketLabel = $sheinFlatBasketLabel ?? $sheinBasketLabel;
         <div>إجمالي السطور المحول: <strong id="sheinTotalYer">0.00</strong> YER</div>
         <div>الإجمالي قبل خصومات المنتجات: <strong id="sheinOriginalTotalSar">0.00</strong> SAR</div>
         <div>خصم أسعار المنتجات: <strong id="sheinProductDiscountSar">0.00</strong> SAR</div>
-        <label class="block font-semibold" for="sheinRequestedLineCount">عدد سطور المنتجات
-            <input type="number" id="sheinRequestedLineCount" name="shein_requested_line_count" min="1" step="1" value="" class="mt-1 w-full rounded border p-2 text-left font-normal" inputmode="numeric">
-        </label>
         <label class="block font-semibold" for="sheinAppCheckoutTotalSar">إجمالي SHEIN app checkout (SAR)
             <input type="number" id="sheinAppCheckoutTotalSar" name="shein_app_checkout_total_sar" min="0" step="0.01" class="mt-1 w-full rounded border p-2 text-left font-normal" inputmode="decimal" placeholder="الإجمالي المحسوب تلقائياً">
         </label>
@@ -43,7 +40,7 @@ $sheinFlatBasketLabel = $sheinFlatBasketLabel ?? $sheinBasketLabel;
         <div>الإجمالي الأساسي المستخدم للطلب: <strong id="sheinEffectiveTotalYer">0.00</strong> YER</div>
         <p class="sm:col-span-3 text-xs text-gray-500">قد لا يتضمن رابط المشاركة كميات المنتجات؛ راجع الكمية لكل سطر قبل الحفظ.</p>
     </div>
-    <div <?php echo $sheinAllowManualRows ? '' : 'data-shein-only '; ?>class="flex flex-wrap items-center justify-between gap-2">
+    <div <?php echo $sheinExistingLinesCounter ? '' : 'data-shein-only '; ?>class="flex flex-wrap items-center justify-between gap-2">
         <span id="sheinLineCounter" class="text-sm font-semibold text-gray-700" aria-live="polite"></span>
         <div class="flex items-center gap-2">
             <?php if ($sheinCollapsibleProducts): ?>
@@ -52,10 +49,7 @@ $sheinFlatBasketLabel = $sheinFlatBasketLabel ?? $sheinBasketLabel;
                 <span data-shein-toggle-label>عرض المنتجات</span>
             </button>
             <?php endif; ?>
-            <button type="button" id="sheinAddManualRow" class="<?php echo $sheinAllowManualRows ? '' : 'hidden '; ?>rounded-lg border border-purple-300 bg-white px-3 py-1.5 text-sm font-semibold text-purple-700 hover:bg-purple-50 disabled:cursor-not-allowed disabled:opacity-50" title="إضافة سطر منتج">
-                <i class="fas fa-plus ml-1"></i> إضافة منتج
-            </button>
         </div>
     </div>
-    <div id="sheinProductGroups" <?php echo $sheinAllowManualRows ? '' : 'data-shein-only '; ?>class="space-y-3"></div>
+    <div id="sheinProductGroups" data-shein-only class="space-y-3"></div>
 </section>

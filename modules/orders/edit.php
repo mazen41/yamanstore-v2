@@ -152,15 +152,15 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order) && yaman_order_status
         try {
             $order['shein_exchange_rate_sar_yer'] = (float)($editImport['exchange_rate_sar_yer'] ?? 0);
             $submittedSheinRows = is_array($_POST['shein_items'] ?? null) ? $_POST['shein_items'] : [];
-            $editRows = yaman_shein_append_manual_rows(
+            // Only fetched cart lines can be added. Submitted rows past the
+            // saved basket (former manual rows) are ignored, never appended,
+            // and the line count is never padded with placeholder lines.
+            $editTotals = yaman_shein_recalculate_items(
                 is_array($editImport['items'] ?? null) ? $editImport['items'] : [],
-                $submittedSheinRows,
-                (float)($editImport['exchange_rate_sar_yer'] ?? 0)
+                (float)$editImport['exchange_rate_sar_yer'],
+                $submittedSheinRows
             );
-            $editTotals = yaman_shein_recalculate_items($editRows, (float)$editImport['exchange_rate_sar_yer'], $submittedSheinRows);
-            $requestedLines = max(count($editTotals['items']), (int)($_POST['shein_requested_line_count'] ?? 0));
-            $expandedRows = yaman_shein_expand_order_lines($editTotals['items'], $requestedLines);
-            $validImportRows = yaman_shein_filter_valid_order_items($expandedRows);
+            $validImportRows = yaman_shein_filter_valid_order_items($editTotals['items']);
             if ($validImportRows['errors']) throw new InvalidArgumentException(implode(' ', $validImportRows['errors']));
 
             $seenImportKeys = [];
@@ -203,7 +203,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order) && yaman_order_status
     if (!$original_items && ($order['flat_item_count'] ?? null) !== null) {
         $posted_items = [];
     } else {
-    $posted_items = array_values(array_filter(is_array($posted_items) ? $posted_items : [], static function ($item) use (&$line_errors, $original_items): bool {
+    $originalItemIds = [];
+    foreach ($original_items as $originalItem) $originalItemIds[(int)$originalItem['id']] = true;
+    $posted_items = array_values(array_filter(is_array($posted_items) ? $posted_items : [], static function ($item) use (&$line_errors, $original_items, $originalItemIds): bool {
         if (!is_array($item)) return false;
         $id = max(0, (int)($item['id'] ?? 0));
         $name = trim((string)($item['name'] ?? ''));
@@ -211,8 +213,15 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order) && yaman_order_status
         $priceValue = $item['unit_price_sar'] ?? $item['unit_price'] ?? '';
         $hasPrice = (is_numeric($priceValue) && is_finite((float)$priceValue) && (float)$priceValue > 0)
             || (is_numeric($item['total'] ?? null) && is_finite((float)$item['total']) && (float)$item['total'] > 0);
-        $isGenericManual = ($name === 'قطع يدوية' && $sku === '');
         if ($id === 0 && $name === '' && $sku === '' && !$hasPrice) return false;
+        // New product lines only come from a fetched SHEIN cart (marked
+        // _shein_imported above). Existing lines, manual ones included,
+        // keep saving by their id; any other new line is rejected.
+        if (empty($item['_shein_imported']) && !isset($originalItemIds[$id])) {
+            $line_errors[] = 'لا يمكن إضافة سطر منتج يدوي جديد؛ السطور الجديدة تأتي من سلة SHEIN فقط.';
+            return false;
+        }
+        $isGenericManual = ($name === 'قطع يدوية' && $sku === '');
         // A line carrying only an SKU (or only a price) is valid, as at create time;
         // its name may be empty and is preserved from the stored line on save.
         if (!$isGenericManual && $sku === '' && !$hasPrice) {
@@ -237,37 +246,23 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order) && yaman_order_status
         $error_message = 'سعر الإضافات يجب أن يكون رقماً بين 0 و 99,999,999.99.';
     }
 
-    if ($error_message === '' && $original_items && isset($_POST['edit_total_pieces']) && $_POST['edit_total_pieces'] !== '') {
+    if ($error_message === '' && $original_items && !$editImport && isset($_POST['edit_total_pieces']) && $_POST['edit_total_pieces'] !== '') {
         $postedTotalPieces = max(0, min(10000, (int)$_POST['edit_total_pieces']));
         $fetchedPiecesCount = 0;
         $currentPiecesCount = 0;
-        $genericManualIdx = null;
-        foreach ($posted_items as $idx => $pi) {
+        foreach ($posted_items as $pi) {
             $q = max(1, (int)($pi['quantity'] ?? 1));
             $currentPiecesCount += $q;
             if (!empty($pi['sku']) || !empty($pi['shein_sku'])) {
                 $fetchedPiecesCount += $q;
-            } elseif (trim((string)($pi['name'] ?? '')) === 'قطع يدوية' && $genericManualIdx === null) {
-                $genericManualIdx = $idx;
             }
         }
         if ($postedTotalPieces < $fetchedPiecesCount) {
             $error_message = 'عدد القطع لا يمكن أن يكون أقل من عدد القطع المجلوبة من SHEIN (' . $fetchedPiecesCount . ').';
         } elseif ($postedTotalPieces > $currentPiecesCount) {
-            $extraPieces = $postedTotalPieces - $currentPiecesCount;
-            for ($ep = 0; $ep < $extraPieces; $ep++) {
-                $posted_items[] = [
-                    'id' => 0,
-                    'name' => 'قطع يدوية',
-                    'quantity' => 1,
-                    'unit_price' => '0.00',
-                    'total' => '0.00',
-                    'sku' => '',
-                    'status' => 'available',
-                    'notes' => '',
-                    'link' => '',
-                ];
-            }
+            // Extra pieces used to become empty manual lines; they no longer
+            // can. Raise a line quantity instead.
+            $error_message = 'عدد القطع أكبر من قطع سطور الطلب (' . $currentPiecesCount . ')؛ عدّل كمية سطر بدل إضافة قطع يدوية.';
         }
     }
 
@@ -895,27 +890,9 @@ $val_subtotal          = floatval($order['subtotal_amount'] ?? 0);
 $editSheinLineSum = array_sum(array_map(static fn($item) => (float)($item['total_price'] ?? 0), $original_items));
 $editSheinAdjustment = round($val_subtotal - floatval($order['addons_price'] ?? 0) - $editSheinLineSum, 2);
 
-// Split any multi-quantity generated "قطع يدوية" row into separate qty=1 rows for editing without changing total.
-$display_items = [];
-foreach ($original_items as $origRow) {
-    $qty = max(1, (int)($origRow['quantity'] ?? 1));
-    if (trim((string)($origRow['product_name'] ?? '')) === 'قطع يدوية' && empty($origRow['shein_sku']) && $qty > 1) {
-        $rowTotal = round((float)($origRow['total_price'] ?? 0), 2);
-        $perUnit = floor(($rowTotal / $qty) * 100) / 100;
-        $remainder = round($rowTotal - ($perUnit * $qty), 2);
-        for ($s = 0; $s < $qty; $s++) {
-            $splitRow = $origRow;
-            if ($s > 0) $splitRow['id'] = 0;
-            $splitTotal = $s === 0 ? round($perUnit + $remainder, 2) : $perUnit;
-            $splitRow['quantity'] = 1;
-            $splitRow['unit_price'] = $splitTotal;
-            $splitRow['total_price'] = $splitTotal;
-            $display_items[] = $splitRow;
-        }
-    } else {
-        $display_items[] = $origRow;
-    }
-}
+// Existing lines render as stored, manual ones included, so every row
+// keeps its id and quantity on save (no split rows with a lost id).
+$display_items = $original_items;
 $val_damaged           = 0;
 foreach ($original_damaged_items as $d) { $val_damaged += floatval($d['price']); }
 $val_primary_discount  = floatval($order['discount_amount'] ?? 0);
@@ -993,7 +970,7 @@ include '../../includes/header.php';
             <?php echo yaman_csrf_field(); ?>
             <input type="hidden" name="order_updated_at" value="<?php echo htmlspecialchars((string)($order['updated_at'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>">
             <?php if (($order['flat_item_count'] ?? null) !== null): ?><div class="mb-5 rounded-xl border border-gray-200 bg-white p-5"><h3 class="mb-3 text-lg font-bold">بيانات الطلب</h3><label class="block text-sm font-semibold">عدد القطع<input type="number" name="flat_item_count" value="<?php echo (int)$order['flat_item_count']; ?>" min="1" step="1" class="form-input mt-1"></label><div class="mt-2 text-sm text-gray-600">الإجمالي الحالي: <?php echo number_format((float)$order['subtotal_amount'], 2, '.', ','); ?> ريال — لتعديله فعّل «التعديل اليدوي» وعدّل حقل «المجموع الفرعي» في الملخص المالي.</div></div><?php endif; ?>
-            <?php $sheinImportEndpoint = 'ajax/fetch_shein_cart.php'; $sheinOrderLinkSelector = '#order_link'; $sheinAllowManualRows = true; include '../../includes/shein_cart_import_form.php'; ?>
+            <?php $sheinImportEndpoint = 'ajax/fetch_shein_cart.php'; $sheinOrderLinkSelector = '#order_link'; $sheinExistingLinesCounter = true; include '../../includes/shein_cart_import_form.php'; ?>
             <?php if ($isSheinImportedOrder && (float)($order['shein_exchange_rate_sar_yer'] ?? 0) > 0): ?>
                 <div class="mb-5 rounded-lg border border-purple-200 bg-purple-50 p-3 text-sm text-purple-900">
                     سعر الصرف المحفوظ لهذا الطلب: 1 SAR = <strong><?php echo number_format((float)$order['shein_exchange_rate_sar_yer'], 2, '.', ','); ?> YER</strong>
@@ -1760,17 +1737,6 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
         if (manualOverrideActive) syncHiddenManualFields();
-        const piecesEl = document.getElementById('edit_total_pieces_input');
-        const liveLineQty = Array.from(document.querySelectorAll('#items-container .item-quantity'))
-            .reduce((sum, input) => sum + Math.max(0, parseInt(input.value, 10) || 0), 0);
-        const typedPieces = piecesEl ? (parseInt(piecesEl.value, 10) || 0) : liveLineQty;
-        const extraPlaceholderCount = typedPieces - liveLineQty;
-        if (extraPlaceholderCount > 5 || (liveLineQty > 0 && extraPlaceholderCount / liveLineQty > 0.2)) {
-            if (!window.confirm(`سيتم إضافة ${extraPlaceholderCount} سطر فارغ بقيمة صفر. هل تريد المتابعة؟`)) {
-                event.preventDefault();
-                return;
-            }
-        }
         const itemRowCount = document.querySelectorAll('#items-container .item-row').length;
         const isFlatOrder = !!document.querySelector('input[name="flat_item_count"]');
         if (itemRowCount === 0 && !isFlatOrder) {
@@ -1869,6 +1835,7 @@ function updateAllTotals() {
         piecesInput.min = String(Math.max(1, liveFetchedPieces));
     }
     updateItemsBadge();
+    document.dispatchEvent(new CustomEvent('yaman:existing-lines-change'));
     const lineSum = Array.from(document.querySelectorAll('#items-container .item-row .item-total'))
         .reduce((sum, input) => sum + (parseFloat(input.value) || 0), 0);
     const sheinAdjustment = document.getElementById('shein_adjustment_preview');
@@ -1922,33 +1889,6 @@ function updateAllTotals() {
     document.getElementById('final_total_display').value  = finalTotal.toFixed(2);
     const remaining = document.getElementById('remaining_preview');
     if (remaining) remaining.value = (finalTotal - PAID_AMOUNT).toFixed(2);
-}
-
-function addItem() {
-    const container = document.getElementById('items-container');
-    const newRow    = document.createElement('tr');
-    newRow.className = 'item-row border-b last:border-0';
-    newRow.innerHTML = `
-        <td class="p-2">
-            <input type="hidden" name="items[${itemIndex}][id]" value="0">
-            <input type="hidden" name="items[${itemIndex}][status]" value="available">
-            <input type="hidden" name="items[${itemIndex}][notes_hidden]" value="">
-            <input type="hidden" name="items[${itemIndex}][link_hidden]" value="">
-            <input type="hidden" name="items[${itemIndex}][price_edited]" value="0" class="price-edited-flag">
-            <input type="text" name="items[${itemIndex}][name]" class="form-input text-sm" placeholder="اسم المنتج">
-            <label class="mt-2 block text-xs text-gray-500">صورة المنتج<input type="file" name="item_images[${itemIndex}]" accept="image/*" class="mt-1 block w-full rounded border p-2"></label>
-        </td>
-        <td class="p-2"><input type="number" name="items[${itemIndex}][quantity]" value="1" min="1" class="form-input text-center item-quantity text-sm"></td>
-        <td class="p-2"><input type="number" name="items[${itemIndex}][unit_price]" value="" min="0" step="0.01" placeholder="غير مسجل" class="form-input text-center dir-ltr item-unit-price item-unit-price-yer text-sm" data-price-currency="YER"></td>
-        <td class="p-2"><input type="number" name="items[${itemIndex}][total]" value="0.00" min="0" step="0.01" class="form-input text-center dir-ltr item-total text-sm"></td>
-        <td class="p-2"><input type="text" name="items[${itemIndex}][sku]" class="form-input text-sm dir-ltr" placeholder="SKU" autocomplete="off" spellcheck="false"></td>
-        <td class="p-2 text-center"><button type="button" class="btn-delete-row" onclick="removeItem(this)" title="حذف">&#10005;</button></td>
-    `;
-    newRow.dataset.originalTotal = '0.00';
-    container.appendChild(newRow);
-    itemIndex++;
-    updateAllTotals();
-    updateItemsBadge();
 }
 
 function removeItem(button) {

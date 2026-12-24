@@ -13,16 +13,16 @@ if ($createSrc === false || $editSrc === false || $sheinJsSrc === false) {
 $checks = [
     'create.php preserves existing SKUs in renderSheinProductGroups' =>
         str_contains($createSrc, "existing[idx] = {") && str_contains($createSrc, "sku:   group.querySelector('.shein-sku')?.value   || ''"),
-    'create.php preserves preEnteredGroups SKUs on shein-cart-change' =>
-        str_contains($createSrc, "const preEnteredGroups = Array.from(document.querySelectorAll('#sheinSkuGroups [data-shein-index]'))")
-        && str_contains($createSrc, "sku: grp.sku || ''"),
-    'create.php syncManualPieceRows appends empty rows without overwriting prior SKUs' =>
-        str_contains($createSrc, "while (manualExtraRows.length < desired)") && str_contains($createSrc, "manualExtraRows.push({ name: 'قطع يدوية', sku: '', total: '0.00' })"),
-    'edit.php appends extra pieces without wiping existing SKUs' =>
+    'create.php cart change replaces SKU groups with fetched lines' =>
+        str_contains($createSrc, "document.getElementById('sheinSkuGroups')?.replaceChildren();"),
+    'create.php extra pieces never become manual rows' =>
+        !str_contains($createSrc, 'manualExtraRows') && !str_contains($createSrc, "manual_extra_rows']"),
+    'edit.php extra pieces are refused, existing SKUs preserved' =>
         str_contains($editSrc, "elseif (\$postedTotalPieces > \$currentPiecesCount)")
+        && !str_contains($editSrc, "'name' => 'قطع يدوية'")
         && str_contains($editSrc, "\$safe_sku = (!empty(\$sku_value)) ? \$sku_value : (\$existing_item['shein_sku'] ?? null);"),
-    'shein_cart_import.js appends empty manual rows when requestedLineCount increases' =>
-        str_contains($sheinJsSrc, "while (manualRows.length < desiredManualRows) manualRows.push({ name: '', sku: '', unit_price_sar: '', quantity: '' });"),
+    'shein_cart_import.js has no manual rows to append' =>
+        !str_contains($sheinJsSrc, 'manualRows') && !str_contains($sheinJsSrc, 'requestedLineCount'),
 ];
 
 $failed = 0;

@@ -140,7 +140,6 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     $cart_import = is_array($cart_import_entry['cart'] ?? null) ? $cart_import_entry['cart'] : null;
     $errors = [];
     $submittedCartItems = is_array($items) && isset($items[0]) && is_array($items[0]) ? $items[0] : [];
-    $requestedSheinLineCount = max(0, (int)($_POST['shein_requested_line_count'] ?? $submittedCartItems['item_count'] ?? 0));
     $submittedSheinItems = is_array($shein_items) ? $shein_items : [];
     $sheinAppTotalSar = null;
     $sheinAppTotalYer = null;
@@ -158,77 +157,56 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     $maxOrderQuantity = 10000;
     $addons_price = 0.0;
     if (!$cart_import) {
-        $manualCardRows = [];
-        $manualCardTotalYer = 0.0;
-        $manualCardPieces = 0;
+        $skuCardRows = [];
+        $skuCardTotalYer = 0.0;
+        $skuCardPieces = 0;
         if (!empty($submittedSheinItems)) {
-            $manualRate = $default_exchange_rate;
+            $skuCardRate = $default_exchange_rate;
             foreach ($submittedSheinItems as $idx => $sRow) {
                 if (!is_array($sRow) || !empty($sRow['removed'])) continue;
                 $mName = trim((string)($sRow['name'] ?? ''));
                 $mSku = trim((string)($sRow['sku'] ?? $sRow['goods_sn'] ?? ''));
                 $mSar = is_numeric($sRow['unit_price_sar'] ?? null) ? round(max(0.0, (float)$sRow['unit_price_sar']), 4) : 0.0;
                 $mQty = max(1, (int)($sRow['quantity'] ?? 1));
-                if ($mName === '' && $mSku === '' && $mSar <= 0) continue;
-                if ($mName === '') $mName = $mSku !== '' ? ('SHEIN SKU ' . $mSku) : 'منتج يدوي';
-                $mYerUnit = round($mSar * $manualRate, 2);
-                $manualCardPieces += $mQty;
-                $manualCardTotalYer = round($manualCardTotalYer + ($mYerUnit * $mQty), 2);
-                $manualCardRows[] = [
+                // Product lines only come from SHEIN (cart fetch or an entered
+                // SKU). A posted card without an SKU is a manual line: ignore
+                // it; the typed total/pieces still save on the order header.
+                if ($mSku === '') continue;
+                if ($mName === '') $mName = 'SHEIN SKU ' . $mSku;
+                $mYerUnit = round($mSar * $skuCardRate, 2);
+                $skuCardPieces += $mQty;
+                $skuCardTotalYer = round($skuCardTotalYer + ($mYerUnit * $mQty), 2);
+                $skuCardRows[] = [
                     'upload_index' => (int)$idx,
                     'sku' => $mSku,
                     'goods_sn' => $mSku,
                     'name' => $mName,
                     'quantity' => $mQty,
                     'price' => $mYerUnit,
-                    'total_price_override' => round($mYerUnit * $mQty, 2),
                     'price_sar' => $mSar > 0 ? $mSar : null,
                     'link' => '',
-                    'is_generic_manual' => ($mSku === ''),
                 ];
             }
         }
-        $shein_items = $manualCardRows;
-        if ($manualCardRows) {
-            $flatItemCount = min($maxOrderQuantity, max(1, $manualCardPieces));
+        $shein_items = $skuCardRows;
+        if ($skuCardRows) {
+            $flatItemCount = min($maxOrderQuantity, max(1, $skuCardPieces));
         }
         // items[0][total] is entered in YER ("الإجمالي (ريال يمني)"): save it
-        // exactly, with no exchange-rate multiplication. Priced manual cards
+        // exactly, with no exchange-rate multiplication. Priced SKU cards
         // only fill the total when the field is zero, so an SKU-only card
-        // cannot zero an entered total.
+        // cannot zero an entered total (F4: typed total is standalone).
         $enteredTotalYer = is_numeric($flatOrderTotal) && is_finite((float)$flatOrderTotal)
             ? (float)$flatOrderTotal
             : -1.0;
-        $flatOrderTotal = yaman_resolve_manual_order_total_yer(max(0.0, $enteredTotalYer), $manualCardTotalYer);
+        $flatOrderTotal = yaman_resolve_manual_order_total_yer(max(0.0, $enteredTotalYer), $skuCardTotalYer);
         if ($enteredTotalYer < 0 || $flatOrderTotal > $maxOrderTotal) {
             $errors[] = 'تعذر حفظ الطلب بسبب تجاوز الحد المسموح لإجمالي الطلب أو عدد القطع.';
             $flatOrderTotal = 0;
         }
-        if (!$manualCardRows && (!is_numeric($submittedCartItems['item_count'] ?? null) || (int)$submittedCartItems['item_count'] < 1 || (int)$submittedCartItems['item_count'] > $maxOrderQuantity || (float)$submittedCartItems['item_count'] !== (float)(int)$submittedCartItems['item_count'])) {
+        if (!$skuCardRows && (!is_numeric($submittedCartItems['item_count'] ?? null) || (int)$submittedCartItems['item_count'] < 1 || (int)$submittedCartItems['item_count'] > $maxOrderQuantity || (float)$submittedCartItems['item_count'] !== (float)(int)$submittedCartItems['item_count'])) {
             $errors[] = 'تعذر حفظ الطلب بسبب تجاوز الحد المسموح لإجمالي الطلب أو عدد القطع.';
             $flatItemCount = 1;
-        }
-        if (!$manualCardRows && (float)$flatOrderTotal > 0) {
-                $firstRowNotes = trim((string)($submittedCartItems['notes'] ?? ''));
-                $firstRowName = $firstRowNotes !== '' ? $firstRowNotes : 'منتج يدوي';
-                // SAR unit price is reference only, derived from the YER total.
-                $unitPriceSar = ($flatItemCount > 0 && $default_exchange_rate > 0)
-                    ? round(((float)$flatOrderTotal / $default_exchange_rate) / $flatItemCount, 4)
-                    : 0.0;
-                $unitPriceYer = $flatItemCount > 0 ? round($flatOrderTotal / $flatItemCount, 4) : 0.0;
-                $shein_items = [[
-                    'upload_index' => 0,
-                    'sku' => '',
-                    'goods_sn' => '',
-                    'name' => $firstRowName,
-                    'quantity' => $flatItemCount,
-                    'price' => $unitPriceYer,
-                    'total_price_override' => $flatOrderTotal,
-                    'price_sar' => $unitPriceSar > 0 ? $unitPriceSar : null,
-                    'link' => trim((string)($submittedCartItems['product_link'] ?? '')),
-                    'notes' => $firstRowNotes,
-                    'is_generic_manual' => true,
-                ]];
         }
         $notes = trim((string)($submittedCartItems['notes'] ?? $notes));
         $order_link = trim((string)($submittedCartItems['product_link'] ?? $order_link));
@@ -242,12 +220,10 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     }
     if ($cart_import) {
         try {
+            // Only the fetched cart lines save. Submitted rows past the saved
+            // basket (former manual rows) are ignored, never appended.
             $savedTotals = yaman_shein_recalculate_items(
-                yaman_shein_append_manual_rows(
-                    is_array($cart_import['items'] ?? null) ? $cart_import['items'] : [],
-                    $submittedSheinItems,
-                    (float)($cart_import['exchange_rate_sar_yer'] ?? 0)
-                ),
+                is_array($cart_import['items'] ?? null) ? $cart_import['items'] : [],
                 (float)($cart_import['exchange_rate_sar_yer'] ?? 0),
                 $submittedSheinItems
             );
@@ -298,32 +274,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             $errors[] = 'إجمالي الطلب لا يمكن أن يقل عن إجمالي سلة SHEIN المستوردة.';
             $submittedTotalAmount = $effectiveSheinTotalYer;
         }
-        $extraManualCount = max(0, $submittedTotalCount - $fetchedCount);
-        $submittedExtraRows = is_array($_POST['manual_extra_rows'] ?? null) ? array_values($_POST['manual_extra_rows']) : [];
-        $manualExtraRows = [];
-        $manualExtraRowsSum = 0.0;
-        for ($mIdx = 0; $mIdx < $extraManualCount; $mIdx++) {
-            $rawRow = is_array($submittedExtraRows[$mIdx] ?? null) ? $submittedExtraRows[$mIdx] : [];
-            $rowName = trim((string)($rawRow['name'] ?? ''));
-            if ($rowName === '') $rowName = 'قطع يدوية';
-            $rowSku = trim((string)($rawRow['sku'] ?? ''));
-            $rawRowTotal = $rawRow['total'] ?? 0;
-            if (!is_numeric($rawRowTotal) || !is_finite((float)$rawRowTotal) || (float)$rawRowTotal < 0 || (float)$rawRowTotal > $maxOrderTotal) {
-                $errors[] = 'قيمة السطر اليدوي #' . ($mIdx + 1) . ' غير صالحة.';
-                $rowTotal = 0.0;
-            } else {
-                $rowTotal = round((float)$rawRowTotal, 2);
-            }
-            $manualExtraRowsSum = round($manualExtraRowsSum + $rowTotal, 2);
-            $manualExtraRows[] = ['upload_index' => $mIdx, 'name' => $rowName, 'sku' => $rowSku, 'total' => $rowTotal];
-        }
-        // F4: typed total is standalone; never synthesize a manual line from the difference.
-        $extraManualTotal = $manualExtraRows ? $manualExtraRowsSum : 0.0;
-        if (($fetchedCount + $extraManualCount) > $maxOrderQuantity || ($effectiveSheinTotalYer + $extraManualTotal) > $maxOrderTotal) {
+        // F4: typed total is standalone; extra pieces/total never synthesize
+        // a manual line. manual_extra_rows in the POST are ignored.
+        if ($fetchedCount > $maxOrderQuantity || $effectiveSheinTotalYer > $maxOrderTotal) {
             $errors[] = 'تعذر حفظ الطلب بسبب تجاوز الحد المسموح لإجمالي الطلب أو عدد القطع.';
         }
 
-        $combinedCount = $fetchedCount + $extraManualCount;
+        $combinedCount = $fetchedCount;
         $combinedTotal = round($submittedTotalAmount, 2); // F4 typed total wins
         $items = [[
             'product_link' => trim((string)($submittedCartItems['product_link'] ?? '')),
@@ -352,52 +309,6 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 'short_note' => (string)($item['short_note'] ?? ''),
             ];
         }, $cart_import['items']);
-        foreach ($manualExtraRows as $mRow) {
-            $shein_items[] = [
-                'upload_index' => (int)($mRow['upload_index'] ?? 0),
-                'upload_source' => 'manual_extra_images',
-                'sku' => $mRow['sku'],
-                'goods_sn' => $mRow['sku'],
-                'sku_code' => '',
-                'name' => $mRow['name'],
-                'image' => '',
-                'link' => '',
-                'quantity' => 1,
-                'price' => $mRow['total'],
-                'total_price_override' => $mRow['total'],
-                'price_sar' => null,
-                'imported_price_sar' => null,
-                'original_price_sar' => null,
-                'color' => '',
-                'size' => '',
-                'details' => '',
-                'seller_name' => '',
-                'short_note' => '',
-                'is_generic_manual' => true,
-            ];
-        }
-        if (!$manualExtraRows && $extraManualTotal > 0) {
-            $shein_items[] = [
-                'sku' => '',
-                'goods_sn' => '',
-                'sku_code' => '',
-                'name' => 'قطع يدوية',
-                'image' => '',
-                'link' => '',
-                'quantity' => 1,
-                'price' => $extraManualTotal,
-                'total_price_override' => $extraManualTotal,
-                'price_sar' => null,
-                'imported_price_sar' => null,
-                'original_price_sar' => null,
-                'color' => '',
-                'size' => '',
-                'details' => '',
-                'seller_name' => '',
-                'short_note' => '',
-                'is_generic_manual' => true,
-            ];
-        }
     }
     $clean_items = [];
     foreach ($items as $itm) {
@@ -479,18 +390,16 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             $shein_name  = trim($shein_item['name']  ?? '');
             $shein_image = trim($shein_item['image'] ?? '');
 
-            $isGenericManual = !empty($shein_item['is_generic_manual']);
             $hasName = $shein_name !== '';
             $hasSku = $shein_sku !== '';
             $hasPrice = is_numeric($shein_item['price'] ?? null) && (float)$shein_item['price'] > 0;
-            if (!$isGenericManual && !$hasName && !$hasSku && !$hasPrice) continue;
-            if (!$isGenericManual && (!$hasName || (!$hasSku && !$hasPrice))) {
+            if (!$hasName && !$hasSku && !$hasPrice) continue;
+            if (!$hasName || (!$hasSku && !$hasPrice)) {
                 $errors[] = 'السطر ' . ((int)$index + 1) . ': أدخل اسم المنتج ورمز SKU أو سعراً أكبر من صفر.';
                 continue;
             }
             $clean_shein_items[] = [
                 'upload_index' => (int)($shein_item['upload_index'] ?? $index),
-                'upload_source' => (string)($shein_item['upload_source'] ?? 'item_images'),
                 'notes' => trim((string)($shein_item['notes'] ?? '')),
                 'sku'   => $shein_sku,
                 'goods_sn' => $cart_import ? $shein_sku : null,
@@ -500,14 +409,12 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 'link' => $cart_import ? trim((string)($shein_item['link'] ?? '')) : '',
                 'quantity' => max(1, (int)($shein_item['quantity'] ?? 1)),
                 'price' => max(0, (float)($shein_item['price'] ?? 0)),
-                'total_price_override' => $isGenericManual ? (float)($shein_item['total_price_override'] ?? 0) : null,
                 'price_sar' => isset($shein_item['price_sar']) ? max(0, (float)$shein_item['price_sar']) : null,
                 'imported_price_sar' => ($cart_import && isset($shein_item['imported_price_sar'])) ? max(0, (float)$shein_item['imported_price_sar']) : null,
                 'original_price_sar' => ($cart_import && isset($shein_item['original_price_sar'])) ? max(0, (float)$shein_item['original_price_sar']) : null,
                 'color' => $cart_import ? trim((string)($shein_item['color'] ?? '')) : '',
                 'size' => $cart_import ? trim((string)($shein_item['size'] ?? '')) : '',
                 'details' => $cart_import ? trim((string)($shein_item['details'] ?? '')) : '',
-                'is_generic_manual' => $isGenericManual,
             ];
         }
     }
@@ -766,37 +673,23 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
                 foreach ($shein_items as $index => $shein_item) {
                     $uploadIndex = (int)($shein_item['upload_index'] ?? $index);
-                    $uploadBucket = (($shein_item['upload_source'] ?? '') === 'manual_extra_images')
-                        ? ($_FILES['manual_extra_images'] ?? [])
-                        : ($_FILES['item_images'] ?? []);
+                    $uploadBucket = $_FILES['item_images'] ?? [];
                     $sku = $cart_import
                         ? trim((string)($shein_item['goods_sn'] ?? ''))
                         : sheinNormalizeSku($shein_item['sku'] ?? '');
-                    if ($sku === '' || !empty($shein_item['is_generic_manual'])) {
-                        $manualSheinName = trim((string)($shein_item['name'] ?? ''));
-                        $manualSheinQuantity = max(1, (int)($shein_item['quantity'] ?? 1));
-                        $manualSheinYer = max(0, (float)($shein_item['price'] ?? 0));
-                        $isGenericManual = !empty($shein_item['is_generic_manual']);
-                        if ($manualSheinName === '' || (!$isGenericManual && $manualSheinYer <= 0)) continue;
-                        $manualImage = yaman_upload_entry_at($uploadBucket, $uploadIndex);
-                        $manualImagePath = $manualImage ? yaman_store_order_upload($manualImage, (int)$order_id, (int)$_SESSION['user_id'], $db, 0, true) : null;
-                        if ($manualImagePath !== null) $uploadedFilesToCleanup[] = yaman_order_upload_absolute_path($manualImagePath);
-                        if ($isGenericManual) {
-                            $manualTotalPrice = round((float)($shein_item['total_price_override'] ?? ($manualSheinYer * $manualSheinQuantity)), 2);
-                            $manualSkuVal = $sku !== '' ? $sku : null;
-                            $baseUnit = $manualSheinQuantity > 0 ? round($manualTotalPrice / $manualSheinQuantity, 2) : 0.0;
-                            $remTotal = $manualTotalPrice;
-                            $genStmt = $db->prepare("INSERT INTO order_items (order_id, product_name, shein_sku, quantity, unit_price, total_price, notes, product_link, product_status, status, unit_price_sar, shein_image_url) VALUES (?, ?, ?, 1, ?, ?, ?, ?, 'available', 'pending', ?, ?)");
-                            for ($u = 1; $u <= $manualSheinQuantity; $u++) {
-                                $unitLineTotal = ($u === $manualSheinQuantity) ? round($remTotal, 2) : $baseUnit;
-                                $remTotal = round($remTotal - $unitLineTotal, 2);
-                                $genStmt->execute([$order_id, mb_substr($manualSheinName, 0, 255, 'UTF-8'), $manualSkuVal, $unitLineTotal, $unitLineTotal, ($shein_item['notes'] ?? '') !== '' ? $shein_item['notes'] : null, ($shein_item['link'] ?? '') !== '' ? $shein_item['link'] : null, $shein_item['price_sar'] ?? null, $manualImagePath]);
-                            }
-                            continue;
-                        }
-                        $nonGenStmt = $db->prepare("INSERT INTO order_items (order_id, product_name, quantity, unit_price, total_price, notes, product_link, product_status, status, unit_price_sar, shein_image_url) VALUES (?, ?, 1, ?, ?, ?, ?, 'available', 'pending', ?, ?)");
-                        for ($u = 1; $u <= $manualSheinQuantity; $u++) {
-                            $nonGenStmt->execute([$order_id, mb_substr($manualSheinName, 0, 255, 'UTF-8'), $manualSheinYer, $manualSheinYer, $notes, $shein_item['link'] ?: null, $shein_item['price_sar'] ?? null, $manualImagePath]);
+                    if ($sku === '') {
+                        // Fetched SHEIN line without an SKU: keep it as a cart
+                        // line (name + unit price), one row per piece.
+                        $lineName = trim((string)($shein_item['name'] ?? ''));
+                        $lineQuantity = max(1, (int)($shein_item['quantity'] ?? 1));
+                        $lineUnitYer = max(0, (float)($shein_item['price'] ?? 0));
+                        if ($lineName === '' || $lineUnitYer <= 0) continue;
+                        $lineImage = yaman_upload_entry_at($uploadBucket, $uploadIndex);
+                        $lineImagePath = $lineImage ? yaman_store_order_upload($lineImage, (int)$order_id, (int)$_SESSION['user_id'], $db, 0, true) : null;
+                        if ($lineImagePath !== null) $uploadedFilesToCleanup[] = yaman_order_upload_absolute_path($lineImagePath);
+                        $noSkuStmt = $db->prepare("INSERT INTO order_items (order_id, product_name, quantity, unit_price, total_price, notes, product_link, product_status, status, unit_price_sar, shein_image_url) VALUES (?, ?, 1, ?, ?, ?, ?, 'available', 'pending', ?, ?)");
+                        for ($u = 1; $u <= $lineQuantity; $u++) {
+                            $noSkuStmt->execute([$order_id, mb_substr($lineName, 0, 255, 'UTF-8'), $lineUnitYer, $lineUnitYer, $cart_import ? null : $notes, ($shein_item['link'] ?? '') !== '' ? $shein_item['link'] : null, $shein_item['price_sar'] ?? null, $cart_import && ($shein_item['image'] ?? '') !== '' ? $shein_item['image'] : $lineImagePath]);
                         }
                         continue;
                     }
@@ -1208,7 +1101,7 @@ $oldCouponCode = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['coupon
                         </h3>
 
                         <div class="grid grid-cols-1 gap-4">
-                            <?php $sheinImportEndpoint = 'ajax/fetch_shein_cart.php'; $sheinImportUrlName = 'items[0][product_link]'; $sheinAllowManualRows = true; $sheinFlatBasketLabel = 'رابط السلة'; $sheinHideSummary = true; $sheinCollapsibleProducts = true; include '../../includes/shein_cart_import_form.php'; ?>
+                            <?php $sheinImportEndpoint = 'ajax/fetch_shein_cart.php'; $sheinImportUrlName = 'items[0][product_link]'; $sheinFlatBasketLabel = 'رابط السلة'; $sheinHideSummary = true; $sheinCollapsibleProducts = true; include '../../includes/shein_cart_import_form.php'; ?>
 
                             <div>
                                 <label class="block text-sm font-medium text-gray-700 mb-2">رابط إضافي</label>
@@ -1232,8 +1125,6 @@ $oldCouponCode = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['coupon
                                         </div>
                                     </div>
                                 </div>
-
-                                <div id="manualPieceRowsContainer" class="hidden space-y-2"></div>
 
                                 <div>
                                     <label class="block text-sm font-medium text-gray-700 mb-2">ملاحظات</label>
@@ -1380,13 +1271,8 @@ window.yamanInitialSheinImport = <?php echo json_encode(
     ($cart_import ?? null) ? [
         'token' => $cart_import_token ?? '',
         'url' => $oldBasketLink,
-        'requestedLineCount' => $requestedSheinLineCount ?? count($cart_import['items'] ?? []),
         'cart' => $cart_import,
     ] : null,
-    JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
-); ?>;
-window.yamanInitialManualSheinRows = <?php echo json_encode(
-    array_values(array_filter(is_array($_POST['shein_items'] ?? null) ? $_POST['shein_items'] : [], 'is_array')),
     JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
 ); ?>;
 document.addEventListener('DOMContentLoaded', () => {
@@ -1685,125 +1571,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const DEFAULT_EXCHANGE_RATE = <?php echo json_encode($default_exchange_rate); ?>;
     let sheinImportedQuantity = null;
     let sheinImportedTotalYer = 0;
-    let manualOnlyDrivenByCards = false;
-    let manualQtyTouched = false;
-    let manualQuantity = 0;
-    let manualTotal = 0;
-    let manualExtraRows = [];
-
-    function isManualExtraRowEmpty(row) {
-        const nm = String(row?.name || '').trim();
-        const sk = String(row?.sku || '').trim();
-        const tot = parseFloat(row?.total || '0') || 0;
-        return sk === '' && tot === 0 && (nm === '' || nm === 'قطع يدوية');
-    }
-
-    function renderManualPieceRows() {
-        const container = document.getElementById('manualPieceRowsContainer');
-        if (!container) return;
-        if (sheinImportedQuantity === null || manualExtraRows.length === 0) {
-            container.classList.add('hidden');
-            container.replaceChildren();
-            return;
-        }
-        container.classList.remove('hidden');
-        container.querySelectorAll('[data-manual-extra-idx]').forEach(card => {
-            const r = manualExtraRows[Number(card.dataset.manualExtraIdx)];
-            const f = card.querySelector('.manual-extra-image')?.files?.[0];
-            if (r && f) r.imageFile = f;
-        });
-        container.innerHTML = manualExtraRows.map((row, idx) => `
-            <div class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm space-y-2" data-manual-extra-idx="${idx}">
-                <div class="flex items-center justify-between gap-2">
-                    <div class="flex items-center gap-2">
-                        <span class="rounded-full bg-amber-200 px-2 py-0.5 text-xs font-bold text-amber-900">يدوي #${idx + 1}</span>
-                        <span class="text-xs font-semibold text-gray-600">الكمية: 1</span>
-                    </div>
-                    <button type="button" class="manual-extra-remove rounded border border-red-200 bg-white px-2 py-0.5 text-xs font-semibold text-red-700 hover:bg-red-50">حذف</button>
-                </div>
-                <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
-                    <input type="text" name="manual_extra_rows[${idx}][name]" value="${escapeHtml(row.name || 'قطع يدوية')}" class="manual-extra-name form-input text-sm" placeholder="اسم المنتج">
-                    <input type="text" name="manual_extra_rows[${idx}][sku]" value="${escapeHtml(row.sku || '')}" class="manual-extra-sku form-input text-sm dir-ltr" placeholder="SKU (اختياري)">
-                    <input type="number" name="manual_extra_rows[${idx}][total]" value="${escapeHtml(row.total ?? '0.00')}" min="0" max="99999999.99" step="0.01" class="manual-extra-total form-input text-sm dir-ltr" placeholder="السعر / الإجمالي">
-                    <input type="file" accept="image/*" name="manual_extra_images[${idx}]" class="manual-extra-image form-input text-sm" aria-label="صورة المنتج">
-                </div>
-            </div>
-        `).join('');
-        manualExtraRows.forEach((row, idx) => {
-            if (!row.imageFile) return;
-            const imgEl = container.querySelector(`[data-manual-extra-idx="${idx}"] .manual-extra-image`);
-            if (imgEl) {
-                try { const dt = new DataTransfer(); dt.items.add(row.imageFile); imgEl.files = dt.files; } catch (_) {}
-            }
-        });
-    }
-
-    function syncManualPieceRows(targetExtraCount, distributeTotal = false) {
-        const desired = Math.max(0, parseInt(targetExtraCount, 10) || 0);
-        while (manualExtraRows.length < desired) {
-            manualExtraRows.push({ name: 'قطع يدوية', sku: '', total: '0.00' });
-        }
-        while (manualExtraRows.length > desired) {
-            const last = manualExtraRows[manualExtraRows.length - 1];
-            if (!isManualExtraRowEmpty(last)) break;
-            manualExtraRows.pop();
-        }
-        if (distributeTotal && manualExtraRows.length > 0 && manualTotal > 0) {
-            const perRow = Math.floor((manualTotal / manualExtraRows.length) * 100) / 100;
-            let rem = Math.round((manualTotal - perRow * manualExtraRows.length) * 100) / 100;
-            manualExtraRows.forEach((r, idx) => {
-                const val = idx === 0 ? Math.round((perRow + rem) * 100) / 100 : perRow;
-                r.total = val.toFixed(2);
-            });
-        }
-        const quantityInput = document.querySelector('input[name="items[0][item_count]"]');
-        if (sheinImportedQuantity !== null && quantityInput && manualExtraRows.length !== desired) {
-            quantityInput.value = String(sheinImportedQuantity + manualExtraRows.length);
-            manualQuantity = manualExtraRows.length;
-        }
-        renderManualPieceRows();
-    }
-
-    document.getElementById('manualPieceRowsContainer')?.addEventListener('input', event => {
-        const card = event.target.closest('[data-manual-extra-idx]');
-        if (!card) return;
-        const idx = Number(card.dataset.manualExtraIdx);
-        const row = manualExtraRows[idx];
-        if (!row) return;
-        if (event.target.matches('.manual-extra-name')) row.name = event.target.value;
-        if (event.target.matches('.manual-extra-sku')) row.sku = event.target.value;
-        if (event.target.matches('.manual-extra-image')) row.imageFile = event.target.files?.[0] || null;
-        if (event.target.matches('.manual-extra-total')) {
-            row.total = event.target.value;
-            manualTotal = Math.round(manualExtraRows.reduce((sum, r) => sum + Math.max(0, parseFloat(r.total) || 0), 0) * 100) / 100;
-            const totalInput = document.querySelector('input[name="items[0][total]"]');
-            if (totalInput && sheinImportedQuantity !== null && !totalInput.dataset.userEdited) {
-                totalInput.value = (sheinImportedTotalYer + manualTotal).toFixed(2);
-            }
-            updateTotals();
-        }
-    });
-
-    document.getElementById('manualPieceRowsContainer')?.addEventListener('click', event => {
-        const btn = event.target.closest('.manual-extra-remove');
-        if (!btn) return;
-        const card = btn.closest('[data-manual-extra-idx]');
-        const idx = Number(card?.dataset.manualExtraIdx);
-        if (!Number.isInteger(idx)) return;
-        manualExtraRows.splice(idx, 1);
-        manualQuantity = manualExtraRows.length;
-        manualTotal = Math.round(manualExtraRows.reduce((sum, r) => sum + Math.max(0, parseFloat(r.total) || 0), 0) * 100) / 100;
-        const quantityInput = document.querySelector('input[name="items[0][item_count]"]');
-        const totalInput = document.querySelector('input[name="items[0][total]"]');
-        if (quantityInput && sheinImportedQuantity !== null) {
-            quantityInput.value = String(sheinImportedQuantity + manualQuantity);
-        }
-        if (totalInput && sheinImportedQuantity !== null && !totalInput.dataset.userEdited) {
-            totalInput.value = (sheinImportedTotalYer + manualTotal).toFixed(2);
-        }
-        renderManualPieceRows();
-        updateTotals();
-    });
+    // F4 typed total: in flat mode the whole typed total; in cart mode only
+    // the typed excess over the cart total. It never creates a manual line.
+    let flatTypedTotal = Math.max(0, parseFloat(document.querySelector('input[name="items[0][total]"]')?.value) || 0);
+    let flatQuantity = Math.max(0, parseInt(document.querySelector('input[name="items[0][item_count]"]')?.value, 10) || 0);
+    let typedTotalExcess = 0;
 
     (function bindManualSheinSync() {
         const quantityInput = document.querySelector('input[name="items[0][item_count]"]');
@@ -1841,22 +1613,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (quantityInput) {
             quantityInput.addEventListener('input', () => {
-                const rawQty = Math.max(0, parseInt(quantityInput.value, 10) || 0);
-                if (sheinImportedQuantity !== null) {
-                    manualQuantity = Math.max(0, rawQty - sheinImportedQuantity);
-                    syncManualPieceRows(manualQuantity, false);
-                } else {
-                    manualQtyTouched = true;
-                    manualQuantity = rawQty;
+                if (sheinImportedQuantity === null) {
+                    flatQuantity = Math.max(0, parseInt(quantityInput.value, 10) || 0);
                 }
             });
             quantityInput.addEventListener('change', () => {
                 if (sheinImportedQuantity !== null) {
-                    const rawQty = Math.max(sheinImportedQuantity, parseInt(quantityInput.value, 10) || sheinImportedQuantity);
-                    quantityInput.value = String(rawQty);
+                    // Pieces come from the SHEIN lines only; extra pieces
+                    // cannot become manual lines.
+                    quantityInput.value = String(sheinImportedQuantity);
                     quantityInput.setCustomValidity('');
-                    manualQuantity = Math.max(0, rawQty - sheinImportedQuantity);
-                    syncManualPieceRows(manualQuantity, false);
                     updateTotals();
                 }
             });
@@ -1865,100 +1631,49 @@ document.addEventListener('DOMContentLoaded', () => {
             totalInput.addEventListener('input', () => {
                 const rawTotal = Math.max(0, parseFloat(totalInput.value) || 0);
                 if (sheinImportedQuantity !== null) {
-                    manualTotal = Math.max(0, Math.round((rawTotal - sheinImportedTotalYer + Number.EPSILON) * 100) / 100);
+                    typedTotalExcess = Math.max(0, Math.round((rawTotal - sheinImportedTotalYer + Number.EPSILON) * 100) / 100);
                 } else {
-                    manualOnlyDrivenByCards = false;
-                    manualTotal = rawTotal;
-                    if (!manualQtyTouched) {
-                        manualQuantity = rawTotal > 0 ? Math.max(1, parseInt(quantityInput?.value || '1', 10) || 1) : 0;
-                    }
+                    flatTypedTotal = rawTotal;
                 }
             });
         }
     })();
 
-    document.addEventListener('yaman:shein-manual-only-change', event => {
-        if (sheinImportedQuantity !== null || !event.detail) return;
-        const quantityInput = document.querySelector('input[name="items[0][item_count]"]');
-        const totalInput = document.querySelector('input[name="items[0][total]"]');
-        manualOnlyDrivenByCards = (Number(event.detail.count) || 0) > 0 || (Number(event.detail.totalYer) || 0) > 0;
-        if (quantityInput && event.detail.count > 0) quantityInput.value = String(event.detail.count);
-        if (totalInput && event.detail.totalYer > 0) totalInput.value = Number(event.detail.totalYer).toFixed(2);
-        updateTotals();
-    });
-
     document.addEventListener('yaman:shein-cart-change', event => {
         const quantityInput = document.querySelector('input[name="items[0][item_count]"]');
         const totalInput = document.querySelector('input[name="items[0][total]"]');
         if (event.detail) {
-            const wasManualOnly = sheinImportedQuantity === null;
+            const wasFlat = sheinImportedQuantity === null;
             sheinImportedQuantity = Number(event.detail.item_count) || 0;
             sheinImportedTotalYer = Number(event.detail.cart_total_yer) || 0;
-            // If transitioning from manual mode with pre-entered manual money/qty/SKUs, preserve them as manual rows (manualTotal is already YER)
-            const preEnteredGroups = Array.from(document.querySelectorAll('#sheinSkuGroups [data-shein-index]')).map(group => ({
-                name: (group.querySelector('.shein-name')?.value || '').trim(),
-                sku: (group.querySelector('.shein-sku')?.value || '').trim(),
-            })).filter(g => g.sku !== '' || g.name !== '');
-            if (wasManualOnly && !manualOnlyDrivenByCards && (manualTotal > 0 || (manualQtyTouched && manualQuantity > 0) || preEnteredGroups.length > 0)) {
-                const preQty = Math.max(1, manualQuantity || preEnteredGroups.length || 1);
-                const preTotalYer = Math.round((manualTotal + Number.EPSILON) * 100) / 100;
-                const prePerRow = preTotalYer > 0 ? Math.floor((preTotalYer / preQty) * 100) / 100 : 0;
-                const preRem = preTotalYer > 0 ? Math.round((preTotalYer - prePerRow * preQty) * 100) / 100 : 0;
-                const notesEl = document.querySelector('textarea[name="items[0][notes]"]');
-                const preName = (notesEl?.value || '').trim() || 'منتج يدوي';
-                manualExtraRows = [];
-                for (let k = 0; k < preQty; k++) {
-                    const rowVal = k === 0 ? Math.round((prePerRow + preRem) * 100) / 100 : prePerRow;
-                    const grp = preEnteredGroups[k] || {};
-                    manualExtraRows.push({
-                        name: grp.name || preName,
-                        sku: grp.sku || '',
-                        total: rowVal.toFixed(2)
-                    });
-                }
-                manualTotal = preTotalYer;
-                manualQuantity = manualExtraRows.length;
-            } else {
-                const keptManualRows = manualExtraRows.filter(row => !isManualExtraRowEmpty(row));
-                if (keptManualRows.length === 0 && manualTotal <= 0) {
-                    manualExtraRows = [];
-                    manualQuantity = 0;
-                    manualTotal = 0;
-                    manualQtyTouched = false;
-                } else {
-                    manualExtraRows = keptManualRows;
-                    manualQuantity = keptManualRows.length;
-                }
+            if (wasFlat) {
+                // A total typed before the fetch stays the order total when
+                // it is higher than the cart total (typed excess, F4).
+                typedTotalExcess = Math.max(0, Math.round((flatTypedTotal - sheinImportedTotalYer + Number.EPSILON) * 100) / 100);
             }
             if (quantityInput) {
                 quantityInput.min = String(Math.max(1, sheinImportedQuantity));
                 quantityInput.dataset.preserveTotal = '1';
-                quantityInput.value = String(manualQuantity + sheinImportedQuantity);
+                quantityInput.value = String(sheinImportedQuantity);
             }
             if (totalInput) {
                 totalInput.min = sheinImportedTotalYer.toFixed(2);
-                totalInput.value = (manualTotal + sheinImportedTotalYer).toFixed(2);
+                totalInput.value = (typedTotalExcess + sheinImportedTotalYer).toFixed(2);
             }
+            document.getElementById('sheinSkuGroups')?.replaceChildren();
         } else {
             sheinImportedQuantity = null;
             sheinImportedTotalYer = 0;
-            manualOnlyDrivenByCards = false;
+            typedTotalExcess = 0;
             if (quantityInput) {
                 quantityInput.min = '1';
                 delete quantityInput.dataset.preserveTotal;
-                quantityInput.value = manualQuantity > 0 ? String(manualQuantity) : '1';
+                quantityInput.value = flatQuantity > 0 ? String(flatQuantity) : '1';
             }
             if (totalInput) {
                 totalInput.min = '0';
-                totalInput.value = manualTotal > 0 ? manualTotal.toFixed(2) : '0';
+                totalInput.value = flatTypedTotal > 0 ? flatTypedTotal.toFixed(2) : '0';
             }
-        }
-        if (event.detail) {
-            document.getElementById('sheinSkuGroups')?.replaceChildren();
-            syncManualPieceRows(manualQuantity, manualExtraRows.length === 0 && manualTotal > 0);
-        } else {
-            manualExtraRows = [];
-            renderManualPieceRows();
             renderSheinProductGroups();
         }
         Promise.resolve(updateTotals()).then(() => {
@@ -2281,7 +1996,7 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
         const hasToken = !!(document.getElementById('sheinCartImportToken')?.value || '').trim();
-        const liveSheinLines = document.querySelectorAll('#sheinProductGroups [data-shein-index], #sheinProductGroups [data-shein-manual-index]').length;
+        const liveSheinLines = document.querySelectorAll('#sheinProductGroups [data-shein-index]').length;
         const manualTotalVal = parseFloat(document.querySelector('input[name="items[0][total]"]')?.value || '0') || 0;
         if (hasToken && liveSheinLines === 0) {
             if (!window.confirm('لا توجد سطور منتجات في هذا الطلب. هل تريد المتابعة وحفظ الطلب؟')) {
