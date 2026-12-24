@@ -37,7 +37,7 @@ function create_journal_entry(PDO $db, string $entry_date, string $description, 
         }
         if ($otherLineCount < 1) throw new RuntimeException('أضف رصيداً افتتاحياً واحداً على الأقل بجانب حساب حقوق الملكية المستخدم للموازنة.');
     }
-    if ($source_module !== 'year_close') {
+    if (!in_array($source_module, ['year_close','year_close_reversal'], true)) {
         try {
             $period = $db->prepare('SELECT close_date FROM accounting_period_closures WHERE close_date >= ? ORDER BY close_date DESC LIMIT 1 FOR UPDATE');
             $period->execute([$entry_date]);

@@ -91,6 +91,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'close
         $message = ['type' => 'error', 'text' => $e instanceof RuntimeException ? $e->getMessage() : 'تعذر إقفال السنة. راجع سجل الأخطاء.'];
     }
 }
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'reopen_year') {
+    yaman_csrf_require_post();
+    if (!yc_test_flag()) { http_response_code(403); exit('إعادة الفتح متاحة في وضع الاختبار (staging) فقط.'); }
+    if (!hasPermission($user_id, 'financial', 'edit')) { http_response_code(403); exit('ليس لديك صلاحية.'); }
+    try {
+        $db->beginTransaction();
+        $last = $db->query('SELECT id, fiscal_year, journal_entry_id FROM accounting_period_closures ORDER BY fiscal_year DESC, id DESC LIMIT 1 FOR UPDATE')->fetch(PDO::FETCH_ASSOC);
+        if (!$last) throw new RuntimeException('لا توجد سنة مقفلة لإعادة فتحها.');
+        $reversalId = reverse_latest_journal_entry_by_source($db, 'year_close', (int)$last['fiscal_year'], date('Y-m-d'),
+            'عكس قيد إقفال السنة المالية ' . $last['fiscal_year'] . ' (إعادة فتح للاختبار)', (int)$user_id);
+        $db->prepare('DELETE FROM accounting_period_closures WHERE id = ?')->execute([(int)$last['id']]);
+        $db->prepare('UPDATE fiscal_years SET is_closed = 0, closed_by = NULL, closed_at = NULL WHERE year = ?')->execute([(int)$last['fiscal_year']]);
+        $db->commit();
+        header('Location: year_close.php?year=' . (int)$last['fiscal_year'] . '&reopened=' . (int)$reversalId);
+        exit;
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) $db->rollBack();
+        error_log('year_close reopen: ' . $e->getMessage());
+        $message = ['type' => 'error', 'text' => $e instanceof RuntimeException ? $e->getMessage() : 'تعذر إعادة فتح السنة.'];
+    }
+}
+if (isset($_GET['reopened'])) $message = ['type' => 'success', 'text' => 'تمت إعادة فتح السنة وعكس قيد الإقفال (قيد العكس #' . (int)$_GET['reopened'] . ') ورفع قفل التاريخ.'];
 if (isset($_GET['closed'])) $message = ['type' => 'success', 'text' => 'تم إقفال السنة المالية وإنشاء قيد الإقفال.'];
 
 // Check if user is admin (for permissions/info display)
@@ -337,6 +360,15 @@ include '../../includes/header.php';
     </form>
     <?php else: ?>
     <div class="bg-gray-50 border border-gray-200 rounded-xl p-4 text-center text-sm text-gray-600"><i class="fas fa-info-circle ml-1"></i> لا يمكن إقفال السنة الحالية أو سنة سبق إقفالها.</div>
+    <?php endif; ?>
+
+    <?php if ($yc_test_flag && $already_closed && hasPermission($user_id, 'financial', 'edit')): ?>
+    <form method="POST" class="bg-amber-50 border border-amber-300 rounded-xl p-4 text-center mt-4" onsubmit="return confirm('سيتم عكس قيد الإقفال ورفع قفل التاريخ عن أحدث سنة مقفلة. متابعة؟');">
+        <?php echo yaman_csrf_field(); ?>
+        <input type="hidden" name="action" value="reopen_year">
+        <button type="submit" class="bg-amber-600 text-white rounded-lg px-5 py-2 font-bold"><i class="fas fa-lock-open ml-1"></i> إعادة فتح أحدث سنة مقفلة (اختبار staging فقط)</button>
+        <p class="text-xs text-amber-900 mt-2">يعكس قيد الإقفال، يزيل حالة الإغلاق، ويرفع قفل التاريخ. لا يظهر أبداً على الإنتاج.</p>
+    </form>
     <?php endif; ?>
 </div>
 
