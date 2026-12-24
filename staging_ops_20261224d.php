@@ -166,7 +166,7 @@ try {
         }
         $signedByKey=[]; foreach($rows as $r) $signedByKey[$r['account_key']]=($signedByKey[$r['account_key']]??0)+$r['signed_amount'];
         $cashActual=(float)$db->query("SELECT COALESCE(SUM(CASE WHEN jei.type='debit' THEN jei.amount ELSE -jei.amount END),0) FROM journal_entry_items jei JOIN accounts a ON a.id=jei.account_id WHERE a.code='1000'")->fetchColumn();
-        $openings=[]; foreach($signedByKey as $k=>$sum) $openings[$k]=round(($k==='cash_transactions'?$cashActual:$sum)-$sum,2);
+        $openings=[]; foreach($signedByKey as $k=>$sum) $openings[$k]=round(($k==='cash_transactions:cash'?$cashActual:$sum)-$sum,2);
         $out['log_openings']=$openings;
         $rows = yaman_running_balances($rows, $openings);
         $bad = 0;
