@@ -7,6 +7,7 @@ if (!hash_equals($TOKEN, (string)($_GET['token'] ?? ''))) { http_response_code(4
 require_once __DIR__ . '/config/database.php';
 require_once __DIR__ . '/includes/accounting_functions.php';
 require_once __DIR__ . '/includes/year_close_lib.php';
+require_once __DIR__ . '/includes/ledger_reports.php';
 header('Content-Type: text/plain; charset=UTF-8');
 $year = (int)date('Y');
 $action = $_GET['action'] ?? 'preview';
@@ -30,6 +31,14 @@ function yc_state(PDO $db, int $year): void {
     if ($ret) echo "Retained {$ret['code']} {$ret['name']} credit-balance=" . number_format($ret['bal'],2) . "\n";
     $lock = $db->query('SELECT fiscal_year, close_date, journal_entry_id FROM accounting_period_closures ORDER BY fiscal_year DESC')->fetchAll(PDO::FETCH_ASSOC);
     echo "Closures/locks: " . ($lock ? json_encode($lock, JSON_UNESCAPED_UNICODE) : 'none') . "\n";
+    echo "Journal entries: " . $db->query('SELECT COUNT(*) FROM journal_entries')->fetchColumn() . "\n";
+    foreach (array_unique([date('Y-m-d'), "$year-12-31"]) as $asOf) {
+        $bs = yaman_ledger_balance_sheet($db, $asOf);
+        echo "Balance sheet as of $asOf: difference=" . number_format($bs['difference'],2)
+           . " period-result=" . number_format(yaman_ledger_retained_earnings($db, $asOf),2) . "\n";
+    }
+    $pair = yc_latest_close_pair($db);
+    echo "Latest close pair: " . ($pair ? json_encode($pair, JSON_UNESCAPED_UNICODE) : 'none') . "\n";
     echo "Lock behaviour: create_journal_entry rejects entry_date <= latest close_date (except year_close/year_close_reversal).\n";
 }
 function yc_lines(PDO $db, int $entryId): void {
@@ -48,7 +57,7 @@ try {
         echo "Preview entry {$p['entry_date']} \"{$p['description']}\" net profit transferred=" . number_format($p['net_profit'],2) . "\n";
         foreach ($p['lines'] as $l) echo "  {$l['code']} {$l['name']} debit=" . number_format($l['debit'],2) . " credit=" . number_format($l['credit'],2) . ($l['is_retained'] ? '  <-- retained earnings' : '') . "\n";
         echo "\n"; yc_state($db, $year);
-        echo "\nTo close: add &action=close&confirm=1 ; then reopen: &action=reopen&confirm=1\n";
+        echo "\nTo close: add &action=close&confirm=1 ; then reopen: &action=reopen&confirm=1 ; purge pair: &action=purge (read-only) then &action=purge&confirm=1\n";
     } elseif ($action === 'close' && $confirm) {
         $db->beginTransaction();
         $exists = $db->prepare('SELECT id FROM accounting_period_closures WHERE fiscal_year=? FOR UPDATE');
@@ -76,8 +85,22 @@ try {
         $db->commit();
         echo "REOPENED year {$last['fiscal_year']}. Reversal entry #$revId lines:\n"; yc_lines($db, (int)$revId);
         echo "\nAfter reopen:\n"; yc_state($db, $year);
+    } elseif ($action === 'purge') {
+        $pair = yc_latest_close_pair($db);
+        if (!$pair) { echo "No close pair to purge.\n\n"; yc_state($db, $year); }
+        elseif (!$confirm) {
+            echo "PURGE PREVIEW (read-only): would delete close entry #{$pair['close']['id']} ({$pair['close']['entry_date']}, year {$pair['close']['fiscal_year']})";
+            foreach ($pair['reversals'] as $rv) echo " + reversal #{$rv['id']} ({$rv['entry_date']})";
+            echo ", clear closure/lock/fiscal state, recompute nothing else.\nAdd &confirm=1 to execute.\n\n"; yc_state($db, $year);
+        } else {
+            $db->beginTransaction();
+            $purged = yc_purge_latest_close_pair($db);
+            $db->commit();
+            echo "PURGED year {$purged['fiscal_year']}, deleted entries: " . implode(', ', $purged['deleted_entry_ids']) . "\n\nAfter purge:\n";
+            yc_state($db, $year);
+        }
     } else {
-        echo "Read-only. Add &confirm=1 with action=close or action=reopen to execute.\n\n"; yc_state($db, $year);
+        echo "Read-only. Add &confirm=1 with action=close, action=reopen or action=purge to execute.\n\n"; yc_state($db, $year);
     }
 } catch (Throwable $e) {
     if ($db->inTransaction()) $db->rollBack();

@@ -9,7 +9,7 @@ if (!yc_test_flag()) { echo "FAIL staging flag off\n"; $fail++; }
 $_SERVER['HTTP_HOST'] = 'staging.yamanstore.org.evil.com';
 if (yc_test_flag()) { echo "FAIL lookalike host flag on\n"; $fail++; }
 $page = file_get_contents(__DIR__ . '/../modules/financial/year_close.php');
-foreach (['yc_preview', 'yc_test_flag', 'reopen_year', 'معاينة قيد الإقفال'] as $n)
+foreach (['yc_preview', 'yc_test_flag', 'reopen_year', 'purge_year_close', 'yc_purge_latest_close_pair', 'معاينة قيد الإقفال'] as $n)
     if (!str_contains($page, $n)) { echo "FAIL page missing $n\n"; $fail++; }
 foreach (['includes/financial_calc.php','includes/ledger_reports.php','modules/reports/profit_loss.php'] as $f) {
     $c = file_get_contents(__DIR__ . '/../' . $f);

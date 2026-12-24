@@ -61,3 +61,38 @@ function yc_test_flag(): bool {
     $host = preg_replace('/:\d+$/', '', $host);
     return $host === 'staging.yamanstore.org';
 }
+
+/** Latest close entry + its reversal(s), for staging purge. Null if none. */
+function yc_latest_close_pair(PDO $db): ?array {
+    $close = $db->query("SELECT id, entry_date, source_id AS fiscal_year FROM journal_entries
+        WHERE source_module='year_close' ORDER BY id DESC LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+    if (!$close) return null;
+    $rev = $db->prepare("SELECT id, entry_date FROM journal_entries
+        WHERE source_module='year_close_reversal' AND source_id=? ORDER BY id");
+    $rev->execute([(int)$close['id']]);
+    return ['close' => $close, 'reversals' => $rev->fetchAll(PDO::FETCH_ASSOC)];
+}
+
+/** STAGING ONLY (caller must gate on yc_test_flag/token): delete the latest
+ *  close entry and its reversal outright, clear closure/lock/fiscal state.
+ *  Recomputes nothing else. Caller wraps in a transaction. */
+function yc_purge_latest_close_pair(PDO $db): array {
+    $pair = yc_latest_close_pair($db);
+    if (!$pair) throw new RuntimeException('لا يوجد قيد إقفال لحذفه.');
+    $closeId = (int)$pair['close']['id'];
+    $year = (int)$pair['close']['fiscal_year'];
+    $ids = array_merge([$closeId], array_map(fn($r) => (int)$r['id'], $pair['reversals']));
+    $marks = implode(',', array_fill(0, count($ids), '?'));
+    $db->prepare("DELETE FROM journal_entry_items WHERE entry_id IN ($marks)")->execute($ids);
+    $db->prepare("DELETE FROM journal_entries WHERE id IN ($marks)
+        AND source_module IN ('year_close','year_close_reversal')")->execute($ids);
+    try {
+        $db->prepare('DELETE FROM accounting_period_closures WHERE journal_entry_id=? OR fiscal_year=?')
+           ->execute([$closeId, $year]);
+    } catch (PDOException $e) { if (($e->errorInfo[1] ?? 0) !== 1146) throw $e; }
+    try {
+        $db->prepare('UPDATE fiscal_years SET is_closed=0, closed_by=NULL, closed_at=NULL WHERE year=?')
+           ->execute([$year]);
+    } catch (PDOException $e) { if (($e->errorInfo[1] ?? 0) !== 1146) throw $e; }
+    return ['fiscal_year' => $year, 'deleted_entry_ids' => $ids];
+}

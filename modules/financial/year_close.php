@@ -116,6 +116,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'reope
         $message = ['type' => 'error', 'text' => $e instanceof RuntimeException ? $e->getMessage() : 'تعذر إعادة فتح السنة.'];
     }
 }
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'purge_year_close') {
+    yaman_csrf_require_post();
+    if (!yc_test_flag()) { http_response_code(403); exit('الحذف متاح في وضع الاختبار (staging) فقط.'); }
+    if (!hasPermission($user_id, 'financial', 'edit')) { http_response_code(403); exit('ليس لديك صلاحية.'); }
+    try {
+        $db->beginTransaction();
+        $purged = yc_purge_latest_close_pair($db);
+        $db->commit();
+        header('Location: year_close.php?year=' . $purged['fiscal_year'] . '&purged=' . implode(',', $purged['deleted_entry_ids']));
+        exit;
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) $db->rollBack();
+        error_log('year_close purge: ' . $e->getMessage());
+        $message = ['type' => 'error', 'text' => $e instanceof RuntimeException ? $e->getMessage() : 'تعذر حذف قيد الإقفال.'];
+    }
+}
+if (isset($_GET['purged'])) $message = ['type' => 'success', 'text' => 'تم حذف قيد الإقفال وعكسه نهائياً (القيود #' . htmlspecialchars((string)$_GET['purged']) . ') ورفع قفل التاريخ.'];
 if (isset($_GET['reopened'])) $message = ['type' => 'success', 'text' => 'تمت إعادة فتح السنة وعكس قيد الإقفال (قيد العكس #' . (int)$_GET['reopened'] . ') ورفع قفل التاريخ.'];
 if (isset($_GET['closed'])) $message = ['type' => 'success', 'text' => 'تم إقفال السنة المالية وإنشاء قيد الإقفال.'];
 
@@ -204,6 +221,8 @@ $customers_with_balance = array_slice($year_data['balances'], 0, 20);
 
 $close_preview = null;
 if (!$already_closed) { try { $close_preview = yc_preview($db, $selected_year); } catch (Throwable $e) { error_log('year_close preview: '.$e->getMessage()); } }
+$yc_pair = null;
+if ($yc_test_flag) { try { $yc_pair = yc_latest_close_pair($db); } catch (Throwable $e) { error_log('year_close pair: '.$e->getMessage()); } }
 include '../../includes/header.php';
 ?>
 
@@ -371,6 +390,14 @@ include '../../includes/header.php';
         <input type="hidden" name="action" value="reopen_year">
         <button type="submit" class="bg-amber-600 text-white rounded-lg px-5 py-2 font-bold"><i class="fas fa-lock-open ml-1"></i> إعادة فتح أحدث سنة مقفلة (اختبار staging فقط)</button>
         <p class="text-xs text-amber-900 mt-2">يعكس قيد الإقفال، يزيل حالة الإغلاق، ويرفع قفل التاريخ. لا يظهر أبداً على الإنتاج.</p>
+    </form>
+    <?php endif; ?>
+    <?php if ($yc_test_flag && $yc_pair && hasPermission($user_id, 'financial', 'edit')): ?>
+    <form method="POST" class="bg-red-50 border border-red-300 rounded-xl p-4 text-center mt-4" onsubmit="return confirm('سيتم حذف قيد الإقفال #<?php echo (int)$yc_pair['close']['id']; ?> وعكسه نهائياً من اليومية. متابعة؟');">
+        <?php echo yaman_csrf_field(); ?>
+        <input type="hidden" name="action" value="purge_year_close">
+        <button type="submit" class="bg-red-700 text-white rounded-lg px-5 py-2 font-bold"><i class="fas fa-trash ml-1"></i> حذف قيد الإقفال #<?php echo (int)$yc_pair['close']['id']; ?><?php foreach ($yc_pair['reversals'] as $rv): ?> وعكسه #<?php echo (int)$rv['id']; ?><?php endforeach; ?> (اختبار staging فقط)</button>
+        <p class="text-xs text-red-900 mt-2">يحذف القيدين نهائياً، يزيل حالة الإغلاق وقفل التاريخ، ولا يعيد حساب أي شيء آخر. لا يظهر أبداً على الإنتاج.</p>
     </form>
     <?php endif; ?>
 </div>
