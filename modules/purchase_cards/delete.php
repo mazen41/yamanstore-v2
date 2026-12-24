@@ -18,17 +18,22 @@ $cardId=filter_var($_POST['id']??null,FILTER_VALIDATE_INT);
 if(!$cardId||$cardId<1){$_SESSION['error_message']='معرف البطاقة المطلوب حذفه غير صالح.';header('Location: index.php');exit;}
 
 try{
+    yamanEnsurePurchaseCardDeferredSchema($db);
     $db->beginTransaction();
     $stmt=$db->prepare('SELECT * FROM purchase_cards WHERE id=? FOR UPDATE');$stmt->execute([(int)$cardId]);$card=$stmt->fetch(PDO::FETCH_ASSOC);
     if(!$card)throw new DomainException('لم يتم العثور على البطاقة المحددة أو قد تم حذفها بالفعل.');
     if(!empty($card['closed_at']))throw new DomainException('لا يمكن حذف بطاقة مغلقة؛ يجب الاحتفاظ بسجل معالجتها المحاسبية.');
-    if((float)$card['balance']>0.009 || (float)$card['balance'] < -0.009 || (float)($card['deferred_discount_remaining']??0)>0.009){
+    // A never-used card may be deleted outright however large its balance:
+    // its creation entry is reversed below, clearing 1400/2400 and refunding
+    // the paying account. Only a used card must go through rounding-close.
+    $neverUsed = yamanPurchaseCardNeverUsed($card);
+    if(!$neverUsed && ((float)$card['balance']>0.009 || (float)$card['balance'] < -0.009 || (float)($card['deferred_discount_remaining']??0)>0.009)){
         throw new DomainException('لا يمكن حذف بطاقة لها رصيد متبقٍ. أغلق البطاقة وفق قاعدة التقريب أولًا');
     }
     if((float)($card['purchase_amount']??0)>0.009)throw new DomainException('لا يمكن حذف بطاقة سبق استخدامها في مشتريات.');
     $uses=$db->prepare('SELECT id FROM purchase_baskets WHERE payment_source_type=\'purchase_card\' AND payment_source_id=? LIMIT 1 FOR UPDATE');
     $uses->execute([(int)$cardId]);if($uses->fetchColumn())throw new DomainException('لا يمكن حذف البطاقة لارتباطها بسلة شراء.');
-    $transactions=$db->prepare('SELECT id FROM purchase_card_transactions WHERE purchase_card_id=? LIMIT 1 FOR UPDATE');
+    $transactions=$db->prepare("SELECT id FROM purchase_card_transactions WHERE purchase_card_id=? AND transaction_type NOT IN ('deposit','add_balance') LIMIT 1 FOR UPDATE");
     $transactions->execute([(int)$cardId]);if($transactions->fetchColumn())throw new DomainException('لا يمكن حذف بطاقة لها سجل حركات؛ احتفظ بسجلها المحاسبي.');
 
     $entries=$db->prepare("SELECT id FROM journal_entries WHERE source_module='purchase_card' AND source_id=? ORDER BY id FOR UPDATE");
@@ -79,6 +84,7 @@ try{
             }
         }
     }
+    $db->prepare('DELETE FROM purchase_card_transactions WHERE purchase_card_id=?')->execute([(int)$cardId]);
     $delete=$db->prepare('DELETE FROM purchase_cards WHERE id=?');$delete->execute([(int)$cardId]);
     if($delete->rowCount()!==1)throw new RuntimeException('تغيرت البطاقة أثناء الحذف.');
     $db->commit();

@@ -95,13 +95,14 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             $total_paid_from_account = round($card_purchase_amount_value + $purchase_fee_value, 2);
 
             $db->beginTransaction();
-            $stmt = $db->prepare("INSERT INTO purchase_cards (card_number, card_name, card_purchase_amount, purchase_fee, paying_account_id, initial_balance, purchase_amount, balance, deferred_discount_initial, deferred_discount_remaining, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, NOW())");
+            $stmt = $db->prepare("INSERT INTO purchase_cards (card_number, card_name, card_purchase_amount, purchase_fee, paying_account_id, initial_balance, original_face_value, purchase_amount, balance, deferred_discount_initial, deferred_discount_remaining, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, NOW())");
             $stmt->execute([
                 $card_number,
                 $card_name,
                 $card_purchase_amount_value,
                 $purchase_fee_value,
                 $paying_account_id,
+                $initial_balance_value,
                 $initial_balance_value,
                 $initial_balance_value,
                 $deferred_discount_initial,

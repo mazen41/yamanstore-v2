@@ -46,7 +46,7 @@ try {
     if (strtoupper((string)($card['currency'] ?? 'YER')) !== 'YER') throw new DomainException('لا يمكن إغلاق بطاقة بعملة غير الريال اليمني.');
 
     $balance = round((float)$card['balance'], 2);
-    $face = round((float)$card['initial_balance'], 2);
+    $face = yamanPurchaseCardOriginalFace($card);
     $deferred = round((float)($card['deferred_discount_remaining'] ?? 0), 2);
     if ($balance < -0.009 || $face <= 0) throw new DomainException('بيانات رصيد البطاقة غير صالحة.');
     // Rounding rule: only a remainder below 1% of face value may be written

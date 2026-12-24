@@ -109,3 +109,12 @@ pc_assert(str_contains($cardsClose, "header('Location: index.php')"), 'Form clos
 pc_assert(str_contains($cardsClose, "'1400' => 0, '5300' => 0, '2400' => 0, '4900' => 0"), 'Optional 5300/4900 accounts must default safely.');
 
 echo "Purchase card deferred discount checks passed.\n";
+
+// Round 3: original face survives balance edits; unused card deletable.
+$editedCard = ['initial_balance'=>0.40,'original_face_value'=>0,'card_purchase_amount'=>100.0,'deferred_discount_initial'=>0.40,'purchase_amount'=>0,'closed_at'=>null];
+if (abs(yamanPurchaseCardOriginalFace($editedCard) - 100.40) > 0.001) { fwrite(STDERR,"original face reconstruction failed\n"); exit(1); }
+if (!yamanPurchaseCardCanRoundClose(yamanPurchaseCardOriginalFace($editedCard), 0.40)) { fwrite(STDERR,"tiny remainder vs original face must close\n"); exit(1); }
+if (!yamanPurchaseCardNeverUsed($editedCard)) { fwrite(STDERR,"unused card must be deletable\n"); exit(1); }
+$usedCard = $editedCard; $usedCard['purchase_amount'] = 50;
+if (yamanPurchaseCardNeverUsed($usedCard)) { fwrite(STDERR,"used card must not be never-used\n"); exit(1); }
+echo "round3 card cleanup ok\n";

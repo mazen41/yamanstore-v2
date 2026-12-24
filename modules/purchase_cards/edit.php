@@ -191,7 +191,7 @@ include '../../includes/header.php';
         <?php
         $card_balance = round((float)($item['balance'] ?? 0), 2);
         $card_deferred = round((float)($item['deferred_discount_remaining'] ?? 0), 2);
-        $card_can_round_close = yamanPurchaseCardCanRoundClose((float)($item['initial_balance'] ?? 0), $card_balance);
+        $card_can_round_close = yamanPurchaseCardCanRoundClose(yamanPurchaseCardOriginalFace($item), $card_balance);
         ?>
         <div class="mt-8 border-t pt-6">
             <h2 class="text-lg font-bold text-gray-900 mb-2">إغلاق البطاقة (شطب المتبقي)</h2>

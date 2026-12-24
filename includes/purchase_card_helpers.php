@@ -32,12 +32,18 @@ function yamanEnsurePurchaseCardDeferredSchema(PDO $db): int
         if (!in_array('rounding_writeoff_amount', $cols, true)) {
             $alters[] = "ADD COLUMN rounding_writeoff_amount DECIMAL(15,2) NOT NULL DEFAULT 0.00 AFTER closed_at";
         }
+        if (!in_array('original_face_value', $cols, true)) {
+            $alters[] = "ADD COLUMN original_face_value DECIMAL(15,2) NOT NULL DEFAULT 0.00 AFTER initial_balance";
+        }
         if (!in_array('deferred_release_amount', $cols, true)) {
             $alters[] = "ADD COLUMN deferred_release_amount DECIMAL(15,2) NOT NULL DEFAULT 0.00 AFTER rounding_writeoff_amount";
         }
         if ($alters) {
             $db->exec("ALTER TABLE purchase_cards " . implode(', ', $alters));
         }
+        // Backfill original nominal value for cards created before the column
+        // existed (initial_balance may since have been edited down).
+        $db->exec("UPDATE purchase_cards SET original_face_value = GREATEST(initial_balance, card_purchase_amount + deferred_discount_initial) WHERE original_face_value <= 0");
         $schemaChecked = true;
     }
 
@@ -125,6 +131,26 @@ function yamanBuildPurchaseCardCreateJournalLines(
  * remaining balance is below 1% of face value. At 1% or more the remainder
  * is real money and must be spent or corrected, not written off.
  */
+/**
+ * Original nominal (face) value of a card, immune to later edits of the
+ * available-balance field. Falls back to purchase price + initial deferred
+ * discount, which reconstructs face value for pre-column cards.
+ */
+function yamanPurchaseCardOriginalFace(array $card): float
+{
+    return round(max(
+        (float)($card['original_face_value'] ?? 0),
+        (float)($card['initial_balance'] ?? 0),
+        (float)($card['card_purchase_amount'] ?? 0) + (float)($card['deferred_discount_initial'] ?? 0)
+    ), 2);
+}
+
+/** Never used: nothing spent, so it may be deleted outright (creation reversed). */
+function yamanPurchaseCardNeverUsed(array $card): bool
+{
+    return (float)($card['purchase_amount'] ?? 0) <= 0.009 && empty($card['closed_at']);
+}
+
 function yamanPurchaseCardCanRoundClose(float $faceValue, float $balance): bool
 {
     $faceValue=round($faceValue,2);
