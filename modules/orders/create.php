@@ -1227,8 +1227,8 @@ $oldCouponCode = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['coupon
                                     </div>
                                     <div>
                                         <div>
-                                            <label class="block text-sm font-medium text-gray-700 mb-2">الإجمالي (ريال يمني YER)</label>
-                                            <input type="number" name="items[0][total]" value="<?php echo htmlspecialchars($oldItemTotal, ENT_QUOTES, 'UTF-8'); ?>" min="0" max="99999999.99" step="0.01" class="form-input item-total-input" oninput="this.dataset.userEdited='1';updateTotals()">
+                                            <label class="block text-sm font-medium text-gray-700 mb-2" for="orderTotalInput">الإجمالي (ريال يمني YER)</label>
+                                            <input type="number" id="orderTotalInput" name="items[0][total]" value="<?php echo htmlspecialchars($oldItemTotal, ENT_QUOTES, 'UTF-8'); ?>" min="0" max="99999999.99" step="0.01" class="form-input item-total-input" oninput="this.dataset.userEdited='1';updateTotals()">
                                         </div>
                                     </div>
                                 </div>
@@ -2305,7 +2305,7 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
         const typedLines = countTypedOrderLines();
-        const totalInputEl = document.querySelector('input[name="items[0][total]"]');
+        const totalInputEl = document.getElementById('orderTotalInput');
         const typedTotal = parseFloat(totalInputEl?.value || '0') || 0;
         if (typedLines > 0 && typedTotal <= 0) {
             event.preventDefault();
