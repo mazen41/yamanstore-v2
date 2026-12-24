@@ -16,6 +16,7 @@ require_once '../../includes/check_permissions.php';
 require_once '../../includes/csrf.php';
 require_once '../../includes/accounting_functions.php';
 require_once '../../includes/financial_calc.php';
+require_once '../../includes/year_close_lib.php';
 
 $user_id = $_SESSION['user_id'];
 
@@ -70,26 +71,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'close
         $unbalanced = $db->prepare("SELECT je.id FROM journal_entries je LEFT JOIN journal_entry_items jei ON jei.entry_id=je.id WHERE je.entry_date >= ? AND je.entry_date < ? GROUP BY je.id HAVING ABS(COALESCE(SUM(CASE WHEN jei.type='debit' THEN jei.amount ELSE 0 END),0)-COALESCE(SUM(CASE WHEN jei.type='credit' THEN jei.amount ELSE 0 END),0))>0.01 LIMIT 1");
         $unbalanced->execute([$from, $to]);
         if ($unbalanced->fetchColumn()) throw new RuntimeException('لا يمكن إقفال السنة لوجود قيد غير متوازن. راجع ميزان المراجعة وأصلح الفروقات أولاً.');
-        $balances = $db->prepare("SELECT a.id, a.type, SUM(CASE WHEN jei.type = 'debit' THEN jei.amount ELSE -jei.amount END) AS debit_balance
-            FROM accounts a JOIN journal_entry_items jei ON jei.account_id = a.id JOIN journal_entries je ON je.id = jei.entry_id
-            WHERE a.type IN ('revenue','contra_revenue','expense') AND je.entry_date >= ? AND je.entry_date < ? AND COALESCE(je.source_module,'') <> 'year_close'
-            GROUP BY a.id, a.type HAVING ABS(debit_balance) > 0.005");
-        $balances->execute([$from, $to]);
-        $items = [];
-        $netDebit = 0.0;
-        foreach ($balances->fetchAll(PDO::FETCH_ASSOC) as $row) {
-            $balance = (float)$row['debit_balance'];
-            // Clear each account with the opposite side of its actual ledger balance.
-            $amount = abs($balance);
-            if ($amount < 0.005) continue;
-            $closingType = $balance > 0 ? 'credit' : 'debit';
-            $items[] = ['account_id' => (int)$row['id'], 'type' => $closingType, 'amount' => $amount];
-            $netDebit += $closingType === 'debit' ? $amount : -$amount;
-        }
-        if (!$items) $items = [];
-        if (abs($netDebit) > 0.005) {
-            $items[] = ['account_id' => $retainedId, 'type' => $netDebit >= 0 ? 'credit' : 'debit', 'amount' => abs($netDebit)];
-        }
+        $preview = yc_preview($db, $post_year);
+        $items = $preview['items'];
         if (!$items) throw new RuntimeException('لا توجد أرصدة إيرادات أو مصروفات لإقفالها في هذه السنة.');
         $entryId = create_journal_entry($db, $post_year . '-12-31', 'إقفال السنة المالية ' . $post_year, $items, 'year_close', $post_year, (int)$user_id);
         $lockInsert = $db->prepare('INSERT INTO accounting_period_closures (fiscal_year, close_date, closed_by, journal_entry_id) VALUES (?, ?, ?, ?)');
@@ -192,6 +175,8 @@ try {
 $already_closed = (bool)$closed_info;
 $customers_with_balance = array_slice($year_data['balances'], 0, 20);
 
+$close_preview = null;
+if (!$already_closed) { try { $close_preview = yc_preview($db, $selected_year); } catch (Throwable $e) { error_log('year_close preview: '.$e->getMessage()); } }
 include '../../includes/header.php';
 ?>
 
@@ -301,6 +286,37 @@ include '../../includes/header.php';
                 يتم عرض أعلى <?php echo count($customers_with_balance); ?> عميل فقط من أصل <?php echo $year_data['carry_customers']; ?>.
             </div>
         <?php endif; ?>
+    </div>
+    <?php endif; ?>
+
+    <?php if ($close_preview): ?>
+    <div class="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden mb-6">
+        <div class="bg-gray-50 px-5 py-3 border-b border-gray-200 font-bold text-gray-800">
+            معاينة قيد الإقفال قبل التأكيد — تاريخ القيد: <?php echo $close_preview['entry_date']; ?>
+            | صافي الربح المرحّل: <?php echo yaman_format_amount($close_preview['net_profit'], 2); ?> <?php echo $currency_symbol; ?>
+            <?php if (!$close_preview['retained']): ?><span class="text-red-600">| تنبيه: حساب الأرباح المرحلة غير محدد في الإعدادات</span><?php endif; ?>
+        </div>
+        <div class="overflow-x-auto"><table class="min-w-full text-sm">
+            <thead class="bg-gray-50"><tr>
+                <th class="px-4 py-2 text-right">الكود</th><th class="px-4 py-2 text-right">الحساب</th>
+                <th class="px-4 py-2 text-right">مدين</th><th class="px-4 py-2 text-right">دائن</th>
+            </tr></thead><tbody>
+            <?php foreach ($close_preview['lines'] as $ln): ?>
+            <tr class="border-t <?php echo $ln['is_retained'] ? 'bg-purple-50 font-bold' : ''; ?>">
+                <td class="px-4 py-2" dir="ltr"><?php echo htmlspecialchars((string)$ln['code']); ?></td>
+                <td class="px-4 py-2"><?php echo htmlspecialchars($ln['name']); ?><?php echo $ln['is_retained'] ? ' (الأرباح المرحلة)' : ''; ?></td>
+                <td class="px-4 py-2"><?php echo $ln['debit'] ? yaman_format_amount($ln['debit'],2) : '—'; ?></td>
+                <td class="px-4 py-2"><?php echo $ln['credit'] ? yaman_format_amount($ln['credit'],2) : '—'; ?></td>
+            </tr>
+            <?php endforeach; if (!$close_preview['lines']): ?>
+            <tr><td colspan="4" class="px-4 py-6 text-center text-gray-500">لا توجد أرصدة إيرادات أو مصروفات لإقفالها.</td></tr>
+            <?php endif; ?>
+            </tbody><tfoot class="bg-gray-50 font-bold"><tr>
+                <td colspan="2" class="px-4 py-2">الإجمالي</td>
+                <td class="px-4 py-2"><?php echo yaman_format_amount($close_preview['total_debit'],2); ?></td>
+                <td class="px-4 py-2"><?php echo yaman_format_amount($close_preview['total_credit'],2); ?></td>
+            </tr></tfoot>
+        </table></div>
     </div>
     <?php endif; ?>
 
