@@ -25,7 +25,11 @@ no_manual_assert(!str_contains($form, 'sheinRequestedLineCount'), 'Requested lin
 no_manual_assert(!str_contains($create, "\$_POST['manual_extra_rows']"), 'Create must ignore manual_extra_rows in the POST.');
 no_manual_assert(!str_contains($create, 'yaman_shein_append_manual_rows'), 'Create must not append submitted rows past the fetched basket.');
 no_manual_assert(!str_contains($create, 'is_generic_manual'), 'Create must not create generic manual lines.');
-no_manual_assert(str_contains($create, "if (\$mSku === '') continue;"), 'Create must drop posted cards without an SKU (manual lines).');
+// Hotfix: flat orders still create order_items rows (one per piece, typed
+// SKU carried, empty-SKU rows exist for hand sorting).
+no_manual_assert(!str_contains($create, "if (\$mSku === '') continue;"), 'Create must keep flat cards without an SKU as sortable rows.');
+no_manual_assert(str_contains($create, "'quantity' => \$flatItemCount"), 'Flat order with no cards must synthesize per-piece rows.');
+no_manual_assert(str_contains($create, "\$submittedCartItems['sku']"), 'Flat rows must carry the typed SKU.');
 no_manual_assert(str_contains($create, 'yaman_resolve_manual_order_total_yer'), 'F4 typed total must still resolve on the header.');
 no_manual_assert(!str_contains($create, 'manualExtraRows') && !str_contains($create, 'manualPieceRowsContainer'), 'Create UI must not render manual piece rows.');
 

@@ -150,7 +150,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     $automatic_discount_percentage = floatval($_POST['automatic_discount_percentage'] ?? 0);
     // END: New field
 
-    // Flat orders store quantity and amount on the order header, without a synthetic product row.
+    // Flat orders: pieces + total on the header, plus one order_items row per piece.
     $flatItemCount = max(1, (int)($submittedCartItems['item_count'] ?? 1));
     $flatOrderTotal = $submittedCartItems['total'] ?? '0';
     $maxOrderTotal = 99999999.99;
@@ -168,11 +168,12 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 $mSku = trim((string)($sRow['sku'] ?? $sRow['goods_sn'] ?? ''));
                 $mSar = is_numeric($sRow['unit_price_sar'] ?? null) ? round(max(0.0, (float)$sRow['unit_price_sar']), 4) : 0.0;
                 $mQty = max(1, (int)($sRow['quantity'] ?? 1));
-                // Product lines only come from SHEIN (cart fetch or an entered
-                // SKU). A posted card without an SKU is a manual line: ignore
-                // it; the typed total/pieces still save on the order header.
-                if ($mSku === '') continue;
-                if ($mName === '') $mName = 'SHEIN SKU ' . $mSku;
+                // Flat-order product cards save as normal order_items rows,
+                // one per piece, carrying the typed SKU (empty SKU rows
+                // still exist and sort by hand). Only the add-product
+                // button/handler stays removed.
+                if ($mName === '' && $mSku === '' && $mSar <= 0) $mName = 'منتج يدوي';
+                if ($mName === '') $mName = $mSku !== '' ? ('SHEIN SKU ' . $mSku) : 'منتج يدوي';
                 $mYerUnit = round($mSar * $skuCardRate, 2);
                 $skuCardPieces += $mQty;
                 $skuCardTotalYer = round($skuCardTotalYer + ($mYerUnit * $mQty), 2);
@@ -210,6 +211,24 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         if (!$skuCardRows && (!is_numeric($submittedCartItems['item_count'] ?? null) || (int)$submittedCartItems['item_count'] < 1 || (int)$submittedCartItems['item_count'] > $maxOrderQuantity || (float)$submittedCartItems['item_count'] !== (float)(int)$submittedCartItems['item_count'])) {
             $errors[] = 'تعذر حفظ الطلب بسبب تجاوز الحد المسموح لإجمالي الطلب أو عدد القطع.';
             $flatItemCount = 1;
+        }
+        if (!$skuCardRows) {
+            // Flat order with no product cards: one row per piece so the
+            // order shows in sorting and can be sorted by hand. Typed SKU
+            // (items[0][sku]) is carried on every row; empty stays empty.
+            $flatSku = trim((string)($submittedCartItems['sku'] ?? ''));
+            $flatName = trim((string)($submittedCartItems['notes'] ?? '')) ?: 'منتج يدوي';
+            $flatUnitYer = $flatItemCount > 0 ? round((float)$flatOrderTotal / $flatItemCount, 4) : 0.0;
+            $shein_items = [[
+                'upload_index' => 0,
+                'sku' => $flatSku,
+                'goods_sn' => $flatSku,
+                'name' => $flatName,
+                'quantity' => $flatItemCount,
+                'price' => $flatUnitYer,
+                'price_sar' => ($flatUnitYer > 0 && $default_exchange_rate > 0) ? round($flatUnitYer / $default_exchange_rate, 4) : null,
+                'link' => trim((string)($submittedCartItems['product_link'] ?? '')),
+            ]];
         }
         $notes = trim((string)($submittedCartItems['notes'] ?? $notes));
         $order_link = trim((string)($submittedCartItems['product_link'] ?? $order_link));
@@ -694,7 +713,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                         $lineName = trim((string)($shein_item['name'] ?? ''));
                         $lineQuantity = max(1, (int)($shein_item['quantity'] ?? 1));
                         $lineUnitYer = max(0, (float)($shein_item['price'] ?? 0));
-                        if ($lineName === '' || $lineUnitYer <= 0) continue;
+                        if ($lineName === '') $lineName = 'منتج يدوي';
                         $lineImage = yaman_upload_entry_at($uploadBucket, $uploadIndex);
                         $lineImagePath = $lineImage ? yaman_store_order_upload($lineImage, (int)$order_id, (int)$_SESSION['user_id'], $db, 0, true) : null;
                         if ($lineImagePath !== null) $uploadedFilesToCleanup[] = yaman_order_upload_absolute_path($lineImagePath);
