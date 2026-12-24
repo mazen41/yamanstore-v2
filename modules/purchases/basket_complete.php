@@ -89,13 +89,17 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
         $delivery_codes_status = trim($_POST['delivery_codes_status'] ?? null);
         $payment_source_type = !empty($_POST['payment_source_type']) ? $_POST['payment_source_type'] : null;
         $payment_source_id = null;
-        if ($payment_source_type !== null && !in_array($payment_source_type, ['bank_account', 'purchase_card'], true)) {
+        if ($payment_source_type !== null && !in_array($payment_source_type, ['bank_account', 'purchase_card', 'cash_box'], true)) {
             throw new Exception('مصدر دفع سلة الشراء غير صالح.');
         }
         if ($payment_source_type === 'bank_account') {
             $payment_source_id = !empty($_POST['payment_source_id_bank']) ? intval($_POST['payment_source_id_bank']) : null;
         } elseif ($payment_source_type === 'purchase_card') {
             $payment_source_id = !empty($_POST['payment_source_id_purchase']) ? intval($_POST['payment_source_id_purchase']) : null;
+        } elseif ($payment_source_type === 'cash_box') {
+            // Cash box = chart account 1000 from accounting settings.
+            $payment_source_id = (int)(get_accounting_setting($db, 'default_cash_account_id') ?: 0) ?: null;
+            if (!$payment_source_id) throw new Exception('حساب الصندوق 1000 غير مربوط في إعدادات المحاسبة.');
         }
         if ($payment_source_type !== null && !$payment_source_id) throw new Exception('اختر مصدر دفع صالحاً لسلة الشراء.');
 
@@ -274,6 +278,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
                 $credit_account_id = resolveBankChartAccountId($db, (int)$payment_source_id);
                 if (get_account_type($db, $credit_account_id) !== 'asset') throw new Exception('الحساب البنكي غير مربوط بحساب أصل.');
                 $bank_ledger_balance_before = getChartAccountBalance($db, $credit_account_id, 'asset');
+            } elseif ($payment_source_type === 'cash_box' && $payment_source_id) {
+                $credit_account_id = (int)$payment_source_id;
+                if (get_account_type($db, $credit_account_id) !== 'asset') throw new Exception('حساب الصندوق غير مربوط بحساب أصل.');
+                $cash_ledger_balance = getChartAccountBalance($db, $credit_account_id, 'asset');
+                if ($cash_ledger_balance + 0.009 < $amount_to_deduct) {
+                    throw new Exception('رصيد الصندوق غير كافٍ. الرصيد الحالي: ' . number_format($cash_ledger_balance, 2) . ' ر.ي');
+                }
             } elseif ($payment_source_type === 'purchase_card' && $payment_source_id) {
                 $credit_account_id = $purchase_card_asset_id;
                 if ($amount_to_deduct > 0) {
@@ -373,6 +384,16 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
                         $description,
                         $_SESSION['user_id']
                     ]);
+                } elseif ($payment_source_type == 'cash_box') {
+                    $cash_box_stmt = $db->prepare("SELECT id, current_balance FROM bank_accounts WHERE bank_name = 'الصندوق' AND is_active = 1 ORDER BY id LIMIT 1 FOR UPDATE");
+                    $cash_box_stmt->execute();
+                    $cash_box_row = $cash_box_stmt->fetch(PDO::FETCH_ASSOC);
+                    if ($cash_box_row) {
+                        $db->prepare("UPDATE bank_accounts SET current_balance = ? WHERE id = ?")
+                            ->execute([round((float)$cash_box_row['current_balance'] - $amount_to_deduct, 2), (int)$cash_box_row['id']]);
+                    }
+                    $db->prepare("INSERT INTO cash_transactions (amount, type, description, created_by) VALUES (?, 'out', ?, ?)")
+                        ->execute([$amount_to_deduct, 'شراء سلة ' . $basket_code, $_SESSION['user_id']]);
                 } elseif ($payment_source_type == 'bank_account') {
                     $bank_stmt = $db->prepare("SELECT current_balance, currency FROM bank_accounts WHERE id = ? FOR UPDATE");
                     $bank_stmt->execute([$payment_source_id]);
@@ -933,6 +954,7 @@ include '../../includes/header.php';
                                         <option value="" <?php echo $oldPayType === '' ? 'selected' : ''; ?>>-- بدون تحديد --</option>
                                         <option value="bank_account" <?php echo $oldPayType === 'bank_account' ? 'selected' : ''; ?>>حساب بنكي</option>
                                         <option value="purchase_card" <?php echo $oldPayType === 'purchase_card' ? 'selected' : ''; ?>>بطاقة شراء</option>
+                                        <option value="cash_box" <?php echo $oldPayType === 'cash_box' ? 'selected' : ''; ?>>الصندوق (نقدي)</option>
                                     </select>
                                 </div>
                                 <div id="paymentSourceDetails" style="display: <?php echo $oldPayType !== '' ? 'block' : 'none'; ?>;">
@@ -972,6 +994,9 @@ include '../../includes/header.php';
                                         </select>
                                     </div>
 
+                                    <div class="form-group" id="cashBoxSelector" style="display: <?php echo $oldPayType === 'cash_box' ? 'block' : 'none'; ?>;">
+                                        <div class="form-label">الدفع من الصندوق (حساب 1000)</div>
+                                    </div>
                                     <div id="sourceBalanceContainer"
                                         style="display: none; margin-top: 1rem; padding: 0.75rem; background: var(--primary-light); border-radius: var(--radius); border: 1px solid var(--primary-border);">
                                         <span style="font-weight:700; font-size:1rem; color:var(--primary-dark);"

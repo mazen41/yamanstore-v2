@@ -262,11 +262,13 @@ function handlePaymentSourceChange() {
     const detailsContainer = document.getElementById('paymentSourceDetails');
     const bankSelector = document.getElementById('bankAccountSelector');
     const cardSelector = document.getElementById('purchaseCardSelector'); // Changed from loyaltyCardSelector
+    const cashSelector = document.getElementById('cashBoxSelector');
     const balanceDisplay = document.getElementById('sourceBalanceDisplay');
     
     detailsContainer.style.display = 'none';
     bankSelector.style.display = 'none';
     cardSelector.style.display = 'none';
+    if (cashSelector) cashSelector.style.display = 'none';
     balanceDisplay.textContent = '';
     
     document.getElementById('bankAccountSelect').value = '';
@@ -278,6 +280,9 @@ function handlePaymentSourceChange() {
     } else if (selectedType === 'purchase_card') { // Changed from loyalty_card
         detailsContainer.style.display = 'block';
         cardSelector.style.display = 'block';
+    } else if (selectedType === 'cash_box') {
+        detailsContainer.style.display = 'block';
+        if (cashSelector) cashSelector.style.display = 'block';
     }
 }
 
