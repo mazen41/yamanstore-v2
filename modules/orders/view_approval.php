@@ -93,6 +93,19 @@ try {
 }
 
 
+// Summary figures rendered server-side so the approver never sees 0.00
+// while updateTotals() (async discount fetch) is still in flight; the JS
+// recomputes the same values on load and on every edit.
+$summarySubtotal = max(0.0, array_sum(array_map(static fn($it) => (float)($it['total'] ?? 0), $items)));
+$summaryShipping = (float)($approval['shipping_cost'] ?? 0);
+$summaryPaid = (float)($approval['paid_amount'] ?? 0);
+$summaryCoupon = (float)($approval['coupon_discount_amount'] ?? 0);
+$summaryAutoDiscount = $summaryCoupon > 0 ? 0.0 : (float)($approval['automatic_discount_amount'] ?? 0);
+$summaryDiscount = $summaryAutoDiscount + $summaryCoupon;
+$summaryTaxable = max(0.0, $summarySubtotal - $summaryDiscount + $summaryShipping);
+$summaryTax = round($summaryTaxable * $configured_tax_rate) / 100;
+$summaryFinal = $summaryTaxable + $summaryTax - $summaryPaid;
+
 $page_title = "مراجعة وتعديل الطلب #{$approval['id']}";
 include '../../includes/header.php';
 ?>
@@ -333,7 +346,7 @@ include '../../includes/header.php';
                         <div class="space-y-4">
                              <div><label>تاريخ التسليم المتوقع</label><input type="date" name="expected_delivery_date" value="<?php echo htmlspecialchars($approval['expected_delivery_date']); ?>" class="modern-input"></div>
                             <div><label>الشحن</label><input type="number" name="shipping_cost" id="shipping_cost_admin" value="<?php echo $approval['shipping_cost']; ?>" class="modern-input" oninput="updateTotals()"></div>
-                            <div><label>ضريبة القيمة المضافة (<?php echo number_format($configured_tax_rate, 2); ?>%)</label><div class="modern-input bg-gray-50" id="taxAmountDisplay">0.00</div></div>
+                            <div><label>ضريبة القيمة المضافة (<?php echo number_format($configured_tax_rate, 2); ?>%)</label><div class="modern-input bg-gray-50" id="taxAmountDisplay"><?php echo number_format($summaryTax, 2, '.', ''); ?></div></div>
                             <div class="grid grid-cols-2 gap-3">
                                 <div><label>خصم تلقائي (%)</label>
                                 <input type="number" name="automatic_discount_percentage" id="automatic_discount_percentage" value="<?php echo $approval['automatic_discount_percentage']; ?>" class="modern-input non-editable-field" readonly></div>
@@ -389,13 +402,13 @@ include '../../includes/header.php';
 
                             <hr class="my-6">
                             <div class="space-y-2 text-sm">
-                                <div class="flex justify-between"><span>المجموع الفرعي:</span><span id="subtotalDisplay">0.00</span></div>
-                                <div class="flex justify-between text-red-500"><span>إجمالي الخصم:</span><span>-<span id="totalDiscountDisplay">0.00</span></span></div>
-                                <div class="flex justify-between"><span>الشحن:</span><span>+<span id="shippingDisplay">0.00</span></span></div>
-                                <div class="flex justify-between"><span>المبلغ المدفوع:</span><span id="paidAmountDisplay" class="font-bold text-green-600">0.00</span></div>
+                                <div class="flex justify-between"><span>المجموع الفرعي:</span><span id="subtotalDisplay"><?php echo number_format($summarySubtotal, 2, '.', ''); ?></span></div>
+                                <div class="flex justify-between text-red-500"><span>إجمالي الخصم:</span><span>-<span id="totalDiscountDisplay"><?php echo number_format($summaryDiscount, 2, '.', ''); ?></span></span></div>
+                                <div class="flex justify-between"><span>الشحن:</span><span>+<span id="shippingDisplay"><?php echo number_format($summaryShipping, 2, '.', ''); ?></span></span></div>
+                                <div class="flex justify-between"><span>المبلغ المدفوع:</span><span id="paidAmountDisplay" class="font-bold text-green-600"><?php echo number_format($summaryPaid, 2, '.', ''); ?></span></div>
                                 <div class="flex justify-between bg-gray-800 text-white p-4 rounded-xl mt-4" style="background: linear-gradient(135deg, var(--dark-gold) 0%, var(--primary-gold) 100%);">
                                     <span class="font-bold text-lg">الصافي النهائي:</span>
-                                    <span class="font-mono text-2xl font-bold" id="finalTotalDisplay">0.00</span>
+                                    <span class="font-mono text-2xl font-bold" id="finalTotalDisplay"><?php echo number_format($summaryFinal, 2, '.', ''); ?></span>
                                 </div>
                             </div>
                             <!-- Paid amount moved here, before approve/reject buttons -->
