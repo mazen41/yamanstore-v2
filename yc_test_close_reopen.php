@@ -66,9 +66,10 @@ try {
         echo "\nAfter close:\n"; yc_state($db, $year);
     } elseif ($action === 'reopen' && $confirm) {
         $db->beginTransaction();
-        $last = $db->query('SELECT id,fiscal_year FROM accounting_period_closures ORDER BY fiscal_year DESC,id DESC LIMIT 1 FOR UPDATE')->fetch(PDO::FETCH_ASSOC);
+        $last = $db->query('SELECT id,fiscal_year,journal_entry_id FROM accounting_period_closures ORDER BY fiscal_year DESC,id DESC LIMIT 1 FOR UPDATE')->fetch(PDO::FETCH_ASSOC);
         if (!$last) throw new RuntimeException('Nothing closed.');
-        $revId = reverse_latest_journal_entry_by_source($db, 'year_close', (int)$last['fiscal_year'], date('Y-m-d'),
+        $cd = $db->prepare('SELECT entry_date FROM journal_entries WHERE id=?'); $cd->execute([(int)$last['journal_entry_id']]);
+        $revId = reverse_latest_journal_entry_by_source($db, 'year_close', (int)$last['fiscal_year'], $cd->fetchColumn() ?: ((int)$last['fiscal_year'] . '-12-31'),
             'عكس قيد إقفال السنة المالية ' . $last['fiscal_year'] . ' (إعادة فتح للاختبار)', 1);
         $db->prepare('DELETE FROM accounting_period_closures WHERE id=?')->execute([(int)$last['id']]);
         $db->prepare('UPDATE fiscal_years SET is_closed=0,closed_by=NULL,closed_at=NULL WHERE year=?')->execute([(int)$last['fiscal_year']]);
