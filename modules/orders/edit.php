@@ -139,62 +139,6 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order) && yaman_order_status
     $manual_total_after_discount = $manual_override ? floatval($_POST['manual_total_after_discount'] ?? 0) : 0;
     $manual_final_total      = $manual_override ? floatval($_POST['manual_final_total'] ?? 0) : 0;
 
-    $editImportToken = trim((string)($_POST['shein_cart_import_token'] ?? ''));
-    $editImportEntry = $editImportToken !== '' ? yaman_shein_get_import($editImportToken, 'admin', (int)$_SESSION['user_id']) : null;
-    $editImport = is_array($editImportEntry['cart'] ?? null) ? $editImportEntry['cart'] : null;
-    if ($editImportToken !== '' && !$editImport) {
-        $error_message = 'بيانات استيراد سلة SHEIN انتهت؛ أعد جلب السلة قبل الحفظ.';
-    } elseif ($editImport) {
-        try {
-            $order['shein_exchange_rate_sar_yer'] = (float)($editImport['exchange_rate_sar_yer'] ?? 0);
-            $submittedSheinRows = is_array($_POST['shein_items'] ?? null) ? $_POST['shein_items'] : [];
-            // Only fetched cart lines can be added. Submitted rows past the
-            // saved basket (former manual rows) are ignored, never appended,
-            // and the line count is never padded with placeholder lines.
-            $editTotals = yaman_shein_recalculate_items(
-                is_array($editImport['items'] ?? null) ? $editImport['items'] : [],
-                (float)$editImport['exchange_rate_sar_yer'],
-                $submittedSheinRows
-            );
-            $validImportRows = yaman_shein_filter_valid_order_items($editTotals['items']);
-            if ($validImportRows['errors']) throw new InvalidArgumentException(implode(' ', $validImportRows['errors']));
-
-            $seenImportKeys = [];
-            foreach (array_merge($original_items, is_array($posted_items) ? $posted_items : []) as $existing) {
-                $existingSku = strtolower(trim((string)($existing['shein_sku'] ?? $existing['sku'] ?? '')));
-                $existingLink = trim((string)($existing['product_link'] ?? $existing['link'] ?? ''));
-                $existingColor = strtolower(trim((string)($existing['shein_color'] ?? $existing['color'] ?? '')));
-                $existingSize = strtolower(trim((string)($existing['shein_size'] ?? $existing['size'] ?? '')));
-                if ($existingSku !== '' || $existingLink !== '') $seenImportKeys[implode('|', [$existingSku, $existingLink, $existingColor, $existingSize])] = true;
-            }
-            foreach ($validImportRows['items'] as $product) {
-                $sku = trim((string)($product['goods_sn'] ?? ''));
-                $link = trim((string)($product['product_url'] ?? ''));
-                $color = trim((string)($product['color'] ?? ''));
-                $size = trim((string)($product['size'] ?? ''));
-                $key = implode('|', [strtolower($sku), $link, strtolower($color), strtolower($size)]);
-                if (($sku !== '' || $link !== '') && isset($seenImportKeys[$key])) continue;
-                $seenImportKeys[$key] = true;
-                $quantity = max(1, (int)($product['quantity'] ?? 1));
-                $posted_items[] = [
-                    'id' => 0, 'name' => mb_substr((string)($product['title'] ?? $product['name'] ?? ''), 0, 255, 'UTF-8'), 'quantity' => $quantity,
-                    'unit_price_sar' => number_format((float)($product['unit_price_sar'] ?? 0), 2, '.', ''),
-                    'price_edited' => '1', 'total' => number_format((float)($product['line_total_yer'] ?? 0), 2, '.', ''),
-                    'sku' => $sku, 'status' => 'available', 'notes' => '', 'link' => $link,
-                    '_unit_price_sar' => (float)($product['unit_price_sar'] ?? 0),
-                    '_unit_price_yer' => (float)($product['unit_price_yer'] ?? 0),
-                    '_shein_imported_unit_price_sar' => (float)($product['imported_unit_price_sar'] ?? $product['unit_price_sar'] ?? 0),
-                    '_shein_original_unit_price_sar' => (float)($product['original_unit_price_sar'] ?? $product['unit_price_sar'] ?? 0),
-                    '_shein_image_url' => (string)($product['image_url'] ?? ''), '_shein_color' => $color, '_shein_size' => $size,
-                    '_shein_details' => (string)($product['attributes'] ?? ''), '_shein_store_name' => (string)($product['seller_name'] ?? ''),
-                    '_shein_short_note' => (string)($product['short_note'] ?? ''), '_shein_imported' => true,
-                ];
-            }
-        } catch (Throwable $importError) {
-            $error_message = 'تعذر التحقق من سلة SHEIN: ' . $importError->getMessage();
-        }
-    }
-
     $line_errors = [];
     // Posted lines are filtered the same for flat orders: manual lines
     // raised via عدد القطع must survive even with no stored lines.
@@ -213,11 +157,10 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order) && yaman_order_status
         $hasPrice = (is_numeric($priceValue) && is_finite((float)$priceValue) && (float)$priceValue > 0)
             || (is_numeric($item['total'] ?? null) && is_finite((float)$item['total']) && (float)$item['total'] > 0);
         if ($id === 0 && $name === '' && $sku === '' && !$hasPrice && !$isManualLine) return false;
-        // New lines come from a fetched SHEIN cart (_shein_imported) or from
-        // raising عدد القطع (manual_line). Existing lines keep saving by
-        // id; any other new line is rejected.
-        if (empty($item['_shein_imported']) && !$isManualLine && !isset($originalItemIds[$id])) {
-            $line_errors[] = 'لا يمكن إضافة سطر منتج يدوي جديد إلا برفع عدد القطع؛ السطور الجديدة تأتي من سلة SHEIN أو من رفع عدد القطع.';
+        // New lines come only from raising عدد القطع (manual_line).
+        // Existing lines keep saving by id; any other new line is rejected.
+        if (!$isManualLine && !isset($originalItemIds[$id])) {
+            $line_errors[] = 'لا يمكن إضافة سطر منتج يدوي جديد إلا برفع عدد القطع.';
             return false;
         }
         $isGenericManual = ($name === 'قطع يدوية' && $sku === '') || $isManualLine;
@@ -255,7 +198,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order) && yaman_order_status
     }
     $postedTotalPieces = null;
     if ($error_message === '' && isset($_POST['edit_total_pieces']) && $_POST['edit_total_pieces'] !== ''
-        && ($original_items || $editImport || ($order['flat_item_count'] ?? null) !== null)) {
+        && ($original_items || ($order['flat_item_count'] ?? null) !== null)) {
         $postedTotalPieces = max(0, min(10000, (int)$_POST['edit_total_pieces']));
         $fetchedPiecesCount = 0;
         $currentPiecesCount = 0;
@@ -268,7 +211,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order) && yaman_order_status
         }
         // Legacy flat order with no stored lines: the stored flat count is
         // the baseline and posted manual lines are the excess over it.
-        $flatBaselinePieces = (!$original_items && !$editImport && ($order['flat_item_count'] ?? null) !== null)
+        $flatBaselinePieces = (!$original_items && ($order['flat_item_count'] ?? null) !== null)
             ? max(0, (int)$order['flat_item_count']) : 0;
         $effectivePiecesCount = $currentPiecesCount + $flatBaselinePieces;
         if ($postedTotalPieces < $fetchedPiecesCount) {
@@ -393,8 +336,6 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order) && yaman_order_status
                 $flatCount = max(1, (int)($postedTotalPieces ?? $_POST['flat_item_count'] ?? $order['flat_item_count'] ?? 1));
                 $order['flat_item_count'] = $flatCount;
                 $subtotal_amount = $manual_override ? $manual_subtotal : (float)$order['subtotal_amount'];
-            } elseif ($editImport) {
-                $order['flat_item_count'] = null;
             } elseif (($order['flat_item_count'] ?? null) !== null && $postedTotalPieces !== null) {
                 // Keep the flat count in step with pieces-raised manual lines.
                 $order['flat_item_count'] = max(1, $postedTotalPieces);
@@ -551,7 +492,6 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order) && yaman_order_status
                     total_amount = ?, tax_amount = ?, final_amount = ?, shipping_cost = ?,
                     additional_discount = ?, notes = ?, status = ?,
                     order_link = ?, additional_link = ?,
-                    shein_exchange_rate_sar_yer = COALESCE(?, shein_exchange_rate_sar_yer),
                     flat_item_count = ?, updated_at = NOW()
                 WHERE id = ?
             ");
@@ -570,7 +510,6 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order) && yaman_order_status
                 $order_status,
                 empty($order_link) ? null : $order_link,
                 empty($additional_link) ? null : $additional_link,
-                $editImport ? (float)$editImport['exchange_rate_sar_yer'] : null,
                 array_key_exists('flat_item_count', $order) ? $order['flat_item_count'] : null,
                 $order_id,
             ]);
@@ -929,8 +868,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $error_message !== '' && is_array($
 $is_coupon_discount = !empty($order['coupon_id']) || !empty($order['coupon_code']) || floatval($order['coupon_discount_amount'] ?? 0) > 0;
 
 $val_subtotal          = floatval($order['subtotal_amount'] ?? 0);
-$editSheinLineSum = array_sum(array_map(static fn($item) => (float)($item['total_price'] ?? 0), $original_items));
-$editSheinAdjustment = round($val_subtotal - $editSheinLineSum, 2);
 
 // Existing lines render as stored, manual ones included, so every row
 // keeps its id and quantity on save (no split rows with a lost id).
@@ -1012,20 +949,6 @@ include '../../includes/header.php';
             <?php echo yaman_csrf_field(); ?>
             <input type="hidden" name="order_updated_at" value="<?php echo htmlspecialchars((string)($order['updated_at'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>">
             <?php if (($order['flat_item_count'] ?? null) !== null): ?><div class="mb-5 rounded-xl border border-gray-200 bg-white p-5"><h3 class="mb-3 text-lg font-bold">بيانات الطلب</h3><label class="block text-sm font-semibold">عدد القطع<input type="number" name="flat_item_count" id="flat_item_count_input" value="<?php echo (int)$order['flat_item_count']; ?>" min="1" step="1" class="form-input mt-1"></label><div class="mt-2 text-sm text-gray-600">الإجمالي الحالي: <?php echo number_format((float)$order['subtotal_amount'], 2, '.', ','); ?> ريال — لتعديله فعّل «التعديل اليدوي» وعدّل حقل «المجموع الفرعي» في الملخص المالي.</div></div><?php endif; ?>
-            <?php $sheinImportEndpoint = 'ajax/fetch_shein_cart.php'; $sheinOrderLinkSelector = '#order_link'; $sheinExistingLinesCounter = true; include '../../includes/shein_cart_import_form.php'; ?>
-            <?php if ($isSheinImportedOrder && (float)($order['shein_exchange_rate_sar_yer'] ?? 0) > 0): ?>
-                <div class="mb-5 rounded-lg border border-purple-200 bg-purple-50 p-3 text-sm text-purple-900">
-                    سعر الصرف المحفوظ لهذا الطلب: 1 SAR = <strong><?php echo number_format((float)$order['shein_exchange_rate_sar_yer'], 2, '.', ','); ?> YER</strong>
-                </div>
-            <?php endif; ?>
-            <?php if ($isSheinImportedOrder && $order['shein_app_checkout_total_sar'] !== null): ?>
-                <div class="mb-5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
-                    <strong>SHEIN account discount / adjustment:</strong>
-                    <?php echo number_format((float)$order['shein_account_discount_sar'], 2, '.', ','); ?> SAR ·
-                    <?php echo number_format((float)$order['shein_account_discount_yer'], 2, '.', ','); ?> YER
-                    <span class="block mt-1">SHEIN app checkout total: <?php echo number_format((float)$order['shein_app_checkout_total_sar'], 2, '.', ','); ?> SAR<?php if (($order['shein_app_checkout_total_yer'] ?? null) !== null): ?> · <?php echo number_format((float)$order['shein_app_checkout_total_yer'], 2, '.', ','); ?> YER<?php endif; ?></span>
-                </div>
-            <?php endif; ?>
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
 
                 <!-- Right Column: Products & Damaged -->
@@ -1265,7 +1188,6 @@ include '../../includes/header.php';
                                         <input type="number" id="subtotal_input" readonly class="form-input bg-gray-50 text-gray-700 summary-field" value="<?php echo number_format($val_subtotal, 2, '.', ''); ?>">
                                     </div>
                                 </div>
-                                <?php if ($isSheinImportedOrder): ?><div class="money-input-group"><label><span>تعديل SHEIN:</span></label><div class="input-wrapper"><span class="currency">ريال</span><input type="number" id="shein_adjustment_preview" readonly class="form-input bg-purple-50 text-purple-700 summary-field" value="<?php echo number_format($editSheinAdjustment, 2, '.', ''); ?>"></div></div><?php endif; ?>
 
                                 <div class="money-input-group">
                                     <label><span class="text-red-600">خصم التوالف:</span></label>
@@ -1390,11 +1312,8 @@ include '../../includes/header.php';
     </div>
 </div>
 
-<script src="../../assets/js/shein_cart_import.js"></script>
 <script>
 let itemIndex        = <?php echo count($display_items); ?>;
-let editImportedQuantity = 0;
-let editImportedSkuPieces = 0;
 let modificationIndex = <?php echo count($original_damaged_items); ?>;
 let manualOverrideActive = false;
 let savedSummaryValues = null;
@@ -1686,16 +1605,6 @@ document.addEventListener('DOMContentLoaded', () => {
             editPiecesInput.dispatchEvent(new Event('input', { bubbles: true }));
         });
     }
-    document.addEventListener('yaman:shein-cart-change', event => {
-        const piecesEl = document.getElementById('edit_total_pieces_input');
-        if (piecesEl) delete piecesEl.dataset.userEdited;
-        editImportedQuantity = event.detail ? (Number(event.detail.item_count) || 0) : 0;
-        editImportedSkuPieces = event.detail
-            ? (event.detail.items || []).filter(item => !item._removed && String(item.goods_sn || '').trim() !== '')
-                .reduce((sum, item) => sum + Math.max(1, parseInt(item.quantity, 10) || 1), 0)
-            : 0;
-        updateAllTotals();
-    });
     document.getElementById('additional_discount_input').addEventListener('input', () => { if (!manualOverrideActive) updateAllTotals(); else reconcileManualTotals('additional_discount_input'); });
     document.getElementById('additional_discount_input').addEventListener('change',() => { if (!manualOverrideActive) updateAllTotals(); else reconcileManualTotals('additional_discount_input'); });
 
@@ -1842,7 +1751,6 @@ const DB_SUBTOTAL           = <?php echo number_format($val_subtotal, 2, '.', ''
 const PAID_AMOUNT           = <?php echo number_format((float)($order['paid_amount'] ?? 0), 2, '.', ''); ?>;
 const ORIGINAL_ITEM_TOTALS  = <?php echo json_encode(array_map(static fn($item) => ['id' => (int)$item['id'], 'total' => (float)($item['total_price'] ?? 0)], $original_items), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT); ?>;
 const EDIT_IS_SHEIN         = <?php echo $isSheinImportedOrder ? 'true' : 'false'; ?>;
-const EDIT_SHEIN_APP_TOTAL_YER = <?php echo ($order['shein_app_checkout_total_yer'] ?? null) !== null ? json_encode((float)$order['shein_app_checkout_total_yer']) : 'null'; ?>;
 const DB_PRIMARY_DISCOUNT   = <?php echo number_format($val_primary_discount, 2, '.', ''); ?>;
 const DISCOUNT_IS_COUPON    = <?php echo $is_coupon_discount ? 'true' : 'false'; ?>;
 const DISCOUNT_TYPE         = '<?php echo htmlspecialchars($is_coupon_discount ? (!empty($order['coupon_discount_type']) ? $order['coupon_discount_type'] : 'fixed') : 'automatic'); ?>';
@@ -1853,8 +1761,8 @@ const DISCOUNT_MAX          = <?php echo floatval($order['coupon_max_discount_am
 // match the live lines (existing table + fetched cart); removing a line
 // auto-adjusts it in updateAllTotals instead of trapping on a stale minimum.
 function editLiveLineCounts() {
-    let skuPieces = editImportedSkuPieces;
-    let totalPieces = editImportedQuantity;
+    let skuPieces = 0;
+    let totalPieces = 0;
     document.querySelectorAll('#items-container .item-row').forEach(row => {
         const qty = Math.max(1, parseInt(row.querySelector('.item-quantity')?.value, 10) || 1);
         const hasSku = Array.from(row.querySelectorAll('input[name$="[sku]"], input[name$="[shein_sku]"]'))
@@ -2013,20 +1921,6 @@ function updateAllTotals() {
     updateItemsBadge();
     document.dispatchEvent(new CustomEvent('yaman:existing-lines-change'));
     validateEditPieces();
-    const lineSum = Array.from(document.querySelectorAll('#items-container .item-row .item-total'))
-        .reduce((sum, input) => sum + (parseFloat(input.value) || 0), 0);
-    const sheinAdjustment = document.getElementById('shein_adjustment_preview');
-    if (sheinAdjustment) {
-        sheinAdjustment.value = (subtotal - lineSum).toFixed(2);
-    }
-    const diffWarning = document.getElementById('sheinPriceDifferenceWarning');
-    if (diffWarning && EDIT_IS_SHEIN) {
-        const hasAppDiff = EDIT_SHEIN_APP_TOTAL_YER !== null
-            ? Math.abs(lineSum - EDIT_SHEIN_APP_TOTAL_YER) >= 0.01
-            : Math.abs(subtotal - lineSum) >= 0.01;
-        diffWarning.classList.toggle('hidden', !hasAppDiff);
-    }
-
     // Damaged total = sum of damaged inputs
     let damagedTotal = 0;
     document.querySelectorAll('.modification-row .damaged-price').forEach(input => {
