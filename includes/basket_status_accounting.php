@@ -23,6 +23,66 @@ function yaman_basket_is_void_status(?string $status): bool
     return in_array(strtolower(trim((string)$status)), YAMAN_BASKET_VOID_STATUSES, true);
 }
 
+/** Default basket statuses (keys the code itself writes/expects). */
+function yaman_basket_default_statuses(): array
+{
+    return [
+        ['status_key' => 'pending', 'status_name_en' => 'Pending', 'status_name_ar' => 'قيد الانتظار', 'is_default' => 0],
+        ['status_key' => 'ordered', 'status_name_en' => 'Ordered', 'status_name_ar' => 'تم الطلب', 'is_default' => 1],
+        ['status_key' => 'purchased', 'status_name_en' => 'Purchased', 'status_name_ar' => 'تم الشراء', 'is_default' => 0],
+        ['status_key' => 'received', 'status_name_en' => 'Received', 'status_name_ar' => 'تم الاستلام', 'is_default' => 0],
+        ['status_key' => 'under_review', 'status_name_en' => 'Under review', 'status_name_ar' => 'قيد المراجعة', 'is_default' => 0],
+        ['status_key' => 'approved', 'status_name_en' => 'Approved', 'status_name_ar' => 'معتمد', 'is_default' => 0],
+        ['status_key' => 'cancelled', 'status_name_en' => 'Cancelled', 'status_name_ar' => 'ملغي', 'is_default' => 0],
+        ['status_key' => 'rejected', 'status_name_en' => 'Rejected', 'status_name_ar' => 'مرفوض', 'is_default' => 0],
+        ['status_key' => 'draft', 'status_name_en' => 'Draft', 'status_name_ar' => 'مسودة', 'is_default' => 0],
+    ];
+}
+
+/**
+ * Basket statuses for dropdowns. An empty purchase_basket_statuses table
+ * (fresh staging DB was never seeded) must not render an empty dropdown
+ * that makes every basket unchangeable: fall back to the defaults, and
+ * always include cancelled/rejected so void transitions stay reachable.
+ */
+function yaman_basket_statuses(PDO $db): array
+{
+    try {
+        $rows = $db->query('SELECT status_key, status_name_ar FROM purchase_basket_statuses ORDER BY is_default DESC, status_name_ar ASC')
+            ->fetchAll(PDO::FETCH_ASSOC);
+    } catch (Throwable $e) {
+        $rows = [];
+    }
+    if ($rows === []) {
+        return array_map(
+            static fn(array $d): array => ['status_key' => $d['status_key'], 'status_name_ar' => $d['status_name_ar']],
+            yaman_basket_default_statuses()
+        );
+    }
+    $keys = array_column($rows, 'status_key');
+    foreach (yaman_basket_default_statuses() as $d) {
+        if (in_array($d['status_key'], YAMAN_BASKET_VOID_STATUSES, true) && !in_array($d['status_key'], $keys, true)) {
+            $rows[] = ['status_key' => $d['status_key'], 'status_name_ar' => $d['status_name_ar']];
+        }
+    }
+    return $rows;
+}
+
+/** True when $key is a stored status or one of the built-in defaults. */
+function yaman_basket_status_known(PDO $db, string $key): bool
+{
+    foreach (yaman_basket_default_statuses() as $d) {
+        if ($d['status_key'] === $key) return true;
+    }
+    try {
+        $stmt = $db->prepare('SELECT id FROM purchase_basket_statuses WHERE status_key = ?');
+        $stmt->execute([$key]);
+        return (bool)$stmt->fetchColumn();
+    } catch (Throwable $e) {
+        return false;
+    }
+}
+
 function yaman_basket_lock_suffix(PDO $db): string
 {
     return $db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
@@ -208,20 +268,45 @@ function yaman_basket_source_movement(PDO $db, array $basket, float $amount, flo
 
 /**
  * Customer orders linked to this basket whose revenue still stands:
- * direct customer_orders.basket_id link, or the basket_items.order_id
- * link (the same two attributions the basket-profit report uses).
+ * direct customer_orders.basket_id link, the basket_items.order_id link,
+ * or the shared purchase group (customer_orders.purchase_group_id =
+ * purchase_baskets.purchase_group_id). The group link is how ORD-1 was
+ * tied to basket 2 on staging -- basket_id was NULL and basket_items had
+ * no row -- and it is the attribution COGS allocation used, so missing it
+ * let the cancel reverse the cost while the revenue stood.
  * Cancelled/deleted orders are excluded -- their revenue is already
  * reversed, so they do not block. Deleted orders are simply absent.
  */
 function yaman_basket_linked_live_orders(PDO $db, int $basketId): array
 {
+    $groupId = null;
+    try {
+        $g = $db->prepare('SELECT purchase_group_id FROM purchase_baskets WHERE id = ?');
+        $g->execute([$basketId]);
+        $groupId = $g->fetchColumn();
+        $groupId = ($groupId === false || $groupId === null || (int)$groupId <= 0) ? null : (int)$groupId;
+    } catch (Throwable $e) {
+        $groupId = null; // older schema without the column: direct links still guard
+    }
+    $groupClause = '';
+    $params = [$basketId, $basketId];
+    if ($groupId !== null) {
+        try {
+            $db->query('SELECT purchase_group_id FROM customer_orders LIMIT 0');
+            $groupClause = ' OR o.purchase_group_id = ?';
+            $params[] = $groupId;
+        } catch (Throwable $e) {
+            // no group column on orders: nothing more to check
+        }
+    }
     $stmt = $db->prepare(
         "SELECT o.id, o.order_number, o.status FROM customer_orders o
          WHERE o.basket_id = ?
-            OR EXISTS (SELECT 1 FROM basket_items bi WHERE bi.basket_id = ? AND bi.order_id = o.id)
+            OR EXISTS (SELECT 1 FROM basket_items bi WHERE bi.basket_id = ? AND bi.order_id = o.id)"
+            . $groupClause . "
          ORDER BY o.id" . yaman_basket_lock_suffix($db)
     );
-    $stmt->execute([$basketId, $basketId]);
+    $stmt->execute($params);
     $live = [];
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $order) {
         $status = strtolower(trim((string)($order['status'] ?? '')));
