@@ -94,6 +94,4 @@ try {
  $('btnCamStop').addEventListener('click',function(){if(scanner)scanner.stop()});
 })();
 </script>
-<?php ds_page_end();
-
-<!-- deploy retrigger 2026-12-24 -->
+<?php ds_page_end(); ?>
