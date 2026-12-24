@@ -21,7 +21,8 @@ try {
 <div class="s-card"><div class="s-card-body" style="display:flex;flex-direction:column;gap:12px;max-width:560px;margin:auto">
 <video id="scannerVideo" playsinline muted style="width:100%;max-width:100%"></video>
 <div style="display:flex;gap:8px"><button id="btnCamStart" type="button" class="s-btn s-btn-green" style="flex:1">تشغيل الكاميرا</button><button id="btnCamStop" type="button" class="s-btn s-btn-muted" style="flex:1">إيقاف</button></div>
-<input id="scanInput" type="text" class="scan-input" placeholder="أدخل SKU..." autocomplete="off" style="font-size:16px">
+<input id="scanInput" type="text" class="scan-input" placeholder="أدخل SKU..." autocomplete="off" style="font-size:16px" role="combobox" aria-expanded="false" aria-controls="skuSuggest">
+<div id="skuSuggest" role="listbox" style="display:none"></div>
 <div id="sortMsg" style="display:none"></div>
 <div id="results"></div>
 </div></div>
@@ -48,8 +49,41 @@ try {
      showMsg(res.success?'تم الفرز':'تعذر الفرز'); search();
    });
  });
- $('scanInput').addEventListener('input',function(){clearTimeout(window.__t);window.__t=setTimeout(search,300)});
- $('scanInput').addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();search()}});
+ var suggestItems=[],suggestIdx=-1;
+ function hideSuggest(){$('skuSuggest').style.display='none';$('skuSuggest').innerHTML='';suggestItems=[];suggestIdx=-1;$('scanInput').setAttribute('aria-expanded','false')}
+ function pickSuggestion(i){
+   var it=suggestItems[i]; if(!it)return; hideSuggest(); $('scanInput').value=it.sku;
+   DS.postJson('ajax/find_sku.php',{sku:it.sku}).then(function(res){
+     var lines=res.lines||[],orders={}; lines.forEach(function(l){orders[l.order_id]=1});
+     if(Object.keys(orders).length<=1&&lines.length===1&&Number(lines[0].is_sorted)!==1){
+       DS.postJson('ajax/item_sort.php',{ids:[Number(lines[0].id)],sorted:true}).then(function(r){showMsg(r.success?'تم الفرز':'تعذر الفرز');search()});
+     }else{search()}
+   });
+ }
+ function renderSuggest(){
+   var box=$('skuSuggest');
+   if(!suggestItems.length){hideSuggest();return}
+   box.innerHTML=suggestItems.map(function(i,idx){
+     return '<button type="button" role="option" data-suggest="'+idx+'" aria-selected="'+(idx===suggestIdx)+'" style="display:block;width:100%;text-align:right;padding:12px;margin:6px 0;border:1px solid '+(idx===suggestIdx?'#16a34a':'#ddd')+';border-radius:12px;background:'+(idx===suggestIdx?'#f0fdf4':'#fff')+';font-size:16px">'
+     +'<strong dir="ltr">'+esc(i.sku)+'</strong> · '+esc(i.product_name)+' · '+esc(i.client_name)+'</button>';
+   }).join('');
+   box.style.display='block';$('scanInput').setAttribute('aria-expanded','true');
+ }
+ $('skuSuggest').addEventListener('click',function(e){var b=e.target.closest('[data-suggest]');if(b)pickSuggestion(Number(b.dataset.suggest))});
+ $('scanInput').addEventListener('input',function(){
+   clearTimeout(window.__t);
+   var v=$('scanInput').value.trim();
+   if(v.length<3){hideSuggest();return}
+   window.__t=setTimeout(function(){
+     DS.postJson('ajax/suggest_sku.php',{prefix:v}).then(function(res){suggestItems=res.lines||[];suggestIdx=-1;renderSuggest()}).catch(hideSuggest);
+   },250);
+ });
+ $('scanInput').addEventListener('keydown',function(e){
+   if(e.key==='ArrowDown'&&suggestItems.length){e.preventDefault();suggestIdx=Math.min(suggestItems.length-1,suggestIdx+1);renderSuggest()}
+   else if(e.key==='ArrowUp'&&suggestItems.length){e.preventDefault();suggestIdx=Math.max(0,suggestIdx-1);renderSuggest()}
+   else if(e.key==='Escape'){hideSuggest()}
+   else if(e.key==='Enter'){e.preventDefault();if(suggestIdx>=0)pickSuggestion(suggestIdx);else{hideSuggest();search()}}
+ });
  var scanner=null,known=[];
  DS.postJson('ajax/list_skus.php',{}).then(function(r){if(r&&r.skus)known=r.skus}).catch(function(){});
  $('btnCamStart').addEventListener('click',function(){

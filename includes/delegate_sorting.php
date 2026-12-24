@@ -554,3 +554,24 @@ function ds_list_items(PDO $db, int $ownerId, array $filters = []): array
     }
     return $rows;
 }
+
+/** Type-ahead: this delegate's lines whose SKU starts with $prefix (no money). */
+function ds_suggest_owned_lines(PDO $db, int $ownerId, string $prefix, int $limit = 10): array
+{
+    $prefix = ds_normalize_sku($prefix);
+    if ($ownerId < 1 || mb_strlen($prefix) < 3) {
+        return [];
+    }
+    $stmt = $db->prepare('
+        SELECT i.id, i.sku, i.product_name, i.qty, i.is_sorted,
+               o.id AS order_id, o.order_number, c.name AS client_name
+        FROM delegate_order_items i
+        JOIN delegate_orders o ON o.id = i.delegate_order_id AND o.delegate_customer_id = ?
+        JOIN delegate_clients c ON c.id = o.delegate_client_id AND c.delegate_customer_id = ?
+        WHERE UPPER(TRIM(i.sku)) LIKE ? ESCAPE \'\\\\\'
+        ORDER BY i.is_sorted ASC, i.sku ASC, o.id ASC, i.id ASC
+        LIMIT ' . max(1, min(20, $limit)) . '
+    ');
+    $stmt->execute([$ownerId, $ownerId, addcslashes($prefix, '%_\\') . '%']);
+    return $stmt->fetchAll(PDO::FETCH_ASSOC);
+}
