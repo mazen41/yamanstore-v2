@@ -225,12 +225,12 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
             throw new Exception('Invalid action specified.');
         }
 
-        $basket_name = trim($_POST['basket_name'] ?? '');
+        $basket_name = normalizeArabicDigits(trim($_POST['basket_name'] ?? ''));
         if (empty($basket_name))
             throw new Exception('يرجى إدخال اسم السلة');
 
         // --- Collect all manually entered form data ---
-        $basket_code = trim($_POST['basket_code'] ?? '');
+        $basket_code = normalizeArabicDigits(trim($_POST['basket_code'] ?? ''));
         if (empty($basket_code)) {
             $basket_code = $basket['basket_code']; // Keep existing code if empty
         }

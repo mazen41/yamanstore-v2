@@ -7,6 +7,7 @@ if (!isset($_SESSION['user_id'])) {
 
 require_once '../../config/database.php';
 require_once '../../includes/purchase_helpers.php';
+require_once '../../includes/account_helpers.php';
 require_once '../../includes/order_accounting_helpers.php';
 
 $page_title = 'إنشاء سلة شراء جديدة';
@@ -23,7 +24,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['save_basket'])) {
     try {
         $db->beginTransaction();
         
-        $basket_name = trim($_POST['basket_name'] ?? '');
+        $basket_name = normalizeArabicDigits(trim($_POST['basket_name'] ?? ''));
         if (empty($basket_name)) throw new Exception('يرجى إدخال اسم السلة');
         
         $selected_orders = json_decode($_POST['selected_orders'] ?? '[]', true);

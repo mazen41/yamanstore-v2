@@ -7,6 +7,7 @@ if (!isset($_SESSION['user_id'])) {
 
 require_once '../../config/database.php';
 require_once '../../includes/accounting_setup.php';
+require_once '../../includes/account_helpers.php';
 
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     yaman_setup_gate_response($db);
@@ -48,7 +49,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             ");
             
             $stmt->execute([
-                $_POST['basket_name'],
+                normalizeArabicDigits(trim((string)($_POST['basket_name'] ?? ''))),
                 $_POST['supplier_id'],
                 $subtotal,
                 $discount,
@@ -75,7 +76,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             
             $stmt->execute([
                 $basket_code,
-                $_POST['basket_name'],
+                normalizeArabicDigits(trim((string)($_POST['basket_name'] ?? ''))),
                 $_POST['supplier_id'],
                 $subtotal,
                 $discount,
