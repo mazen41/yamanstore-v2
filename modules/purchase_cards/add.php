@@ -35,7 +35,7 @@ foreach ($paying_accounts as $pa) {
 $card_number = trim($_POST['card_number'] ?? '');
 $card_name = trim($_POST['card_name'] ?? '');
 $card_purchase_amount = $_POST['card_purchase_amount'] ?? '';
-$purchase_fee = $_POST['purchase_fee'] ?? '0';
+$purchase_fee = '0'; // F7: fee field removed
 $initial_balance = $_POST['initial_balance'] ?? '';
 $paying_account_id = (int)($_POST['paying_account_id'] ?? 0);
 
@@ -56,17 +56,12 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         $errors[] = 'يرجى إدخال مبلغ شراء البطاقة بقيمة أكبر من صفر';
     }
 
-    $purchase_fee_value = ($purchase_fee === '' || $purchase_fee === null) ? 0.0 : round((float)$purchase_fee, 2);
-    if (!is_numeric($purchase_fee === '' ? '0' : $purchase_fee) || !is_finite($purchase_fee_value) || $purchase_fee_value < 0) {
-        $errors[] = 'رسوم شراء البطاقة يجب أن تكون صفراً أو أكبر';
-    }
+    $purchase_fee_value = 0.0;
 
     $initial_balance_value = is_numeric($initial_balance) ? (float)$initial_balance : 0.0;
     if ($initial_balance === '' || !is_numeric($initial_balance) || !is_finite($initial_balance_value) || $initial_balance_value < 0) {
         $errors[] = 'يرجى إدخال الرصيد المتاح للشراء (يمكن أن يساوي مبلغ الشراء أو أقل)';
     }
-    if ($purchase_fee_value > 0 && abs($purchase_fee_value - $card_purchase_amount_value) <= 0.009) $errors[] = 'رسوم شراء البطاقة لا يمكن أن تساوي مبلغ شراء البطاقة، الرسوم مبلغ إضافي يدفع فوق سعر البطاقة.';
-    if ($purchase_fee_value > 0 && $card_purchase_amount_value + $purchase_fee_value > $initial_balance_value + 0.01) $errors[] = 'رسوم البطاقة لا يمكن أن تجعل إجمالي المبلغ المدفوع يتجاوز قيمة البطاقة.';
 
     if ($paying_account_id <= 0 || !isset($paying_accounts_map[$paying_account_id])) {
         $errors[] = 'يرجى اختيار حساب الدفع';
@@ -250,19 +245,8 @@ include '../../includes/header.php';
                         </option>
                     <?php endforeach; ?>
                 </select>
-                <p class="text-xs text-gray-500 mt-1">الحساب النقدي أو البنكي الذي سيتم خصم مبلغ شراء البطاقة والرسوم منه.</p>
+                <p class="text-xs text-gray-500 mt-1">الحساب النقدي أو البنكي الذي سيتم خصم مبلغ شراء البطاقة منه.</p>
             </div>
-
-            <!-- Card Purchase Fee (رسوم شراء البطاقة) -->
-            <div>
-                <label for="purchase_fee" class="block text-sm font-medium text-gray-700 mb-2">رسوم شراء البطاقة (ر.ي)</label>
-                <input type="number" step="0.01" min="0" id="purchase_fee" name="purchase_fee"
-                       value="<?php echo htmlspecialchars($purchase_fee); ?>"
-                       class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                       placeholder="0.00">
-                <p class="text-xs text-gray-500 mt-1">مبلغ إضافي فوق سعر البطاقة، والافتراضي صفر.</p>
-            </div>
-
             <div id="cardPurchaseSummary" class="sm:col-span-2 rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900" aria-live="polite"></div>
 
             <div class="flex gap-4">
@@ -283,19 +267,17 @@ include '../../includes/header.php';
 (() => {
   const price = document.getElementById('card_purchase_amount');
   const face = document.getElementById('initial_balance');
-  const fee = document.getElementById('purchase_fee');
   const summary = document.getElementById('cardPurchaseSummary');
-  if (!price || !face || !fee || !summary) return;
+  if (!price || !face || !summary) return;
   const money = value => Number(value || 0).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
   const refresh = () => {
     const p = Math.max(0, Number(price.value) || 0);
     const f = Math.max(0, Number(face.value) || 0);
-    const x = Math.max(0, Number(fee.value) || 0);
     const supplier = Math.max(0, f - p);
     const loss = Math.max(0, p - f);
-    summary.textContent = `إجمالي ما سيخرج من الحساب: ${money(p + x)} ر.ي | قيمة البطاقة: ${money(f)} ر.ي | خصم المورد المؤجل: ${money(supplier)} ر.ي | رسوم: ${money(x)} ر.ي${loss > 0 ? ` | خسارة شراء البطاقة: ${money(loss)} ر.ي` : ''}`;
+    summary.textContent = `ما سيخرج من الحساب: ${money(p)} ر.ي | قيمة البطاقة: ${money(f)} ر.ي | خصم المورد المؤجل: ${money(supplier)} ر.ي${loss > 0 ? ` | خسارة شراء البطاقة: ${money(loss)} ر.ي` : ''}`;
   };
-  [price, face, fee].forEach(input => input.addEventListener('input', refresh));
+  [price, face].forEach(input => input.addEventListener('input', refresh));
   refresh();
 })();
 </script>
