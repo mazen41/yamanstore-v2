@@ -1107,10 +1107,10 @@ async function loadProductsTable() {
         ? '<span class="sort-badge sorted"><i class="fas fa-check-circle"></i> مفروز</span>'
         : '<span class="sort-badge unsorted"><i class="fas fa-clock"></i> غير مفروز</span>';
       const dateStr = isSorted && r.sorted_at ? r.sorted_at : (r.created_at || '—');
-      let actionBtn = '<span style="color:var(--sort-muted);font-size:.76rem;">بدون SKU</span>';
+      let actionBtn;
       if (isSorted) {
         actionBtn = `<button type="button" class="s-btn s-btn-muted s-btn-sm tbl-unscan-btn" data-item-id="${Number(r.id)}">إلغاء الفرز</button>`;
-      } else if (sku !== '') {
+      } else {
         actionBtn = `<button type="button" class="s-btn s-btn-primary s-btn-sm tbl-scan-btn" data-item-id="${Number(r.id)}" data-sku="${escHtml(sku)}">فرز</button>`;
       }
       return `<tr>
@@ -1127,6 +1127,16 @@ async function loadProductsTable() {
   } catch (err) {
     tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;padding:24px;color:#b91c1c;">${escHtml(err.message || 'تعذر تحميل المنتجات')}</td></tr>`;
   }
+}
+
+async function sortItemFromTable(itemId) {
+  try {
+    const res = await fetch('ajax_scan.php', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'action=sort_item&item_id=' + encodeURIComponent(String(itemId)) });
+    const data = await res.json();
+    if (!data.success) throw new Error(data.message || 'تعذر الفرز');
+    showMsg(data.message || 'تم الفرز', 'success');
+    loadProductsTable();
+  } catch (err) { showMsg(err.message || 'حدث خطأ', 'error'); }
 }
 
 async function unscanFromTable(itemId) {
@@ -1187,7 +1197,7 @@ function initProductsTable() {
     if (scanBtn) {
       const sku = scanBtn.dataset.sku || '';
       const itemId = Number(scanBtn.dataset.itemId || 0);
-      if (sku) doScan(sku, itemId);
+      if (sku) doScan(sku, itemId); else sortItemFromTable(itemId);
       return;
     }
     const unscanBtn = e.target.closest('.tbl-unscan-btn');

@@ -46,6 +46,9 @@ try {
         case 'scan':
             handle_scan($db);
             break;
+        case 'sort_item':
+            handle_sort_item($db);
+            break;
         case 'unscan':
             handle_unscan($db);
             break;
@@ -308,6 +311,29 @@ function handle_scan(PDO $db): void
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// ACTION: SORT_ITEM — sort one line by id (manual قطع يدوية lines have no SKU)
+function handle_sort_item(PDO $db): void
+{
+    $itemId = (int) ($_POST['item_id'] ?? 0);
+    if ($itemId <= 0) throw new InvalidArgumentException('item_id غير صالح');
+    $stmt = $db->prepare("SELECT * FROM order_items WHERE id = ? LIMIT 1");
+    $stmt->execute([$itemId]);
+    $item = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$item) throw new RuntimeException('العنصر غير موجود');
+    if (!isProductSorted($item)) {
+        $db->prepare("UPDATE order_items SET status = 'scanned', sorted_by = ?, sorted_at = NOW(), updated_at = NOW() WHERE id = ?")
+           ->execute([(int)($_SESSION['user_id'] ?? 0), $itemId]);
+        yaman_log_sorting_activity($db, (int)$item['order_id'], (int)($_SESSION['user_id'] ?? 0), 'sorted', (string)($item['shein_sku'] ?? $item['product_name'] ?? ''));
+        $item['status'] = 'scanned'; $item['sorted_at'] = date('Y-m-d H:i:s');
+        createSortingItemNotification($db, $item, (int)($_SESSION['user_id'] ?? 0));
+        $counts = get_order_counts($db, $item['order_id']);
+        if ($counts['total_items'] > 0 && $counts['scanned_items'] >= $counts['total_items']) {
+            createSortingOrderCompleteNotification($db, $item, (int)($_SESSION['user_id'] ?? 0));
+        }
+    }
+    echo json_encode(['success' => true, 'message' => 'تم فرز المنتج ✅', 'item' => $item, 'counts' => get_order_counts($db, $item['order_id'])], JSON_UNESCAPED_UNICODE);
+}
+
 // ACTION: UNSCAN (revert scanned → pending)
 // ═══════════════════════════════════════════════════════════════════════════
 function handle_unscan(PDO $db): void
