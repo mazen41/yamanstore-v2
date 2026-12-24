@@ -126,7 +126,7 @@ out('basket_statuses_table', $db->query('SELECT * FROM purchase_basket_statuses 
 out('baskets', $db->query('SELECT id, basket_code, basket_name, status, purchase_group_id, final_amount, payment_source_type FROM purchase_baskets ORDER BY id')->fetchAll(PDO::FETCH_ASSOC));
 out('orders', $db->query('SELECT id, order_number, status, basket_id, purchase_group_id, subtotal_amount, final_amount FROM customer_orders ORDER BY id')->fetchAll(PDO::FETCH_ASSOC));
 out('basket_items_links', $db->query('SELECT basket_id, order_id, COUNT(*) AS n FROM basket_items WHERE order_id IS NOT NULL GROUP BY basket_id, order_id')->fetchAll(PDO::FETCH_ASSOC));
-out('journal_90_110', $db->query(
+try { out('journal_90_110', $db->query(
     "SELECT je.id, je.entry_date, je.source_module, je.source_id, je.description,
             GROUP_CONCAT(CONCAT(a.code, ':', jei.type, ':', jei.amount) ORDER BY jei.id SEPARATOR ' | ') AS lines
      FROM journal_entries je JOIN journal_entry_items jei ON jei.entry_id = je.id
@@ -151,4 +151,5 @@ out('account_1300_total', $db->query(
     "SELECT COALESCE(SUM(CASE WHEN jei.type='debit' THEN jei.amount ELSE -jei.amount END),0) AS net_1300_all
      FROM journal_entry_items jei WHERE jei.account_id = (SELECT id FROM accounts WHERE code='1300' ORDER BY id LIMIT 1)"
 )->fetchAll(PDO::FETCH_ASSOC));
+} catch (Throwable $e) { echo "SECTION_ERROR: " . $e->getMessage() . "\n"; }
 echo "CHECK_DONE\n";
