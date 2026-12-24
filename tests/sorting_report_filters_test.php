@@ -19,5 +19,12 @@ $check($f2['has_damaged'] === 0 && $f2['basket_id'] === 0 && $f2['order_status']
 $check(!str_contains($w2, 'price') && !str_contains($w2, 'total_yer') && !str_contains(sr_from(true), 'price'), 'delegate no money');
 $check(str_contains($w2, 'c.phone LIKE ?'), 'delegate phone');
 
+// Admin schema: table is purchase_baskets (not baskets); users has
+// full_name/username (no name column) — both fatally 500'd the admin report.
+$view = file_get_contents(__DIR__ . '/../modules/reports/_sorting_report_view.php');
+$check(str_contains(sr_from(false), 'LEFT JOIN purchase_baskets b'), 'admin joins purchase_baskets');
+$check(!preg_match('/\b(?:FROM|JOIN) baskets\b/', sr_from(false) . $view), 'no nonexistent baskets table');
+$check(!preg_match('/\\bu\\.name\\b/', $view) && str_contains($view, 'u.full_name'), 'users label uses full_name');
+
 echo $fail ? "$fail failures\n" : "sorting_report_filters_test PASS\n";
 exit($fail ? 1 : 0);

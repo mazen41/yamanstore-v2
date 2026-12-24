@@ -90,6 +90,6 @@ function sr_from(bool $delegate): string {
            LEFT JOIN customers c ON c.id = o.customer_id
            LEFT JOIN users d ON d.id = oi.sorted_by
            LEFT JOIN purchase_groups pg ON pg.id = o.purchase_group_id
-           LEFT JOIN baskets b ON b.id = o.basket_id';
+           LEFT JOIN purchase_baskets b ON b.id = o.basket_id';
 }
 function sr_sorted_expr(bool $delegate): string { return $delegate ? 'oi.is_sorted = 1' : "oi.status = 'scanned'"; }

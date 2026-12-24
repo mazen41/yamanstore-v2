@@ -36,20 +36,20 @@ $pages = max(1, (int)ceil($countOrders / $f['per_page']));
 $f['page'] = min($f['page'], $pages);
 $perOrder = $q($orderSql . ' LIMIT ' . $f['per_page'] . ' OFFSET ' . (($f['page'] - 1) * $f['per_page']));
 $perCustomer = $q("SELECT c.name label, $agg FROM $from WHERE $where GROUP BY c.id ORDER BY total DESC LIMIT 50");
-$perDelegate = $q("SELECT d.name label, $agg FROM $from WHERE $where GROUP BY " . ($delegate ? 'o.delegate_customer_id' : 'oi.sorted_by') . " ORDER BY total DESC LIMIT 50");
+$perDelegate = $q("SELECT " . ($delegate ? 'd.name' : "COALESCE(d.full_name, d.username)") . " label, $agg FROM $from WHERE $where GROUP BY " . ($delegate ? 'o.delegate_customer_id, d.id' : 'oi.sorted_by, d.id') . " ORDER BY total DESC LIMIT 50");
 $perDay = $q("SELECT DATE(o.created_at) label, $agg FROM $from WHERE $where GROUP BY DATE(o.created_at) ORDER BY label DESC LIMIT 31");
 
 // Filter option lists
 $opt = fn($sql) => $db->query($sql)->fetchAll(PDO::FETCH_ASSOC);
 $delegates = $delegate
     ? $opt("SELECT DISTINCT cu.id, cu.name FROM delegate_orders o JOIN customers cu ON cu.id=o.delegate_customer_id ORDER BY cu.name")
-    : $opt("SELECT DISTINCT u.id, u.name FROM order_items oi JOIN users u ON u.id=oi.sorted_by ORDER BY u.name");
+    : $opt("SELECT DISTINCT u.id, COALESCE(u.full_name, u.username) name FROM order_items oi JOIN users u ON u.id=oi.sorted_by ORDER BY name");
 $customers = $delegate
     ? $opt("SELECT id, name FROM delegate_clients ORDER BY name LIMIT 500")
     : $opt("SELECT id, name FROM customers ORDER BY name LIMIT 500");
 $statuses = $delegate ? [] : $opt("SELECT DISTINCT status v FROM customer_orders WHERE status IS NOT NULL AND status<>'' ORDER BY status");
 $groups = $delegate ? [] : $opt("SELECT id, group_name name FROM purchase_groups ORDER BY id DESC LIMIT 200");
-$baskets = $delegate ? [] : $opt("SELECT id, basket_code name FROM baskets ORDER BY id DESC LIMIT 200");
+$baskets = $delegate ? [] : $opt("SELECT id, basket_code name FROM purchase_baskets ORDER BY id DESC LIMIT 200");
 
 $h = fn($v) => htmlspecialchars((string)($v ?? ''), ENT_QUOTES, 'UTF-8');
 $qs = function (array $over) use ($f) {
