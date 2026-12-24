@@ -167,6 +167,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 $mName = trim((string)($sRow['name'] ?? ''));
                 $mSku = trim((string)($sRow['sku'] ?? $sRow['goods_sn'] ?? ''));
                 $mSar = is_numeric($sRow['unit_price_sar'] ?? null) ? round(max(0.0, (float)$sRow['unit_price_sar']), 4) : 0.0;
+                $mYer = is_numeric($sRow['unit_price'] ?? null) ? round(max(0.0, (float)$sRow['unit_price']), 2) : null;
                 $mQty = max(1, (int)($sRow['quantity'] ?? 1));
                 // Flat-order product cards save as normal order_items rows,
                 // one per piece, carrying the typed SKU (empty SKU rows
@@ -174,7 +175,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 // button/handler stays removed.
                 if ($mName === '' && $mSku === '' && $mSar <= 0) $mName = 'منتج يدوي';
                 if ($mName === '') $mName = $mSku !== '' ? ('SHEIN SKU ' . $mSku) : 'منتج يدوي';
-                $mYerUnit = round($mSar * $skuCardRate, 2);
+                $mYerUnit = $mYer ?? round($mSar * $skuCardRate, 2);
                 $skuCardPieces += $mQty;
                 $skuCardTotalYer = round($skuCardTotalYer + ($mYerUnit * $mQty), 2);
                 $skuCardRows[] = [
@@ -184,18 +185,34 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                     'name' => $mName,
                     'quantity' => $mQty,
                     'price' => $mYerUnit,
-                    'price_sar' => $mSar > 0 ? $mSar : null,
+                    'price_sar' => $mSar > 0 ? $mSar : (($mYerUnit > 0 && $skuCardRate > 0) ? round($mYerUnit / $skuCardRate, 4) : null),
                     'link' => '',
+                    'manual_line' => true,
                 ];
             }
         }
-        $shein_items = $skuCardRows;
         if ($skuCardRows) {
-            if (is_numeric($submittedCartItems['item_count'] ?? null) && (int)$submittedCartItems['item_count'] < $skuCardPieces) {
+            $typedPieces = is_numeric($submittedCartItems['item_count'] ?? null) ? (int)$submittedCartItems['item_count'] : $skuCardPieces;
+            if ($typedPieces < $skuCardPieces) {
                 $errors[] = 'عدد القطع لا يمكن أن يكون أقل من عدد القطع المجلوبة من SHEIN (' . $skuCardPieces . ').';
             }
-            $flatItemCount = min($maxOrderQuantity, max(1, $skuCardPieces));
+            if ($typedPieces > $maxOrderQuantity) {
+                $errors[] = 'تعذر حفظ الطلب بسبب تجاوز الحد المسموح لإجمالي الطلب أو عدد القطع.';
+                $typedPieces = $skuCardPieces;
+            }
+            // Raising عدد القطع past the typed cards creates qty=1 manual
+            // lines (editable SKU/name/price in the form; empty ones still
+            // save as sortable order_items). Typed total money never moves.
+            for ($extra = $skuCardPieces; $extra < $typedPieces; $extra++) {
+                $skuCardRows[] = [
+                    'upload_index' => 100000 + $extra, 'sku' => '', 'goods_sn' => '',
+                    'name' => 'منتج يدوي', 'quantity' => 1, 'price' => 0.0,
+                    'price_sar' => null, 'link' => '', 'manual_line' => true,
+                ];
+            }
+            $flatItemCount = min($maxOrderQuantity, max(1, $typedPieces, $skuCardPieces));
         }
+        $shein_items = $skuCardRows;
         // items[0][total] is entered in YER ("الإجمالي (ريال يمني)"): save it
         // exactly, with no exchange-rate multiplication. Priced SKU cards
         // only fill the total when the field is zero, so an SKU-only card
@@ -292,6 +309,36 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         $sheinAccountDiscountYer = $appAdjustment['account_discount_yer'];
         $effectiveSheinTotalYer = $appAdjustment['effective_total_yer'];
 
+        // Manual lines exist only because عدد القطع was raised past the
+        // fetched pieces (no add-product button). They post as manual_items,
+        // qty=1 each, editable SKU/name/price (YER); the typed total stays
+        // the order total (F4) whatever price a manual line carries.
+        $manualRows = [];
+        $postedManualRows = is_array($_POST['manual_items'] ?? null) ? $_POST['manual_items'] : [];
+        foreach ($postedManualRows as $manualIdx => $manualRow) {
+            if (!is_array($manualRow)) continue;
+            $manualSku = trim((string)($manualRow['sku'] ?? ''));
+            $manualName = trim((string)($manualRow['name'] ?? ''));
+            $manualPriceRaw = $manualRow['unit_price'] ?? $manualRow['price'] ?? '';
+            if ($manualPriceRaw !== '' && (!is_numeric($manualPriceRaw) || !is_finite((float)$manualPriceRaw) || (float)$manualPriceRaw < 0 || (float)$manualPriceRaw > $maxOrderTotal)) {
+                $errors[] = 'سعر السطر اليدوي يجب أن يكون مبلغًا صحيحًا غير سالب.';
+                continue;
+            }
+            $manualPriceYer = $manualPriceRaw === '' ? 0.0 : round((float)$manualPriceRaw, 2);
+            if ($manualName === '') $manualName = $manualSku !== '' ? ('SHEIN SKU ' . $manualSku) : 'منتج يدوي';
+            $cartRate = (float)($cart_import['exchange_rate_sar_yer'] ?? 0);
+            $manualRows[] = [
+                'upload_index' => 100000 + (int)$manualIdx,
+                'sku' => $manualSku, 'goods_sn' => $manualSku, 'sku_code' => '',
+                'name' => $manualName, 'image' => '', 'link' => '', 'quantity' => 1,
+                'price' => $manualPriceYer,
+                'price_sar' => ($manualPriceYer > 0 && $cartRate > 0) ? round($manualPriceYer / $cartRate, 4) : null,
+                'imported_price_sar' => null, 'original_price_sar' => null,
+                'color' => '', 'size' => '', 'details' => '', 'seller_name' => '', 'short_note' => '',
+                'manual_line' => true,
+            ];
+        }
+
         $fetchedCount = (int)$cart_import['item_count'];
         $submittedTotalCount = is_numeric($submittedCartItems['item_count'] ?? null)
             ? (int)$submittedCartItems['item_count']
@@ -299,28 +346,42 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         $submittedTotalAmount = is_numeric($submittedCartItems['total'] ?? null)
             ? round((float)$submittedCartItems['total'], 2)
             : $effectiveSheinTotalYer;
-        // Pieces must match the SHEIN lines exactly: fewer is refused,
-        // more cannot become manual lines. The form validates this inline
-        // and auto-adjusts pieces when a line is removed, so a mismatch
-        // here is a stale/tampered POST.
+        // Fewer pieces than the SHEIN lines is refused (the form warns and
+        // asks, then normalises before submit, so this is a stale POST).
+        // More pieces are manual lines: posted manual_items fill the excess,
+        // any remainder becomes empty qty=1 manual lines.
         if ($fetchedCount === 0) {
             $errors[] = 'لا توجد سطور SHEIN في الطلب؛ اجلب سلة أو امسح رابط السلة.';
         } elseif ($submittedTotalCount < $fetchedCount) {
             $errors[] = 'عدد القطع لا يمكن أن يكون أقل من عدد القطع المجلوبة من SHEIN (' . $fetchedCount . ').';
-        } elseif ($submittedTotalCount > $fetchedCount) {
-            $errors[] = 'عدد القطع أكبر من قطع سطور SHEIN (' . $fetchedCount . ')؛ عدّل كمية سطر بدل إضافة قطع يدوية.';
+        } elseif ($submittedTotalCount > $maxOrderQuantity) {
+            $errors[] = 'تعذر حفظ الطلب بسبب تجاوز الحد المسموح لإجمالي الطلب أو عدد القطع.';
+        }
+        if (count($manualRows) > $maxOrderQuantity) {
+            $errors[] = 'تعذر حفظ الطلب بسبب تجاوز الحد المسموح لإجمالي الطلب أو عدد القطع.';
+            $manualRows = array_slice($manualRows, 0, $maxOrderQuantity);
+        }
+        $manualLineCount = max(count($manualRows), $submittedTotalCount - $fetchedCount, 0);
+        for ($extra = count($manualRows); $extra < $manualLineCount; $extra++) {
+            $manualRows[] = [
+                'upload_index' => 200000 + $extra, 'sku' => '', 'goods_sn' => '', 'sku_code' => '',
+                'name' => 'منتج يدوي', 'image' => '', 'link' => '', 'quantity' => 1,
+                'price' => 0.0, 'price_sar' => null, 'imported_price_sar' => null,
+                'original_price_sar' => null, 'color' => '', 'size' => '', 'details' => '',
+                'seller_name' => '', 'short_note' => '', 'manual_line' => true,
+            ];
         }
         if ($submittedTotalAmount + 0.01 < $effectiveSheinTotalYer) {
             $errors[] = 'إجمالي الطلب لا يمكن أن يقل عن إجمالي سلة SHEIN المستوردة.';
             $submittedTotalAmount = $effectiveSheinTotalYer;
         }
-        // F4: typed total is standalone; extra pieces/total never synthesize
-        // a manual line. manual_extra_rows in the POST are ignored.
+        // F4: typed total is standalone; manual-line prices never move it.
+        // manual_extra_rows in the POST are still ignored.
         if ($fetchedCount > $maxOrderQuantity || $effectiveSheinTotalYer > $maxOrderTotal) {
             $errors[] = 'تعذر حفظ الطلب بسبب تجاوز الحد المسموح لإجمالي الطلب أو عدد القطع.';
         }
 
-        $combinedCount = $fetchedCount;
+        $combinedCount = $fetchedCount + count($manualRows);
         $combinedTotal = round($submittedTotalAmount, 2); // F4 typed total wins
         $items = [[
             'product_link' => trim((string)($submittedCartItems['product_link'] ?? '')),
@@ -349,6 +410,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 'short_note' => (string)($item['short_note'] ?? ''),
             ];
         }, $cart_import['items']);
+        $shein_items = array_merge($shein_items, $manualRows);
     }
     $clean_items = [];
     foreach ($items as $itm) {
@@ -433,11 +495,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             $hasName = $shein_name !== '';
             $hasSku = $shein_sku !== '';
             $hasPrice = is_numeric($shein_item['price'] ?? null) && (float)$shein_item['price'] > 0;
-            if (!$hasName && !$hasSku && !$hasPrice) continue;
-            if (!$hasName || (!$hasSku && !$hasPrice)) {
+            $isManualLine = !empty($shein_item['manual_line']);
+            if (!$hasName && !$hasSku && !$hasPrice && !$isManualLine) continue;
+            if ((!$hasName || (!$hasSku && !$hasPrice)) && !$isManualLine) {
                 $errors[] = 'السطر ' . ((int)$index + 1) . ': أدخل اسم المنتج ورمز SKU أو سعراً أكبر من صفر.';
                 continue;
             }
+            if ($isManualLine && $shein_name === '') $shein_name = 'منتج يدوي';
             $clean_shein_items[] = [
                 'upload_index' => (int)($shein_item['upload_index'] ?? $index),
                 'notes' => trim((string)($shein_item['notes'] ?? '')),
@@ -455,6 +519,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 'color' => $cart_import ? trim((string)($shein_item['color'] ?? '')) : '',
                 'size' => $cart_import ? trim((string)($shein_item['size'] ?? '')) : '',
                 'details' => $cart_import ? trim((string)($shein_item['details'] ?? '')) : '',
+                'manual_line' => $isManualLine,
             ];
         }
     }
@@ -1488,7 +1553,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const badge = document.getElementById('sheinGroupsCount');
         if (!quantityInput || !container) return;
         if (sheinImportedQuantity !== null) {
-            container.replaceChildren();
+            // Cart mode: flat cards go, pieces-raised manual lines stay.
+            container.querySelectorAll('[data-shein-index]').forEach(card => card.remove());
             return;
         }
 
@@ -1496,13 +1562,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // Preserve existing values before re-render; seed from the rejected
         // POST so a typed SKU survives a server-side rejection.
-        const existing = <?php echo json_encode(array_values(array_map(static fn($r) => ['sku'=>(string)($r['sku']??''),'name'=>(string)($r['name']??''),'image'=>(string)($r['image']??'')], is_array($_POST['shein_items'] ?? null) ? $_POST['shein_items'] : [])), JSON_UNESCAPED_UNICODE); ?>;
+        const existing = <?php echo json_encode(array_values(array_map(static fn($r) => ['sku'=>(string)($r['sku']??''),'name'=>(string)($r['name']??''),'image'=>(string)($r['image']??''),'price'=>(string)($r['unit_price']??'')], is_array($_POST['shein_items'] ?? null) ? $_POST['shein_items'] : [])), JSON_UNESCAPED_UNICODE); ?>;
         container.querySelectorAll('[data-shein-index]').forEach(group => {
             const idx = group.dataset.sheinIndex;
             existing[idx] = {
                 sku:   group.querySelector('.shein-sku')?.value   || '',
                 name:  group.querySelector('.shein-name')?.value  || '',
                 image: group.querySelector('.shein-image')?.value || '',
+                price: group.querySelector('.shein-price')?.value || '',
             };
         });
 
@@ -1531,7 +1598,16 @@ document.addEventListener('DOMContentLoaded', () => {
                         <i class="fas fa-search"></i> جلب
                     </button>
                 </div>
-                <input type="hidden" name="shein_items[${i}][name]"  value="${escapeHtml(data.name  || '')}" class="shein-name">
+                <div class="flex gap-2 mt-2">
+                    <div class="flex-1">
+                        <label class="block text-xs font-medium text-gray-600 mb-1">اسم المنتج</label>
+                        <input type="text" name="shein_items[${i}][name]" value="${escapeHtml(data.name || '')}" class="form-input shein-name" placeholder="اسم المنتج (اختياري)">
+                    </div>
+                    <div class="w-32">
+                        <label class="block text-xs font-medium text-gray-600 mb-1">السعر (YER)</label>
+                        <input type="number" min="0" step="0.01" name="shein_items[${i}][unit_price]" value="${escapeHtml(data.price || '')}" class="form-input shein-price dir-ltr" placeholder="0.00">
+                    </div>
+                </div>
                 <input type="hidden" name="shein_items[${i}][image]" value="${escapeHtml(data.image || '')}" class="shein-image">
                 <div class="shein-message text-xs mt-2 rounded p-2 ${fetched ? 'bg-green-100 text-green-800 border border-green-200' : 'hidden'}">
                     ${fetched ? escapeHtml(data.name) : ''}
@@ -1620,6 +1696,82 @@ document.addEventListener('DOMContentLoaded', () => {
     let flatQuantity = Math.max(0, parseInt(document.querySelector('input[name="items[0][item_count]"]')?.value, 10) || 0);
     let typedTotalExcess = 0;
 
+    // Manual lines are created only by raising عدد القطع past the fetched
+    // SHEIN pieces (7 -> 10 creates 3 qty=1 lines). They render into the
+    // flat SKU container with editable SKU/name/price and post as
+    // manual_items; their prices never move the typed total (F4).
+    function manualLineCards() {
+        return Array.from(document.querySelectorAll('#sheinSkuGroups [data-manual-index]'));
+    }
+    function manualLineHasData(card) {
+        return ['.manual-sku', '.manual-name', '.manual-price']
+            .some(sel => (card.querySelector(sel)?.value || '').trim() !== '');
+    }
+    function reindexManualLines() {
+        manualLineCards().forEach((card, i) => {
+            card.dataset.manualIndex = String(i);
+            card.querySelectorAll('[name^="manual_items["]').forEach(input => {
+                input.name = input.name.replace(/manual_items\[\d+\]/, `manual_items[${i}]`);
+            });
+            const label = card.querySelector('.manual-line-label');
+            if (label) label.textContent = 'منتج يدوي #' + (i + 1);
+        });
+    }
+    function appendManualLine(data = {}) {
+        const container = document.getElementById('sheinSkuGroups');
+        if (!container) return;
+        const i = manualLineCards().length;
+        const group = document.createElement('div');
+        group.className = 'border border-amber-200 rounded-lg p-3 bg-amber-50';
+        group.dataset.manualIndex = String(i);
+        group.innerHTML = `
+            <div class="flex items-center justify-between mb-2">
+                <span class="manual-line-label font-semibold text-gray-700">منتج يدوي #${i + 1}</span>
+                <span class="text-xs text-amber-700">قطعة يدوية ×1</span>
+            </div>
+            <div class="flex gap-2">
+                <div class="flex-1">
+                    <label class="block text-xs font-medium text-gray-600 mb-1">SKU</label>
+                    <input type="text" name="manual_items[${i}][sku]" value="${escapeHtml(data.sku || '')}" class="form-input manual-sku dir-ltr" placeholder="SKU (اختياري)">
+                </div>
+                <div class="flex-1">
+                    <label class="block text-xs font-medium text-gray-600 mb-1">اسم المنتج</label>
+                    <input type="text" name="manual_items[${i}][name]" value="${escapeHtml(data.name || '')}" class="form-input manual-name" placeholder="اسم المنتج (اختياري)">
+                </div>
+                <div class="w-32">
+                    <label class="block text-xs font-medium text-gray-600 mb-1">السعر (YER)</label>
+                    <input type="number" min="0" step="0.01" name="manual_items[${i}][unit_price]" value="${escapeHtml(data.price || '')}" class="form-input manual-price dir-ltr" placeholder="0.00">
+                </div>
+            </div>
+            <input type="hidden" name="manual_items[${i}][quantity]" value="1">
+            <input type="hidden" name="manual_items[${i}][manual_line]" value="1">
+        `;
+        container.appendChild(group);
+    }
+    // Sync manual lines to pieces - fetched. Lowering pieces removes manual
+    // lines from the end, asking first when a removed line carries typed
+    // data; cancelling restores the pieces value instead of losing data.
+    function syncManualLinesToPieces() {
+        if (sheinImportedQuantity === null) return true;
+        const quantityInput = document.querySelector('input[name="items[0][item_count]"]');
+        if (!quantityInput) return true;
+        const pieces = parseInt(quantityInput.value, 10);
+        const desired = Number.isInteger(pieces) ? Math.max(0, pieces - sheinImportedQuantity) : 0;
+        const cards = manualLineCards();
+        if (cards.length > desired) {
+            const removing = cards.slice(desired);
+            if (removing.some(manualLineHasData)
+                && !window.confirm('تقليل عدد القطع سيحذف ' + removing.length + ' سطرًا يدويًا فيه بيانات مكتوبة. هل تريد الحذف؟')) {
+                quantityInput.value = String(sheinImportedQuantity + cards.length);
+                return false;
+            }
+            removing.forEach(card => card.remove());
+            reindexManualLines();
+        }
+        while (manualLineCards().length < desired) appendManualLine();
+        return true;
+    }
+
     // Pieces validation lives on the field, not at submit time: typing a
     // count that disagrees with the SHEIN lines shows an inline message
     // immediately, and removing a line auto-adjusts the count (see the
@@ -1634,15 +1786,16 @@ document.addEventListener('DOMContentLoaded', () => {
             if (sheinImportedQuantity === 0) {
                 message = 'لا توجد سطور SHEIN في الطلب؛ اجلب سلة أو امسح رابط السلة.';
             } else if (!Number.isInteger(pieces) || pieces < sheinImportedQuantity) {
-                message = `عدد القطع (${Number.isInteger(pieces) ? pieces : 0}) أقل من قطع سطور SHEIN (${sheinImportedQuantity}). ارفع العدد أو احذف سطرًا من السلة.`;
-            } else if (pieces > sheinImportedQuantity) {
-                message = `عدد القطع (${pieces}) أكبر من قطع سطور SHEIN (${sheinImportedQuantity}). عدّل كمية سطر SHEIN بدل إضافة قطع يدوية.`;
+                // Warn only: submit asks and normalises to the line count,
+                // so lowering pieces can never trap the save.
+                message = `عدد القطع (${Number.isInteger(pieces) ? pieces : 0}) أقل من قطع سطور SHEIN (${sheinImportedQuantity}). عند الحفظ سيتم اعتماد عدد قطع السطور.`;
             }
+            // pieces > fetched is fine: the excess is manual lines.
         }
         errorEl.textContent = message;
         errorEl.classList.toggle('hidden', message === '');
         quantityInput.classList.toggle('border-red-500', message !== '');
-        return message === '';
+        return true;
     }
 
     (function bindManualSheinSync() {
@@ -1683,6 +1836,8 @@ document.addEventListener('DOMContentLoaded', () => {
             quantityInput.addEventListener('input', () => {
                 if (sheinImportedQuantity === null) {
                     flatQuantity = Math.max(0, parseInt(quantityInput.value, 10) || 0);
+                } else {
+                    syncManualLinesToPieces();
                 }
                 validatePiecesInline();
             });
@@ -1717,25 +1872,32 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             if (quantityInput) {
                 // No native minimum in cart mode: a stale min trapped the
-                // form after removing a line. Inline validation rules here,
-                // and pieces auto-adjust to the live lines on every change
-                // (fetch, quantity edit, removal — including the last line).
+                // form after removing a line. Pieces auto-adjust to the live
+                // lines plus any manual lines raised past them, on every
+                // change (fetch, quantity edit, removal — incl. last line).
                 quantityInput.min = '0';
                 quantityInput.dataset.preserveTotal = '1';
-                quantityInput.value = String(sheinImportedQuantity);
+                quantityInput.value = String(sheinImportedQuantity + manualLineCards().length);
             }
             if (totalInput) {
                 totalInput.min = sheinImportedTotalYer.toFixed(2);
                 totalInput.value = (typedTotalExcess + sheinImportedTotalYer).toFixed(2);
             }
-            document.getElementById('sheinSkuGroups')?.replaceChildren();
+            // Drop flat SKU cards only; manual lines survive cart edits.
+            document.querySelectorAll('#sheinSkuGroups [data-shein-index]').forEach(card => card.remove());
         } else {
+            const orphanedManual = manualLineCards().map(card => ({
+                sku: card.querySelector('.manual-sku')?.value || '',
+                name: card.querySelector('.manual-name')?.value || '',
+                price: card.querySelector('.manual-price')?.value || '',
+            }));
             sheinImportedQuantity = null;
             sheinImportedTotalYer = 0;
             typedTotalExcess = 0;
             if (quantityInput) {
                 quantityInput.min = '1';
                 delete quantityInput.dataset.preserveTotal;
+                flatQuantity = Math.max(flatQuantity, orphanedManual.length);
                 quantityInput.value = flatQuantity > 0 ? String(flatQuantity) : '1';
             }
             if (totalInput) {
@@ -1743,6 +1905,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 totalInput.value = flatTypedTotal > 0 ? flatTypedTotal.toFixed(2) : '0';
             }
             renderSheinProductGroups();
+            // Manual lines typed in cart mode seed the flat cards so clearing
+            // the basket link never silently drops their SKU/name/price.
+            document.querySelectorAll('#sheinSkuGroups [data-shein-index]').forEach((card, i) => {
+                const data = orphanedManual[i];
+                if (!data) return;
+                if (data.sku) card.querySelector('.shein-sku').value = data.sku;
+                if (data.name) card.querySelector('.shein-name').value = data.name;
+                if (data.price) card.querySelector('.shein-price').value = data.price;
+            });
         }
         validatePiecesInline();
         Promise.resolve(updateTotals()).then(() => {
@@ -2035,7 +2206,8 @@ document.addEventListener('DOMContentLoaded', () => {
             .filter(group => (group.querySelector('.shein-sku')?.value || '').trim() !== ''
                 || (group.querySelector('.shein-name')?.value || '').trim() !== '').length;
         const cartLines = document.querySelectorAll('#sheinProductGroups [data-shein-index]').length;
-        return flatTyped + cartLines;
+        const manualLines = document.querySelectorAll('#sheinSkuGroups [data-manual-index]').length;
+        return flatTyped + cartLines + manualLines;
     }
     function showCreateBanner(message, focusEl) {
         if (createBanner) {
@@ -2091,15 +2263,28 @@ document.addEventListener('DOMContentLoaded', () => {
                 el.id === 'customer_id' ? 'يرجى اختيار العميل' : (el.validationMessage || 'يرجى إدخال قيمة صالحة.')));
             return;
         }
-        if (!validatePiecesInline()) {
-            event.preventDefault();
-            const piecesInput = document.getElementById('create_total_pieces_input');
-            if (createBanner) {
-                createBanner.textContent = document.getElementById('piecesInlineError')?.textContent || 'تعذر الحفظ: تحقق من عدد القطع';
-                createBanner.classList.remove('hidden');
+        validatePiecesInline();
+        const piecesInputEl = document.getElementById('create_total_pieces_input');
+        const piecesNow = parseInt(piecesInputEl?.value, 10);
+        if (sheinImportedQuantity !== null) {
+            syncManualLinesToPieces();
+            if (sheinImportedQuantity === 0) {
+                event.preventDefault();
+                showCreateBanner('تعذر الحفظ: لا توجد سطور SHEIN في الطلب؛ اجلب سلة أو امسح رابط السلة.', piecesInputEl);
+                return;
             }
-            (createBanner || piecesInput)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            setTimeout(() => piecesInput?.focus({ preventScroll: true }), 0);
+            if (!Number.isInteger(piecesNow) || piecesNow < sheinImportedQuantity) {
+                const linePieces = sheinImportedQuantity + manualLineCards().length;
+                if (!window.confirm(`عدد القطع (${Number.isInteger(piecesNow) ? piecesNow : 0}) أقل من قطع سطور الطلب (${linePieces}). هل تريد الحفظ بعدد قطع السطور؟`)) {
+                    event.preventDefault();
+                    showCreateBanner('تعذر الحفظ: عدد القطع أقل من قطع سطور الطلب — ارفع العدد أو احذف سطرًا من السلة.', piecesInputEl);
+                    return;
+                }
+                if (piecesInputEl) piecesInputEl.value = String(linePieces);
+            }
+        } else if (!Number.isInteger(piecesNow) || piecesNow < 1) {
+            event.preventDefault();
+            showCreateBanner('تعذر الحفظ: أدخل عدد قطع صحيحًا أكبر من صفر.', piecesInputEl);
             return;
         }
         const typedLines = countTypedOrderLines();

@@ -52,7 +52,10 @@ function yaman_order_edit_subtotal_after_line_changes(float $storedSubtotal, arr
         $id = (int)($item['id'] ?? 0);
         $lineTotal = round((float)($item['total'] ?? 0), 2);
         if ($id > 0) $postedById[$id] = $lineTotal;
-        else $delta += $lineTotal;
+        // A manual line created by raising عدد القطع lives inside the typed
+        // order total (F4): its price is stored on the line but must not
+        // move the subtotal on the save that creates it.
+        elseif (empty($item['_manual_new'])) $delta += $lineTotal;
     }
     $transferred = [];
     foreach ($damagedItems as $item) {

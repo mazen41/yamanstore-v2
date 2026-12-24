@@ -196,9 +196,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order) && yaman_order_status
     }
 
     $line_errors = [];
-    if (!$original_items && ($order['flat_item_count'] ?? null) !== null) {
-        $posted_items = [];
-    } else {
+    // Posted lines are filtered the same for flat orders: manual lines
+    // raised via عدد القطع must survive even with no stored lines.
+    {
     $originalItemIds = [];
     foreach ($original_items as $originalItem) $originalItemIds[(int)$originalItem['id']] = true;
     $posted_items = array_values(array_filter(is_array($posted_items) ? $posted_items : [], static function ($item) use (&$line_errors, $original_items, $originalItemIds): bool {
@@ -206,18 +206,21 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order) && yaman_order_status
         $id = max(0, (int)($item['id'] ?? 0));
         $name = trim((string)($item['name'] ?? ''));
         $sku = trim((string)($item['sku'] ?? ''));
+        // Manual lines exist only because عدد القطع was raised past the
+        // stored/fetched pieces; they post with manual_line=1, qty=1.
+        $isManualLine = !empty($item['manual_line']);
         $priceValue = $item['unit_price_sar'] ?? $item['unit_price'] ?? '';
         $hasPrice = (is_numeric($priceValue) && is_finite((float)$priceValue) && (float)$priceValue > 0)
             || (is_numeric($item['total'] ?? null) && is_finite((float)$item['total']) && (float)$item['total'] > 0);
-        if ($id === 0 && $name === '' && $sku === '' && !$hasPrice) return false;
-        // New product lines only come from a fetched SHEIN cart (marked
-        // _shein_imported above). Existing lines, manual ones included,
-        // keep saving by their id; any other new line is rejected.
-        if (empty($item['_shein_imported']) && !isset($originalItemIds[$id])) {
-            $line_errors[] = 'لا يمكن إضافة سطر منتج يدوي جديد؛ السطور الجديدة تأتي من سلة SHEIN فقط.';
+        if ($id === 0 && $name === '' && $sku === '' && !$hasPrice && !$isManualLine) return false;
+        // New lines come from a fetched SHEIN cart (_shein_imported) or from
+        // raising عدد القطع (manual_line). Existing lines keep saving by
+        // id; any other new line is rejected.
+        if (empty($item['_shein_imported']) && !$isManualLine && !isset($originalItemIds[$id])) {
+            $line_errors[] = 'لا يمكن إضافة سطر منتج يدوي جديد إلا برفع عدد القطع؛ السطور الجديدة تأتي من سلة SHEIN أو من رفع عدد القطع.';
             return false;
         }
-        $isGenericManual = ($name === 'قطع يدوية' && $sku === '');
+        $isGenericManual = ($name === 'قطع يدوية' && $sku === '') || $isManualLine;
         // A line carrying only an SKU (or only a price) is valid, as at create time;
         // its name may be empty and is preserved from the stored line on save.
         if (!$isGenericManual && $sku === '' && !$hasPrice) {
@@ -238,7 +241,21 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order) && yaman_order_status
     }));
     }
     if ($line_errors) $error_message = implode(' ', array_unique($line_errors));
-    if ($error_message === '' && $original_items && !$editImport && isset($_POST['edit_total_pieces']) && $_POST['edit_total_pieces'] !== '') {
+    // Mark pieces-raised manual lines before totals: their price is stored
+    // on the line but never moves the typed/stored total (F4).
+    if (is_array($posted_items)) {
+        foreach ($posted_items as &$postedRow) {
+            if (!empty($postedRow['manual_line']) && (int)($postedRow['id'] ?? 0) === 0) {
+                $postedRow['_manual_new'] = true;
+                if (trim((string)($postedRow['name'] ?? '')) === '') $postedRow['name'] = 'منتج يدوي';
+                $postedRow['quantity'] = 1;
+            }
+        }
+        unset($postedRow);
+    }
+    $postedTotalPieces = null;
+    if ($error_message === '' && isset($_POST['edit_total_pieces']) && $_POST['edit_total_pieces'] !== ''
+        && ($original_items || $editImport || ($order['flat_item_count'] ?? null) !== null)) {
         $postedTotalPieces = max(0, min(10000, (int)$_POST['edit_total_pieces']));
         $fetchedPiecesCount = 0;
         $currentPiecesCount = 0;
@@ -249,15 +266,31 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order) && yaman_order_status
                 $fetchedPiecesCount += $q;
             }
         }
+        // Legacy flat order with no stored lines: the stored flat count is
+        // the baseline and posted manual lines are the excess over it.
+        $flatBaselinePieces = (!$original_items && !$editImport && ($order['flat_item_count'] ?? null) !== null)
+            ? max(0, (int)$order['flat_item_count']) : 0;
+        $effectivePiecesCount = $currentPiecesCount + $flatBaselinePieces;
         if ($postedTotalPieces < $fetchedPiecesCount) {
             $error_message = 'عدد القطع لا يمكن أن يكون أقل من عدد القطع المجلوبة من SHEIN (' . $fetchedPiecesCount . ').';
-        } elseif ($postedTotalPieces < $currentPiecesCount) {
-            $error_message = 'عدد القطع أقل من قطع سطور الطلب (' . $currentPiecesCount . ').';
-        } elseif ($postedTotalPieces > $currentPiecesCount) {
-            // Extra pieces used to become empty manual lines; they no longer
-            // can. Raise a line quantity instead.
-            $error_message = 'عدد القطع أكبر من قطع سطور الطلب (' . $currentPiecesCount . ')؛ عدّل كمية سطر بدل إضافة قطع يدوية.';
+        } elseif ($postedTotalPieces < $effectivePiecesCount && $flatBaselinePieces === 0) {
+            // The form warns/asks and normalises before submit; a mismatch
+            // here is a stale POST, refused visibly rather than trapped.
+            $error_message = 'عدد القطع أقل من قطع سطور الطلب (' . $effectivePiecesCount . ').';
+        } elseif ($postedTotalPieces > $effectivePiecesCount) {
+            // Raising عدد القطع past the lines creates qty=1 manual lines:
+            // posted manual rows fill most of the excess, any remainder
+            // becomes empty manual lines that still save and sort.
+            for ($extra = $effectivePiecesCount; $extra < $postedTotalPieces; $extra++) {
+                $posted_items[] = [
+                    'id' => 0, 'name' => 'منتج يدوي', 'quantity' => 1, 'unit_price' => '',
+                    'price_edited' => '0', 'total' => '0.00', 'sku' => '', 'status' => 'available',
+                    'notes' => '', 'link' => '', 'manual_line' => '1', '_manual_new' => true,
+                ];
+            }
         }
+        // Flat baseline with fewer pieces is a plain count lowering (no
+        // stored lines to delete); the form asks first, then it saves.
     }
 
     if ($error_message !== '') {
@@ -314,6 +347,12 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order) && yaman_order_status
                 $priceKey = $isSarPrice ? 'unit_price_sar' : 'unit_price';
                 $rawUnitPrice = $item[$priceKey] ?? null;
                 $priceEdited = ($item['price_edited'] ?? '0') === '1';
+                if (!empty($item['_manual_new']) && ($rawUnitPrice === null || trim((string)$rawUnitPrice) === '')) {
+                    $priceEdited = false;
+                    $line_total = 0.0;
+                    $item['total'] = 0.0;
+                    $item['_unit_price_yer'] = 0.0;
+                }
                 if (!$priceEdited && $rawUnitPrice !== null && (!is_scalar($rawUnitPrice) || trim((string)$rawUnitPrice) !== '')) {
                     if ($itemId === 0) {
                         $priceEdited = true;
@@ -350,12 +389,15 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order) && yaman_order_status
                 (float)$order['subtotal_amount'], $original_items, $posted_items, $posted_damaged_items,
                 $manual_override, $manual_subtotal, !$isSheinImportedOrder
             );
-            if (!$original_items && array_key_exists('flat_item_count', $order)) {
-                $flatCount = max(1, (int)($_POST['flat_item_count'] ?? $order['flat_item_count'] ?? 1));
+            if (!$original_items && array_key_exists('flat_item_count', $order) && ($order['flat_item_count'] ?? null) !== null) {
+                $flatCount = max(1, (int)($postedTotalPieces ?? $_POST['flat_item_count'] ?? $order['flat_item_count'] ?? 1));
                 $order['flat_item_count'] = $flatCount;
                 $subtotal_amount = $manual_override ? $manual_subtotal : (float)$order['subtotal_amount'];
             } elseif ($editImport) {
                 $order['flat_item_count'] = null;
+            } elseif (($order['flat_item_count'] ?? null) !== null && $postedTotalPieces !== null) {
+                // Keep the flat count in step with pieces-raised manual lines.
+                $order['flat_item_count'] = max(1, $postedTotalPieces);
             }
             $expected_existing_tax = round(max(0, (float)$order['total_amount'] + (float)$order['shipping_cost']) * ($configured_tax_rate / 100), 2);
             $preserve_financial_values = !$manual_override &&
@@ -567,6 +609,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order) && yaman_order_status
                 $item_link   = $item['link'] ?? ($item['link_hidden'] ?? '');
                 $item_id     = intval($item['id'] ?? 0);
                 $item_name   = trim((string)($item['name'] ?? ''));
+                if ($item_name === '' && !empty($item['_manual_new'])) $item_name = 'منتج يدوي';
                 if ($item_name === '' && $item_id > 0 && isset($existing_items_map[$item_id])) {
                     $item_name = (string)($existing_items_map[$item_id]['product_name'] ?? '');
                 }
@@ -968,7 +1011,7 @@ include '../../includes/header.php';
             <div id="editValidationBanner" class="hidden mb-4 p-4 rounded-lg border border-red-300 bg-red-50 text-red-800 font-bold text-sm" role="alert">تعذر الحفظ: تحقق من الحقول المظللة</div>
             <?php echo yaman_csrf_field(); ?>
             <input type="hidden" name="order_updated_at" value="<?php echo htmlspecialchars((string)($order['updated_at'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>">
-            <?php if (($order['flat_item_count'] ?? null) !== null): ?><div class="mb-5 rounded-xl border border-gray-200 bg-white p-5"><h3 class="mb-3 text-lg font-bold">بيانات الطلب</h3><label class="block text-sm font-semibold">عدد القطع<input type="number" name="flat_item_count" value="<?php echo (int)$order['flat_item_count']; ?>" min="1" step="1" class="form-input mt-1"></label><div class="mt-2 text-sm text-gray-600">الإجمالي الحالي: <?php echo number_format((float)$order['subtotal_amount'], 2, '.', ','); ?> ريال — لتعديله فعّل «التعديل اليدوي» وعدّل حقل «المجموع الفرعي» في الملخص المالي.</div></div><?php endif; ?>
+            <?php if (($order['flat_item_count'] ?? null) !== null): ?><div class="mb-5 rounded-xl border border-gray-200 bg-white p-5"><h3 class="mb-3 text-lg font-bold">بيانات الطلب</h3><label class="block text-sm font-semibold">عدد القطع<input type="number" name="flat_item_count" id="flat_item_count_input" value="<?php echo (int)$order['flat_item_count']; ?>" min="1" step="1" class="form-input mt-1"></label><div class="mt-2 text-sm text-gray-600">الإجمالي الحالي: <?php echo number_format((float)$order['subtotal_amount'], 2, '.', ','); ?> ريال — لتعديله فعّل «التعديل اليدوي» وعدّل حقل «المجموع الفرعي» في الملخص المالي.</div></div><?php endif; ?>
             <?php $sheinImportEndpoint = 'ajax/fetch_shein_cart.php'; $sheinOrderLinkSelector = '#order_link'; $sheinExistingLinesCounter = true; include '../../includes/shein_cart_import_form.php'; ?>
             <?php if ($isSheinImportedOrder && (float)($order['shein_exchange_rate_sar_yer'] ?? 0) > 0): ?>
                 <div class="mb-5 rounded-lg border border-purple-200 bg-purple-50 p-3 text-sm text-purple-900">
@@ -1199,14 +1242,17 @@ include '../../includes/header.php';
                             <input type="hidden" name="manual_final_total"           id="manual_final_total_hidden"         value="<?php echo number_format($val_final, 2, '.', ''); ?>">
                             <div id="manualTotalsWarning" class="hidden mx-5 mt-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm font-semibold text-amber-900" role="alert"></div>
                             <div class="p-5 space-y-1">
-                                <?php if (!empty($original_items)):
-                                    $editTotalPieces = array_sum(array_map(static fn($i) => max(1, (int)($i['quantity'] ?? 1)), $original_items));
+                                <?php if (!empty($original_items) || ($order['flat_item_count'] ?? null) !== null):
+                                    $editTotalPieces = !empty($original_items)
+                                        ? array_sum(array_map(static fn($i) => max(1, (int)($i['quantity'] ?? 1)), $original_items))
+                                        : (int)$order['flat_item_count'];
+                                    $editBaselinePieces = empty($original_items) ? (int)$order['flat_item_count'] : 0;
                                 ?>
                                 <div class="money-input-group">
                                     <label><span>إجمالي القطع:</span></label>
                                     <div class="input-wrapper">
                                         <span class="currency">قطعة</span>
-                                        <input type="number" name="edit_total_pieces" id="edit_total_pieces_input" min="0" max="10000" step="1" class="form-input text-indigo-700 border-indigo-200 focus:border-indigo-500" value="<?php echo (int)$editTotalPieces; ?>">
+                                        <input type="number" name="edit_total_pieces" id="edit_total_pieces_input" min="0" max="10000" step="1" data-baseline-pieces="<?php echo (int)$editBaselinePieces; ?>" class="form-input text-indigo-700 border-indigo-200 focus:border-indigo-500" value="<?php echo (int)$editTotalPieces; ?>">
                                     </div>
                                     <p id="editPiecesInlineError" class="hidden text-xs font-semibold text-red-600 mt-1" role="alert"></p>
                                 </div>
@@ -1629,9 +1675,20 @@ document.addEventListener('DOMContentLoaded', () => {
                 editPiecesInput.setCustomValidity('يرجى إدخال عدد قطع صالح.');
             }
         });
-        editPiecesInput.addEventListener('input', () => { editPiecesInput.setCustomValidity(''); validateEditPieces(); });
+        editPiecesInput.addEventListener('input', () => {
+            editPiecesInput.setCustomValidity('');
+            editPiecesInput.dataset.userEdited = '1';
+            syncManualEditRows();
+            validateEditPieces();
+        });
+        document.getElementById('flat_item_count_input')?.addEventListener('input', event => {
+            editPiecesInput.value = event.target.value;
+            editPiecesInput.dispatchEvent(new Event('input', { bubbles: true }));
+        });
     }
     document.addEventListener('yaman:shein-cart-change', event => {
+        const piecesEl = document.getElementById('edit_total_pieces_input');
+        if (piecesEl) delete piecesEl.dataset.userEdited;
         editImportedQuantity = event.detail ? (Number(event.detail.item_count) || 0) : 0;
         editImportedSkuPieces = event.detail
             ? (event.detail.items || []).filter(item => !item._removed && String(item.goods_sn || '').trim() !== '')
@@ -1683,16 +1740,33 @@ document.addEventListener('DOMContentLoaded', () => {
         clearEditInlineErrors(editForm);
         if (editBanner) editBanner.classList.add('hidden');
 
-        if (!validateEditPieces()) {
-            event.preventDefault();
-            const piecesInput = document.getElementById('edit_total_pieces_input');
-            if (editBanner) {
-                editBanner.textContent = document.getElementById('editPiecesInlineError')?.textContent || 'تعذر الحفظ: تحقق من عدد القطع';
-                editBanner.classList.remove('hidden');
+        validateEditPieces();
+        const piecesInput = document.getElementById('edit_total_pieces_input');
+        if (piecesInput) {
+            syncManualEditRows();
+            const baseline = parseInt(piecesInput.dataset.baselinePieces || '0', 10) || 0;
+            const effectivePieces = baseline + editLiveLineCounts().totalPieces;
+            const piecesNow = parseInt(piecesInput.value, 10);
+            if (!Number.isInteger(piecesNow) || piecesNow < effectivePieces) {
+                const loweringFlatCount = baseline > 0 && Number.isInteger(piecesNow) && piecesNow >= 1;
+                const question = loweringFlatCount
+                    ? `عدد القطع (${piecesNow}) أقل من العدد الحالي (${effectivePieces}). هل تريد الحفظ بالعدد الأقل؟`
+                    : `عدد القطع (${Number.isInteger(piecesNow) ? piecesNow : 0}) أقل من قطع سطور الطلب (${effectivePieces}). هل تريد الحفظ بعدد قطع السطور؟`;
+                if (!window.confirm(question)) {
+                    event.preventDefault();
+                    if (editBanner) {
+                        editBanner.textContent = document.getElementById('editPiecesInlineError')?.textContent || 'تعذر الحفظ: تحقق من عدد القطع';
+                        editBanner.classList.remove('hidden');
+                        editBanner.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    }
+                    setTimeout(() => piecesInput.focus({ preventScroll: true }), 350);
+                    return;
+                }
+                if (!loweringFlatCount) piecesInput.value = String(effectivePieces);
+                delete piecesInput.dataset.userEdited;
+                const flatInput = document.getElementById('flat_item_count_input');
+                if (flatInput) flatInput.value = piecesInput.value;
             }
-            piecesInput?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            setTimeout(() => piecesInput?.focus({ preventScroll: true }), 0);
-            return;
         }
 
         if (!editForm.checkValidity()) {
@@ -1712,8 +1786,14 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
 
+        manualEditRows().forEach(row => {
+            const priceInput = row.querySelector('.item-unit-price');
+            const totalInput = row.querySelector('.item-total');
+            if (priceInput && priceInput.value.trim() === '' && totalInput) totalInput.value = '0.00';
+        });
         const invalidPrice = [...document.querySelectorAll('.price-edited-flag')].find(flag => {
             if (flag.value !== '1') return false;
+            if (flag.closest('.item-row')?.dataset.manualLine === '1') return false;
             const input = flag.closest('.item-row')?.querySelector('.item-unit-price');
             return !input || input.value.trim() === '' || !Number.isFinite(Number(input.value)) || Number(input.value) < 0;
         });
@@ -1785,26 +1865,101 @@ function editLiveLineCounts() {
     return { skuPieces, totalPieces };
 }
 
+// Manual lines are created only by raising عدد القطع past the live line
+// pieces (7 -> 10 creates 3 qty=1 rows, editable SKU/name/price). They post
+// with manual_line=1 and save as sortable order_items; their price never
+// moves the stored/typed total on the save that creates them (F4).
+function manualEditRows() {
+    return Array.from(document.querySelectorAll('#items-container .item-row[data-manual-line="1"]'));
+}
+function manualEditRowHasData(row) {
+    const name = row.querySelector('input[name$="[name]"]')?.value.trim() || '';
+    const sku = row.querySelector('input[name$="[sku]"]')?.value.trim() || '';
+    const price = row.querySelector('.item-unit-price')?.value.trim() || '';
+    return name !== '' || sku !== '' || (price !== '' && Number(price) > 0);
+}
+function appendManualEditRow() {
+    const tbody = document.getElementById('items-container');
+    if (!tbody) return;
+    const index = itemIndex++;
+    const row = document.createElement('tr');
+    row.className = 'item-row border-b last:border-0';
+    row.dataset.manualLine = '1';
+    row.dataset.originalTotal = '0.00';
+    row.dataset.originalSar = '0.00';
+    row.innerHTML = `
+        <td class="p-2">
+            <input type="hidden" name="items[${index}][id]" value="0">
+            <input type="hidden" name="items[${index}][status]" value="available">
+            <input type="hidden" name="items[${index}][notes_hidden]" value="">
+            <input type="hidden" name="items[${index}][link_hidden]" value="">
+            <input type="hidden" name="items[${index}][price_edited]" value="0" class="price-edited-flag">
+            <input type="hidden" name="items[${index}][manual_line]" value="1">
+            <input type="text" name="items[${index}][name]" value="" class="form-input text-sm" placeholder="اسم المنتج اليدوي (اختياري)">
+        </td>
+        <td class="p-2"><input type="number" name="items[${index}][quantity]" value="1" data-previous-quantity="1" min="1" max="10000" readonly title="سطر يدوي: قطعة واحدة" class="form-input text-center item-quantity text-sm bg-gray-50"></td>
+        <td class="p-2"><label class="text-xs text-gray-500">سعر الوحدة (YER)<input type="number" name="items[${index}][unit_price]" value="" min="0" step="0.01" class="form-input text-center dir-ltr item-unit-price item-unit-price-yer text-sm" data-price-currency="YER" placeholder="0.00"></label></td>
+        <td class="p-2"><input type="number" name="items[${index}][total]" value="0.00" step="0.01" class="form-input text-center dir-ltr item-total text-sm"></td>
+        <td class="p-2"><input type="text" name="items[${index}][sku]" value="" class="form-input text-sm dir-ltr" placeholder="SKU" autocomplete="off" spellcheck="false"></td>
+        <td class="p-2 text-center"><button type="button" class="btn-delete-row" onclick="removeItem(this)" title="حذف">&#10005;</button></td>`;
+    tbody.appendChild(row);
+    const body = document.getElementById('order-items-body');
+    if (body) { body.style.maxHeight = '9999px'; body.style.overflow = 'visible'; }
+    updateItemsBadge();
+}
+// Sync manual rows to pieces - (baseline + non-manual live pieces).
+// Lowering pieces removes manual rows from the end, asking first when a
+// removed row carries typed data; cancelling restores the pieces value.
+function syncManualEditRows() {
+    const piecesInput = document.getElementById('edit_total_pieces_input');
+    if (!piecesInput) return true;
+    const pieces = parseInt(piecesInput.value, 10);
+    if (!Number.isInteger(pieces)) return true;
+    const baseline = parseInt(piecesInput.dataset.baselinePieces || '0', 10) || 0;
+    const manualQty = manualEditRows().length;
+    const nonManualPieces = baseline + Math.max(0, editLiveLineCounts().totalPieces - manualQty);
+    const desired = Math.max(0, pieces - nonManualPieces);
+    const rows = manualEditRows();
+    if (rows.length > desired) {
+        const removing = rows.slice(desired);
+        if (removing.some(manualEditRowHasData)
+            && !window.confirm('تقليل عدد القطع سيحذف ' + removing.length + ' سطرًا يدويًا فيه بيانات مكتوبة. هل تريد الحذف؟')) {
+            piecesInput.value = String(nonManualPieces + rows.length);
+            return false;
+        }
+        removing.forEach(row => row.remove());
+        updateItemsBadge();
+    }
+    while (manualEditRows().length < desired) appendManualEditRow();
+    const flatInput = document.getElementById('flat_item_count_input');
+    if (flatInput) flatInput.value = piecesInput.value;
+    return true;
+}
+
 function validateEditPieces() {
     const piecesInput = document.getElementById('edit_total_pieces_input');
     const errorEl = document.getElementById('editPiecesInlineError');
     if (!piecesInput || !errorEl) return true;
     const { skuPieces, totalPieces } = editLiveLineCounts();
+    const baseline = parseInt(piecesInput.dataset.baselinePieces || '0', 10) || 0;
+    const effectivePieces = baseline + totalPieces;
     const pieces = parseInt(piecesInput.value, 10);
     let message = '';
-    if (totalPieces === 0) {
+    if (effectivePieces === 0) {
         message = 'لا توجد سطور منتجات في الطلب؛ اجلب سلة SHEIN أو أعد تحميل الصفحة.';
     } else if (!Number.isInteger(pieces) || pieces < skuPieces) {
-        message = `عدد القطع (${Number.isInteger(pieces) ? pieces : 0}) أقل من قطع سطور SHEIN (${skuPieces}). ارفع العدد أو احذف سطرًا.`;
-    } else if (pieces < totalPieces) {
-        message = `عدد القطع (${pieces}) أقل من قطع سطور الطلب (${totalPieces}).`;
-    } else if (pieces > totalPieces) {
-        message = `عدد القطع (${pieces}) أكبر من قطع سطور الطلب (${totalPieces}). عدّل كمية سطر بدل إضافة قطع يدوية.`;
+        // Warn only: submit asks and normalises, never traps the save.
+        message = `عدد القطع (${Number.isInteger(pieces) ? pieces : 0}) أقل من قطع سطور SHEIN (${skuPieces}). عند الحفظ سيتم اعتماد عدد قطع السطور.`;
+    } else if (pieces < effectivePieces) {
+        message = baseline > 0
+            ? `عدد القطع (${pieces}) أقل من العدد الحالي (${effectivePieces}). عند الحفظ سيتم تأكيد التقليل.`
+            : `عدد القطع (${pieces}) أقل من قطع سطور الطلب (${effectivePieces}). عند الحفظ سيتم اعتماد عدد قطع السطور.`;
     }
+    // pieces > live lines is fine: the excess is manual lines.
     errorEl.textContent = message;
     errorEl.classList.toggle('hidden', message === '');
     piecesInput.classList.toggle('border-red-500', message !== '');
-    return message === '';
+    return true;
 }
 
 function updateAllTotals() {
@@ -1815,7 +1970,8 @@ function updateAllTotals() {
         const total = Number(row.querySelector('.item-total')?.value || 0);
         const id = Number(row.querySelector('input[name$="[id]"]')?.value || 0);
         if (id > 0) postedById.set(id, total);
-        else subtotalDelta += total;
+        // Pieces-raised manual lines live inside the typed total (F4).
+        else if (row.dataset.manualLine !== '1') subtotalDelta += total;
     });
     const transferred = new Set();
     document.querySelectorAll('#modification-table-body .modification-row').forEach(row => {
@@ -1845,7 +2001,14 @@ function updateAllTotals() {
     const piecesInput = document.getElementById('edit_total_pieces_input');
     if (piecesInput) {
         piecesInput.min = '0';
-        piecesInput.value = String(editLiveLineCounts().totalPieces);
+        // Auto-adjust to live lines unless the admin typed a lower count
+        // that submit still has to ask about (warn/ask, never trap).
+        if (piecesInput.dataset.userEdited !== '1') {
+            const baseline = parseInt(piecesInput.dataset.baselinePieces || '0', 10) || 0;
+            piecesInput.value = String(baseline + editLiveLineCounts().totalPieces);
+            const flatInput = document.getElementById('flat_item_count_input');
+            if (flatInput) flatInput.value = piecesInput.value;
+        }
     }
     updateItemsBadge();
     document.dispatchEvent(new CustomEvent('yaman:existing-lines-change'));
@@ -1908,6 +2071,16 @@ function updateAllTotals() {
 function removeItem(button) {
     const row = button.closest('.item-row');
     if (!row) return;
+    const piecesEl = document.getElementById('edit_total_pieces_input');
+    if (piecesEl) delete piecesEl.dataset.userEdited;
+    if (row.dataset.manualLine === '1') {
+        // A pieces-raised manual line was never in the total: deleting it
+        // must not create a damaged deduction either.
+        row.remove();
+        updateItemsBadge();
+        updateAllTotals();
+        return;
+    }
     const name = row.querySelector('input[name$="[name]"], textarea[name$="[name]"]')?.value.trim() || '';
     const total = Number(row.querySelector('.item-total')?.value || 0);
     const sku = row.querySelector('input[name$="[sku]"]')?.value.trim() || '';

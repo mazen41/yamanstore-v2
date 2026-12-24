@@ -13,13 +13,15 @@ if ($createSrc === false || $editSrc === false || $sheinJsSrc === false) {
 $checks = [
     'create.php preserves existing SKUs in renderSheinProductGroups' =>
         str_contains($createSrc, "existing[idx] = {") && str_contains($createSrc, "sku:   group.querySelector('.shein-sku')?.value   || ''"),
-    'create.php cart change replaces SKU groups with fetched lines' =>
-        str_contains($createSrc, "document.getElementById('sheinSkuGroups')?.replaceChildren();"),
-    'create.php extra pieces never become manual rows' =>
-        !str_contains($createSrc, 'manualExtraRows') && !str_contains($createSrc, "manual_extra_rows']"),
-    'edit.php extra pieces are refused, existing SKUs preserved' =>
-        str_contains($editSrc, "elseif (\$postedTotalPieces > \$currentPiecesCount)")
-        && !str_contains($editSrc, "'name' => 'قطع يدوية'")
+    'create.php cart change drops flat SKU cards but keeps manual lines' =>
+        str_contains($createSrc, "document.querySelectorAll('#sheinSkuGroups [data-shein-index]').forEach(card => card.remove());")
+        && str_contains($createSrc, 'orphanedManual'),
+    'create.php extra pieces become manual rows only via pieces, legacy key ignored' =>
+        str_contains($createSrc, 'function syncManualLinesToPieces()')
+        && !str_contains($createSrc, "manual_extra_rows']"),
+    'edit.php extra pieces become manual lines, existing SKUs preserved' =>
+        str_contains($editSrc, 'function syncManualEditRows()')
+        && str_contains($editSrc, "'manual_line' => '1', '_manual_new' => true")
         && str_contains($editSrc, "\$safe_sku = (!empty(\$sku_value)) ? \$sku_value : (\$existing_item['shein_sku'] ?? null);"),
     'shein_cart_import.js has no manual rows to append' =>
         !str_contains($sheinJsSrc, 'manualRows') && !str_contains($sheinJsSrc, 'requestedLineCount'),
