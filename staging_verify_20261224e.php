@@ -49,7 +49,7 @@ $out['bs'] = ['period_result' => round(yaman_ledger_retained_earnings($db, '2026
 // Account 1205 current state + journal footprint.
 $acc = $db->query("SELECT id, code, name, type, currency, is_active FROM accounts WHERE code='1205'")->fetch(PDO::FETCH_ASSOC);
 if ($acc) {
-    $stmt = $db->prepare("SELECT COUNT(*) lines, COALESCE(SUM(CASE WHEN type='debit' THEN amount ELSE -amount END),0) net FROM journal_entry_items WHERE account_id=?");
+    $stmt = $db->prepare("SELECT COUNT(*) line_count, COALESCE(SUM(CASE WHEN type='debit' THEN amount ELSE -amount END),0) net FROM journal_entry_items WHERE account_id=?");
     $stmt->execute([(int)$acc['id']]);
     $acc['journal'] = $stmt->fetch(PDO::FETCH_ASSOC);
 }
