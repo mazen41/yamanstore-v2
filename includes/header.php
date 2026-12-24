@@ -484,6 +484,34 @@ $app_base   = ($__doc_root !== '' && $__app_dir !== '' && strncasecmp($__app_dir
             background-color: rgba(255, 255, 255, 0.1);
             border-right: 4px solid white;
         }
+
+        /* Off-canvas sidebar (below md): starts closed, never widens the
+           page. In RTL the closed sidebar is translated past the right
+           edge; without an overflow guard that creates sideways scroll
+           and the sidebar shows when the page is swiped. Explicit rules
+           here also keep it closed even if the Tailwind CDN is slow. */
+        html, body {
+            overflow-x: hidden;
+            overflow-x: clip;
+        }
+
+        @media (max-width: 767.98px) {
+            #sidebar {
+                transform: translateX(100%);
+                visibility: hidden;
+                transition: transform 0.3s ease, visibility 0.3s ease;
+            }
+
+            #sidebar.sidebar-is-open {
+                transform: translateX(0);
+                visibility: visible;
+            }
+
+            #mainContent {
+                margin-right: 0;
+                max-width: 100vw;
+            }
+        }
     </style>
 
     <!-- jQuery -->
@@ -508,7 +536,7 @@ $app_base   = ($__doc_root !== '' && $__app_dir !== '' && strncasecmp($__app_dir
 
     <!-- Left Sidebar -->
     <aside id="sidebar"
-        class="fixed top-0 right-0 z-40 w-64 h-screen transition-transform translate-x-full sm:translate-x-0">
+        class="fixed top-0 right-0 z-40 w-64 h-screen transition-transform translate-x-full md:translate-x-0">
         <div class="h-full gradient-bg shadow-lg flex flex-col">
             <!-- Logo and System Name -->
             <div class="sidebar-brand px-5 py-6 border-b border-gray-200"
@@ -778,7 +806,7 @@ $app_base   = ($__doc_root !== '' && $__app_dir !== '' && strncasecmp($__app_dir
     </nav>
 
     <!-- Main Content -->
-    <main id="mainContent" class="pt-16 main-content sm:mr-64 transition-all duration-300">
+    <main id="mainContent" class="pt-16 main-content md:mr-64 transition-all duration-300">
 
         <script>
             // Theme toggle: switches <html class="dark"> and saves to localStorage ("theme")
@@ -806,9 +834,13 @@ $app_base   = ($__doc_root !== '' && $__app_dir !== '' && strncasecmp($__app_dir
 
             // Initialize sidebar
             document.addEventListener('DOMContentLoaded', function () {
-                // Ensure sidebar is visible on desktop
-                if (window.innerWidth >= 640) { // sm breakpoint
-                    document.getElementById('sidebar').classList.remove('translate-x-full');
+                // Ensure sidebar is visible on desktop, closed off-canvas below md
+                var sidebar = document.getElementById('sidebar');
+                if (window.innerWidth >= 768) { // md breakpoint
+                    sidebar.classList.remove('translate-x-full');
+                } else {
+                    sidebar.classList.add('translate-x-full');
+                    sidebar.classList.remove('sidebar-is-open');
                 }
             });
 
@@ -825,6 +857,7 @@ $app_base   = ($__doc_root !== '' && $__app_dir !== '' && strncasecmp($__app_dir
 
                 // Show sidebar with animation
                 sidebar.classList.remove('translate-x-full');
+                sidebar.classList.add('sidebar-is-open');
                 sidebar.classList.add('sidebar-animation-in');
                 setTimeout(() => {
                     sidebar.classList.remove('sidebar-animation-in');
@@ -838,6 +871,7 @@ $app_base   = ($__doc_root !== '' && $__app_dir !== '' && strncasecmp($__app_dir
                 sidebar.classList.add('sidebar-animation-out');
                 setTimeout(() => {
                     sidebar.classList.add('translate-x-full');
+                    sidebar.classList.remove('sidebar-is-open');
                     sidebar.classList.remove('sidebar-animation-out');
                 }, 300);
             });
@@ -853,12 +887,19 @@ $app_base   = ($__doc_root !== '' && $__app_dir !== '' && strncasecmp($__app_dir
                 }
             });
 
-            // Handle window resize
+            // Handle window resize: only when crossing the md breakpoint,
+            // so phone keyboard/URL-bar resizes don't slam the sidebar shut.
+            var sidebarWasDesktop = window.innerWidth >= 768;
             window.addEventListener('resize', function () {
-                if (window.innerWidth >= 640) { // sm breakpoint
+                var isDesktop = window.innerWidth >= 768;
+                if (isDesktop === sidebarWasDesktop) return;
+                sidebarWasDesktop = isDesktop;
+                if (window.innerWidth >= 768) { // md breakpoint
                     document.getElementById('sidebar').classList.remove('translate-x-full');
+                    document.getElementById('sidebar').classList.remove('sidebar-is-open');
                 } else {
                     document.getElementById('sidebar').classList.add('translate-x-full');
+                    document.getElementById('sidebar').classList.remove('sidebar-is-open');
                 }
             });
 

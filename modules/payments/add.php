@@ -589,14 +589,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 include '../../includes/header.php';
 ?>
+<style>
+    /* Phone: one-column payment form, no sideways scroll. 16px inputs
+       stop iOS focus-zoom shifting the layout under the sidebar. */
+    @media (max-width: 767.98px) {
+        .payment-add-page { overflow-x: hidden; max-width: 100vw; }
+        .payment-add-page, .payment-add-page * { box-sizing: border-box; }
+        .payment-add-head { flex-direction: column; align-items: stretch !important; gap: 0.75rem; }
+        .payment-add-head a { width: 100%; justify-content: center; }
+        .payment-add-form { padding: 1rem !important; }
+        .payment-add-form input,
+        .payment-add-form select,
+        .payment-add-form textarea { font-size: 16px; max-width: 100%; min-width: 0; }
+    }
+</style>
 
-<div class="min-h-screen bg-gray-50 py-6" dir="rtl">
+<div class="payment-add-page min-h-screen bg-gray-50 py-6" dir="rtl">
     <div class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
 
         <!-- Header Section -->
         <div class="bg-white shadow rounded-lg mb-6">
             <div class="px-6 py-4 border-b border-gray-200">
-                <div class="flex items-center justify-between">
+                <div class="payment-add-head flex items-center justify-between">
                     <div>
                         <h1 class="text-2xl font-bold text-gray-900">إضافة دفعة جديدة</h1>
                         <p class="text-gray-600 mt-1">
@@ -632,7 +646,7 @@ include '../../includes/header.php';
                 <h2 class="text-lg font-semibold text-gray-800">بيانات الدفعة</h2>
             </div>
 
-            <form method="POST" class="p-6" enctype="multipart/form-data">
+            <form method="POST" class="payment-add-form p-6" enctype="multipart/form-data">
                 <?php echo yaman_csrf_field(); ?>
                 <!-- Hidden fields for IDs -->
                 <input type="hidden" name="customer_id" value="<?php echo $customer_id; ?>">

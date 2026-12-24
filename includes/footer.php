@@ -1,7 +1,7 @@
     </main> <!-- End of main content -->    
 
     <!-- Footer -->
-    <footer class="bg-white shadow-inner text-gray-600 py-4 sm:mr-64 transition-all duration-300">
+    <footer class="bg-white shadow-inner text-gray-600 py-4 md:mr-64 transition-all duration-300">
         <div class="px-6 mx-auto">
             <div class="flex flex-col md:flex-row justify-between items-center">
                 <div class="mb-4 md:mb-0">
