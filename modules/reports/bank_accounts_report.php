@@ -132,7 +132,27 @@ foreach ($all_transactions as &$txn) {
     $txn['signed_amount'] = $sign * abs((float)$txn['amount']);
 }
 unset($txn);
-$all_transactions = yaman_running_balances($all_transactions);
+// Anchor each account's running balance to its real balance: mirror tables
+// miss some journal movements (e.g. the 500,000 opening has no
+// cash_transactions row), so opening = actual balance - sum of shown rows.
+$logOpenings = [];
+try {
+    $signedByKey = [];
+    foreach ($all_transactions as $txn) $signedByKey[$txn['account_key']] = ($signedByKey[$txn['account_key']] ?? 0) + $txn['signed_amount'];
+    $cashActual = (float)$db->query("SELECT COALESCE(SUM(CASE WHEN jei.type='debit' THEN jei.amount ELSE -jei.amount END),0)
+        FROM journal_entry_items jei JOIN accounts a ON a.id=jei.account_id WHERE a.code='1000'")->fetchColumn();
+    $bankActual = [];
+    foreach ($db->query("SELECT id, current_balance FROM bank_accounts")->fetchAll(PDO::FETCH_ASSOC) as $b) {
+        $bankActual[(int)$b['id']] = (float)$b['current_balance'];
+    }
+    foreach ($signedByKey as $key => $sum) {
+        if ($key === 'cash_transactions') $actual = $cashActual;
+        elseif (preg_match('/^(?:bank_transactions|bank_account_transactions):(\d+)$/', $key, $m)) $actual = $bankActual[(int)$m[1]] ?? $sum;
+        else $actual = $sum;
+        $logOpenings[$key] = round($actual - $sum, 2);
+    }
+} catch (Throwable $e) { $logOpenings = []; }
+$all_transactions = yaman_running_balances($all_transactions, $logOpenings);
 
 // ========================================================================
 // تطبيق الفلاتر والترتيب 

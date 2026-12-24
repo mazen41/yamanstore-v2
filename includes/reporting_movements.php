@@ -140,7 +140,7 @@ function yaman_cash_flow(PDO $db, string $fromDate, string $toDate): array
  * Rows: each with account_key, date, seq, signed_amount. Computed per
  * account in date order over ALL rows (before any display filtering).
  */
-function yaman_running_balances(array $rows): array
+function yaman_running_balances(array $rows, array $openings = []): array
 {
     $order = array_keys($rows);
     usort($order, static function ($a, $b) use ($rows) {
@@ -151,7 +151,7 @@ function yaman_running_balances(array $rows): array
     $balances = [];
     foreach ($order as $i) {
         $key = (string)$rows[$i]['account_key'];
-        $before = $balances[$key] ?? 0.0;
+        $before = $balances[$key] ?? (float)($openings[$key] ?? 0.0);
         $after = round($before + (float)$rows[$i]['signed_amount'], 2);
         $rows[$i]['balance_before'] = round($before, 2);
         $rows[$i]['balance_after'] = $after;
