@@ -317,17 +317,14 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             $manualExtraRowsSum = round($manualExtraRowsSum + $rowTotal, 2);
             $manualExtraRows[] = ['upload_index' => $mIdx, 'name' => $rowName, 'sku' => $rowSku, 'total' => $rowTotal];
         }
-        $extraManualTotal = $manualExtraRows
-            ? $manualExtraRowsSum
-            : (($submittedTotalAmount - $effectiveSheinTotalYer) > 0.01
-                ? round($submittedTotalAmount - $effectiveSheinTotalYer, 2)
-                : 0.0);
+        // F4: typed total is standalone; never synthesize a manual line from the difference.
+        $extraManualTotal = $manualExtraRows ? $manualExtraRowsSum : 0.0;
         if (($fetchedCount + $extraManualCount) > $maxOrderQuantity || ($effectiveSheinTotalYer + $extraManualTotal) > $maxOrderTotal) {
             $errors[] = 'تعذر حفظ الطلب بسبب تجاوز الحد المسموح لإجمالي الطلب أو عدد القطع.';
         }
 
         $combinedCount = $fetchedCount + $extraManualCount;
-        $combinedTotal = round($effectiveSheinTotalYer + $extraManualTotal, 2);
+        $combinedTotal = round($submittedTotalAmount, 2); // F4 typed total wins
         $items = [[
             'product_link' => trim((string)($submittedCartItems['product_link'] ?? '')),
             'item_count' => $combinedCount,
@@ -1780,7 +1777,7 @@ document.addEventListener('DOMContentLoaded', () => {
             row.total = event.target.value;
             manualTotal = Math.round(manualExtraRows.reduce((sum, r) => sum + Math.max(0, parseFloat(r.total) || 0), 0) * 100) / 100;
             const totalInput = document.querySelector('input[name="items[0][total]"]');
-            if (totalInput && sheinImportedQuantity !== null) {
+            if (totalInput && sheinImportedQuantity !== null && !totalInput.dataset.userEdited) {
                 totalInput.value = (sheinImportedTotalYer + manualTotal).toFixed(2);
             }
             updateTotals();
@@ -1801,7 +1798,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (quantityInput && sheinImportedQuantity !== null) {
             quantityInput.value = String(sheinImportedQuantity + manualQuantity);
         }
-        if (totalInput && sheinImportedQuantity !== null) {
+        if (totalInput && sheinImportedQuantity !== null && !totalInput.dataset.userEdited) {
             totalInput.value = (sheinImportedTotalYer + manualTotal).toFixed(2);
         }
         renderManualPieceRows();
