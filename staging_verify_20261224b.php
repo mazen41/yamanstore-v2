@@ -110,6 +110,12 @@ if ($action === 'repair_rate') {
         $upd = $db->prepare('UPDATE order_approval_items SET total = ?, unit_price_yer = ? WHERE id = ?');
         foreach ($rows as $r) $upd->execute([$r['new_total'], $r['new_unit_yer'], $r['id']]);
         $db->prepare("UPDATE order_approvals SET shein_exchange_rate_sar_yer = ? WHERE status='pending'")->execute([$rate]);
+        // Header totals follow the repaired lines (minus stored discounts).
+        $db->exec("UPDATE order_approvals oa SET
+            oa.subtotal_amount = (SELECT COALESCE(SUM(total),0) FROM order_approval_items WHERE approval_id = oa.id),
+            oa.total_after_discounts = GREATEST(0, (SELECT COALESCE(SUM(total),0) FROM order_approval_items WHERE approval_id = oa.id)
+                - COALESCE(oa.automatic_discount_amount,0) - COALESCE(oa.coupon_discount_amount,0))
+            WHERE oa.status='pending' AND oa.id IN (SELECT DISTINCT approval_id FROM order_approval_items WHERE shein_sku IS NOT NULL AND shein_sku <> '')");
         $db->commit();
         echo 'REPAIRED rows=' . count($rows) . "\n";
         out('approvals_after', $db->query(
