@@ -257,7 +257,7 @@ include '../../includes/header.php';
                                 <?php echo number_format($card_purchase_amount, 0, '', ''); ?> <?php echo $currency_symbol; ?>
                             </td>
                             <td class="px-6 py-4 whitespace-nowrap text-sm text-blue-600 font-medium">
-                                <?php echo number_format($display_initial_balance, 0, '', ''); ?> <?php echo $currency_symbol; ?>
+                                <?php echo number_format($display_initial_balance, 2); ?> <?php echo $currency_symbol; ?>
                             </td>
                             <td class="px-6 py-4 whitespace-nowrap text-sm text-red-600 font-medium">
                                 <?php echo number_format($purchase_amount, 0, '', ''); ?> <?php echo $currency_symbol; ?>
@@ -316,19 +316,19 @@ include '../../includes/header.php';
                     <tr>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-800 text-center" colspan="3">الإجمالي</td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-purple-700">
-                            <?php echo number_format($total_card_purchase_amount, 0); ?> <?php echo $currency_symbol; ?>
+                            <?php echo number_format($total_card_purchase_amount, 2); ?> <?php echo $currency_symbol; ?>
                         </td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-blue-700">
-                            <?php echo number_format($total_initial_balance, 0); ?> <?php echo $currency_symbol; ?>
+                            <?php echo number_format($total_initial_balance, 2); ?> <?php echo $currency_symbol; ?>
                         </td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-red-700">
-                            <?php echo number_format($total_purchase_amount, 0); ?> <?php echo $currency_symbol; ?>
+                            <?php echo number_format($total_purchase_amount, 2); ?> <?php echo $currency_symbol; ?>
                         </td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-green-700">
-                            <?php echo number_format($total_current_balance, 0); ?> <?php echo $currency_symbol; ?>
+                            <?php echo number_format($total_current_balance, 2); ?> <?php echo $currency_symbol; ?>
                         </td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-teal-700">
-                            <?php echo number_format($total_profit, 0); ?> <?php echo $currency_symbol; ?>
+                            <?php echo number_format($total_profit, 2); ?> <?php echo $currency_symbol; ?>
                         </td>
                         <td class="px-6 py-4" colspan="3"></td>
                     </tr>
