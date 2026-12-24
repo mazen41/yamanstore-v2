@@ -351,6 +351,8 @@ include '../../includes/header.php';
                     </div>
                 </div>
 
+                <div class="report-card" onclick="window.location.href='sorting_report.php'"><div class="report-icon" style="background:#0ea5e9;color:white;"><i class="fas fa-barcode"></i></div><h3 class="text-lg font-bold text-gray-900 mb-2">تقرير الفرز</h3><p class="text-gray-600 text-sm mb-4">سطور مفروزة وغير مفروزة حسب الطلب والعميل</p></div>
+                <div class="report-card" onclick="window.location.href='delegate_sorting_report.php'"><div class="report-icon" style="background:#22c55e;color:white;"><i class="fas fa-user-check"></i></div><h3 class="text-lg font-bold text-gray-900 mb-2">تقرير فرز المندوب</h3><p class="text-gray-600 text-sm mb-4">فرز المندوب حسب الطلب والعميل والمندوب</p></div>
                 <!-- Accounts Report (P5) -->
                 <div class="report-card" onclick="window.location.href='accounts_report.php'">
                     <div class="report-icon" style="background: linear-gradient(135deg, #434343 0%, #000000 100%); color: white;">
