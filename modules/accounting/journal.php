@@ -86,6 +86,12 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action']) && $_POST['a
 }
 
 
+// Closed-period state: show the lock before any save attempt.
+$closed_period = null;
+try {
+    $closed_period = $db->query('SELECT fiscal_year, close_date FROM accounting_period_closures ORDER BY close_date DESC, id DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC) ?: null;
+} catch (Throwable $e) { error_log('Journal closed-period check: ' . $e->getMessage()); }
+
 // Fetch Journal Entries
 $entries = $db->query("
     SELECT 
@@ -142,6 +148,13 @@ include '../../includes/header.php';
         
         <?php if ($error_message): ?>
         <div class="bg-red-100 border-l-4 border-red-500 text-red-700 p-4 mb-6 rounded-md shadow-sm"><i class="fas fa-exclamation-circle mr-2"></i> <?php echo $error_message; ?></div>
+        <?php endif; ?>
+
+        <?php if ($closed_period): ?>
+        <div class="bg-red-50 border border-red-300 text-red-900 p-4 mb-6 rounded-md" role="alert">
+            <strong><i class="fas fa-lock ml-1"></i> الفترة المحاسبية مقفلة حتى <?php echo htmlspecialchars($closed_period['close_date']); ?> (السنة المالية <?php echo (int)$closed_period['fiscal_year']; ?>).</strong>
+            <p class="mt-1">لا يمكن إضافة قيود بتاريخ <?php echo htmlspecialchars($closed_period['close_date']); ?> أو قبله. القيود بتاريخ لاحق مسموحة.</p>
+        </div>
         <?php endif; ?>
 
         <?php if (!$accounting_setup_ready): ?>
