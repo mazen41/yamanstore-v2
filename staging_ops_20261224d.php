@@ -118,7 +118,7 @@ try {
             $upd->execute([(int)$row['id']]);
             $out['activated'][] = ['code'=>$code,'name'=>$name,'id'=>(int)$row['id'],'was_active'=>(int)$row['is_active'],'changed'=>$upd->rowCount()];
         }
-        $db->commit();
+        if ($db->inTransaction()) $db->commit(); // ALTER above implicitly commits
         $out['after_accounts'] = $db->query("SELECT id,code,name,type,currency,is_active FROM accounts ORDER BY code,id")->fetchAll(PDO::FETCH_ASSOC);
     }
     // Common read-only report for before/after/apply
@@ -150,7 +150,7 @@ try {
     }
     echo json_encode($out, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
 } catch (Throwable $e) {
-    if ($db->inTransaction()) $db->rollBack();
+    try { if ($db->inTransaction()) $db->rollBack(); } catch (Throwable $ignored) {}
     http_response_code(500);
     echo json_encode(['error' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
 }
