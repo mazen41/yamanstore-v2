@@ -227,7 +227,7 @@ function ds_list_orders(PDO $db, int $ownerId, string $search = ''): array
         $params[] = $like;
     }
     $stmt = $db->prepare("
-        SELECT o.id, o.delegate_client_id, o.order_number, o.pieces, o.created_at,
+        SELECT o.id, o.delegate_client_id, o.order_number, o.pieces, o.created_at, o.shein_link,
                c.name AS client_name, c.phone AS client_phone,
                COUNT(i.id) AS lines_count,
                COALESCE(SUM(CASE WHEN i.is_sorted = 1 THEN 1 ELSE 0 END), 0) AS sorted_lines,
