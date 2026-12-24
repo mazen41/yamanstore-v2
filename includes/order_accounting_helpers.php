@@ -212,6 +212,7 @@ function yaman_post_order_cogs(PDO $db, array $order, int $userId): ?int
     if ((int)$active->fetchColumn() > 0) return null;
 
     $cost = yaman_order_cost_from_lines($db, $orderId);
+    if ($cost === null) $cost = yaman_order_cost_from_basket_items($db, $orderId);
     if ($cost === null) $cost = yaman_order_cost_from_baskets($db, $order);
     if ($cost === null) $cost = yaman_order_cost_from_purchase_group($db, $order);
     if ($cost === null || $cost <= 0) {
@@ -300,6 +301,20 @@ function yaman_basket_cost_pool(PDO $db, int $basketId): float
         FROM purchase_baskets WHERE id=? AND COALESCE(status,'') NOT IN ('cancelled','canceled','rejected')");
     $stmt->execute([$basketId]);
     return round((float)$stmt->fetchColumn(), 2);
+}
+
+/** Recorded basket_items cost for this order (total_price per basket link). */
+function yaman_order_cost_from_basket_items(PDO $db, int $orderId): ?float
+{
+    try {
+        $stmt = $db->prepare('SELECT COALESCE(SUM(total_price),0) FROM basket_items WHERE order_id=? AND total_price>0');
+        $stmt->execute([$orderId]);
+        $sum = round((float)$stmt->fetchColumn(), 2);
+        return $sum > 0 ? $sum : null;
+    } catch (Throwable $e) {
+        error_log('COGS basket_items cost lookup failed: ' . $e->getMessage());
+        return null;
+    }
 }
 
 /**

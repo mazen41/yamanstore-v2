@@ -105,7 +105,7 @@ function getBasketProfitRows(PDO $db, string $from, string $to): array
         FROM purchase_baskets pb
         LEFT JOIN (
             SELECT
-                COALESCE(o.basket_id, (SELECT MIN(bi.basket_id) FROM basket_items bi WHERE bi.order_id = o.id)) AS basket_id,
+                MAX(COALESCE(o.basket_id, (SELECT MIN(bi.basket_id) FROM basket_items bi WHERE bi.order_id = o.id))) AS basket_id,
                 SUM(CASE
                     WHEN a.type = 'revenue' THEN CASE WHEN jei.type = 'credit' THEN jei.amount ELSE -jei.amount END
                     WHEN a.type = 'contra_revenue' THEN CASE WHEN jei.type = 'debit' THEN -jei.amount ELSE jei.amount END

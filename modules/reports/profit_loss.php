@@ -53,7 +53,7 @@ try {
 
     // Category detail is grouped from journal expense lines, matching the headline ledger total.
     $cat_stmt = $db->prepare("
-        SELECT COALESCE(ec.category_name, a.name, 'مصروف غير مصنف') AS category_name,
+        SELECT MAX(COALESCE(ec.category_name, a.name, 'مصروف غير مصنف')) AS category_name,
                SUM(CASE WHEN jei.type='debit' THEN jei.amount ELSE -jei.amount END) AS category_total
         FROM journal_entries je
         JOIN journal_entry_items jei ON jei.entry_id=je.id
