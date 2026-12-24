@@ -86,6 +86,16 @@ function refundToSource(PDO $db, $source_type, $source_id, $amount, $basket_id, 
             $update_stmt->execute([$new_balance, $source_id]);
             $db->prepare("INSERT INTO bank_account_transactions (account_id, transaction_type, amount, balance_before, balance_after, description, created_by) VALUES (?, 'deposit', ?, ?, ?, ?, ?)")
                 ->execute([$source_id, $native_amount, $account['current_balance'], $new_balance, 'رد مبلغ بسبب تعديل سلة الشراء #' . $basket_id, $user_id]);
+        } elseif ($source_type == 'cash_box') {
+            $box_stmt = $db->prepare("SELECT id, current_balance FROM bank_accounts WHERE bank_name = 'الصندوق' AND is_active = 1 ORDER BY id LIMIT 1 FOR UPDATE");
+            $box_stmt->execute();
+            $box = $box_stmt->fetch(PDO::FETCH_ASSOC);
+            if ($box) {
+                $db->prepare("UPDATE bank_accounts SET current_balance = ? WHERE id = ?")
+                    ->execute([round((float)$box['current_balance'] + (float)$amount, 2), (int)$box['id']]);
+            }
+            $db->prepare("INSERT INTO cash_transactions (amount, type, description, created_by) VALUES (?, 'in', ?, ?)")
+                ->execute([$amount, 'رد مبلغ بسبب تعديل السلة #' . $basket_id, $user_id]);
         }
     } catch (Exception $e) {
         throw $e;
@@ -141,6 +151,18 @@ function deductFromSource(PDO $db, $source_type, $source_id, $amount, $basket_id
             $update_stmt->execute([$new_balance, $source_id]);
             $db->prepare("INSERT INTO bank_account_transactions (account_id, transaction_type, amount, balance_before, balance_after, description, created_by) VALUES (?, 'withdrawal', ?, ?, ?, ?, ?)")
                 ->execute([$source_id, $native_amount, $account['current_balance'], $new_balance, 'شراء سلة (تعديل): ' . $basket_name, $user_id]);
+        } elseif ($source_type == 'cash_box') {
+            $ledger_balance = getChartAccountBalance($db, (int)$source_id, 'asset');
+            if ($ledger_balance + 0.009 < $amount) throw new Exception('رصيد الصندوق غير كافٍ. الرصيد الحالي: ' . number_format($ledger_balance, 2) . ' YER');
+            $box_stmt = $db->prepare("SELECT id, current_balance FROM bank_accounts WHERE bank_name = 'الصندوق' AND is_active = 1 ORDER BY id LIMIT 1 FOR UPDATE");
+            $box_stmt->execute();
+            $box = $box_stmt->fetch(PDO::FETCH_ASSOC);
+            if ($box) {
+                $db->prepare("UPDATE bank_accounts SET current_balance = ? WHERE id = ?")
+                    ->execute([round((float)$box['current_balance'] - (float)$amount, 2), (int)$box['id']]);
+            }
+            $db->prepare("INSERT INTO cash_transactions (amount, type, description, created_by) VALUES (?, 'out', ?, ?)")
+                ->execute([$amount, 'شراء سلة (تعديل): ' . $basket_name, $user_id]);
         }
     } catch (Exception $e) {
         throw $e;
@@ -250,8 +272,11 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
             $payment_source_id = !empty($_POST['payment_source_id_bank']) ? intval($_POST['payment_source_id_bank']) : null;
         } elseif ($payment_source_type === 'purchase_card') {
             $payment_source_id = !empty($_POST['payment_source_id_purchase']) ? intval($_POST['payment_source_id_purchase']) : null;
+        } elseif ($payment_source_type === 'cash_box') {
+            $payment_source_id = (int)(get_accounting_setting($db, 'default_cash_account_id') ?: 0) ?: null;
+            if (!$payment_source_id) throw new Exception('حساب الصندوق 1000 غير مربوط في إعدادات المحاسبة.');
         }
-        if ($payment_source_type !== null && !in_array($payment_source_type, ['bank_account', 'purchase_card'], true)) throw new Exception('مصدر دفع سلة الشراء غير صالح.');
+        if ($payment_source_type !== null && !in_array($payment_source_type, ['bank_account', 'purchase_card', 'cash_box'], true)) throw new Exception('مصدر دفع سلة الشراء غير صالح.');
         if ($payment_source_type !== null && !$payment_source_id) throw new Exception('اختر مصدر دفع صالحاً لسلة الشراء.');
 
         $yer_exchange_rate = $sanitize_decimal($_POST['yer_exchange_rate'] ?? 140, 140);
@@ -338,6 +363,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
         $original_basket = $original_basket_stmt->fetch(PDO::FETCH_ASSOC);
         if (!$original_basket) {
             throw new Exception("Basket not found or has been deleted.");
+        }
+        if (in_array(strtolower(trim((string)($original_basket['status'] ?? ''))), ['cancelled', 'rejected'], true)) {
+            throw new Exception('السلة ملغاة وقيدها معكوس. أعد تفعيلها من قائمة السلال أولاً ثم عدّلها.');
         }
         // ===================================================================
         // END: GET ORIGINAL BASKET STATE
@@ -585,6 +613,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
             $credit_account_id = $payable_account_id;
             if ($payment_source_type === 'purchase_card') {
                 $credit_account_id = $purchase_card_asset_id;
+            } elseif ($payment_source_type === 'cash_box' && $payment_source_id) {
+                $credit_account_id = (int)$payment_source_id;
+                if (get_account_type($db, $credit_account_id) !== 'asset') throw new Exception('حساب الصندوق غير مربوط بحساب أصل.');
             } elseif ($payment_source_type === 'bank_account' && $payment_source_id) {
                 $bank_gl_stmt = $db->prepare('SELECT currency FROM bank_accounts WHERE id = ? AND is_active = 1');
                 $bank_gl_stmt->execute([$payment_source_id]);
@@ -1166,6 +1197,7 @@ include '../../includes/header.php';
                                         <option value="" <?php echo (empty($basket['payment_source_type'])) ? 'selected' : ''; ?>>-- بدون تحديد --</option>
                                         <option value="bank_account" <?php echo ($basket['payment_source_type'] ?? '') === 'bank_account' ? 'selected' : ''; ?>>حساب بنكي</option>
                                         <option value="purchase_card" <?php echo ($basket['payment_source_type'] ?? '') === 'purchase_card' ? 'selected' : ''; ?>>بطاقة شراء</option>
+                                        <option value="cash_box" <?php echo ($basket['payment_source_type'] ?? '') === 'cash_box' ? 'selected' : ''; ?>>الصندوق (نقدي)</option>
                                     </select>
                                 </div>
                                 <div id="paymentSourceDetails" style="<?php echo (empty($basket['payment_source_type'])) ? 'display: none;' : ''; ?>">
@@ -1205,6 +1237,9 @@ include '../../includes/header.php';
                                         </select>
                                     </div>
 
+                                    <div class="form-group" id="cashBoxSelector" style="<?php echo ($basket['payment_source_type'] ?? '') === 'cash_box' ? 'display: block;' : 'display: none;'; ?>">
+                                        <div class="form-label">الدفع من الصندوق (حساب 1000)</div>
+                                    </div>
                                     <div id="sourceBalanceContainer"
                                         style="display: none; margin-top: 1rem; padding: 0.75rem; background: var(--primary-light); border-radius: var(--radius); border: 1px solid var(--primary-border);">
                                         <span style="font-weight:700; font-size:1rem; color:var(--primary-dark);"

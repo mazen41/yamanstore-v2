@@ -145,14 +145,14 @@ function getBasketProfitRows(PDO $db, string $from, string $to): array
                 SELECT
                     MAX(CASE
                         WHEN je.source_module IN ('baskets', 'basket_cogs_repair') THEN je.source_id
-                        WHEN je.source_module IN ('baskets_reversal', 'basket_cogs_repair_reversal') THEN orig.source_id
+                        WHEN je.source_module IN ('baskets_reversal', 'basket_cogs_repair_reversal', 'baskets_cancel_reversal', 'basket_cogs_repair_cancel_reversal') THEN orig.source_id
                         ELSE orig2.source_id END) AS basket_id,
                     0 AS sale_value,
                     SUM(CASE WHEN jei.type = 'debit' THEN jei.amount ELSE -jei.amount END) AS purchase_cost
                 FROM journal_entries je
                 LEFT JOIN journal_entries orig
                     ON orig.id = je.source_id
-                   AND je.source_module IN ('baskets_reversal', 'basket_cogs_repair_reversal')
+                   AND je.source_module IN ('baskets_reversal', 'basket_cogs_repair_reversal', 'baskets_cancel_reversal', 'basket_cogs_repair_cancel_reversal')
                 LEFT JOIN journal_entries rev
                     ON rev.id = je.source_id
                    AND je.source_module IN ('baskets_reversal_reversal', 'basket_cogs_repair_reversal_reversal')
@@ -160,12 +160,13 @@ function getBasketProfitRows(PDO $db, string $from, string $to): array
                 JOIN journal_entry_items jei ON jei.entry_id = je.id
                 JOIN accounts a ON a.id = jei.account_id AND a.type = 'expense'
                 WHERE je.source_module IN ('baskets', 'baskets_reversal', 'baskets_reversal_reversal',
+                                           'baskets_cancel_reversal', 'basket_cogs_repair_cancel_reversal',
                                            'basket_cogs_repair', 'basket_cogs_repair_reversal',
                                            'basket_cogs_repair_reversal_reversal')
                   AND je.entry_date BETWEEN ? AND ?
                 GROUP BY CASE
                         WHEN je.source_module IN ('baskets', 'basket_cogs_repair') THEN je.source_id
-                        WHEN je.source_module IN ('baskets_reversal', 'basket_cogs_repair_reversal') THEN orig.source_id
+                        WHEN je.source_module IN ('baskets_reversal', 'basket_cogs_repair_reversal', 'baskets_cancel_reversal', 'basket_cogs_repair_cancel_reversal') THEN orig.source_id
                         ELSE orig2.source_id END
 
                 UNION ALL

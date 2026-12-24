@@ -1,0 +1,306 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * Basket status transitions with accounting effect (client decision
+ * 2026-12-24): setting a basket to a void status (cancelled/rejected)
+ * reverses exactly what deleting it reverses -- the purchase entry
+ * (Dr5000/Cr paying account + card reward release Dr2400/Cr4900) and any
+ * COGS repair entry -- and restores the payment source (card balance /
+ * deferred, bank mirror, cash mirror). Leaving a void status re-posts
+ * the same entries and re-deducts the source.
+ *
+ * Idempotent: same-status and void->void transitions post nothing, and
+ * the basket row is locked inside the caller's transaction so a
+ * double-click cannot double-post. Editing a void basket is blocked in
+ * edit_basket.php, so amounts cannot change while reversed.
+ */
+
+const YAMAN_BASKET_VOID_STATUSES = ['cancelled', 'rejected'];
+
+function yaman_basket_is_void_status(?string $status): bool
+{
+    return in_array(strtolower(trim((string)$status)), YAMAN_BASKET_VOID_STATUSES, true);
+}
+
+function yaman_basket_lock_suffix(PDO $db): string
+{
+    return $db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+}
+
+function yaman_basket_post_entry(PDO $db, string $description, array $lines, string $module, ?int $sourceId, int $userId): int
+{
+    if (function_exists('create_journal_entry')) {
+        return create_journal_entry($db, date('Y-m-d'), $description, $lines, $module, $sourceId, $userId);
+    }
+    $db->prepare('INSERT INTO journal_entries (entry_date, description, source_module, source_id) VALUES (?, ?, ?, ?)')
+        ->execute([date('Y-m-d'), $description, $module, $sourceId]);
+    $id = (int)$db->lastInsertId();
+    $stmt = $db->prepare('INSERT INTO journal_entry_items (entry_id, account_id, type, amount) VALUES (?, ?, ?, ?)');
+    foreach ($lines as $line) {
+        $stmt->execute([$id, (int)$line['account_id'], $line['type'], (float)$line['amount']]);
+    }
+    return $id;
+}
+
+function yaman_basket_entry_lines(PDO $db, int $entryId): array
+{
+    $stmt = $db->prepare('SELECT account_id, type, amount FROM journal_entry_items WHERE entry_id = ? ORDER BY id');
+    $stmt->execute([$entryId]);
+    return array_map(static fn(array $l): array => [
+        'account_id' => (int)$l['account_id'],
+        'type' => $l['type'],
+        'amount' => (float)$l['amount'],
+    ], $stmt->fetchAll(PDO::FETCH_ASSOC));
+}
+
+/**
+ * Basket journal entries currently in force: purchase/repair entries for
+ * this basket that no edit/delete/cancel reversal has already reversed.
+ */
+function yaman_basket_active_entries(PDO $db, int $basketId): array
+{
+    $stmt = $db->prepare(
+        "SELECT je.id, je.source_module FROM journal_entries je
+         WHERE je.source_module IN ('baskets', 'basket_cogs_repair') AND je.source_id = ?
+           AND NOT EXISTS (SELECT 1 FROM journal_entries r
+               WHERE r.source_id = je.id
+                 AND r.source_module IN ('baskets_reversal', 'basket_cogs_repair_reversal',
+                                         'baskets_cancel_reversal', 'basket_cogs_repair_cancel_reversal'))
+         ORDER BY je.id" . yaman_basket_lock_suffix($db)
+    );
+    $stmt->execute([$basketId]);
+    return $stmt->fetchAll(PDO::FETCH_ASSOC);
+}
+
+/** Latest cancel-reversed entry per family (purchase / repair), for re-posting. */
+function yaman_basket_cancel_reversed_entries(PDO $db, int $basketId): array
+{
+    $stmt = $db->prepare(
+        "SELECT je.id, je.source_module FROM journal_entries je
+         WHERE je.source_module IN ('baskets', 'basket_cogs_repair') AND je.source_id = ?
+           AND EXISTS (SELECT 1 FROM journal_entries r
+               WHERE r.source_id = je.id
+                 AND r.source_module IN ('baskets_cancel_reversal', 'basket_cogs_repair_cancel_reversal'))
+         ORDER BY je.id"
+    );
+    $stmt->execute([$basketId]);
+    $latest = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $latest[$row['source_module']] = $row; // later generation wins
+    }
+    return array_values($latest);
+}
+
+function yaman_basket_deferred_account_id(PDO $db): int
+{
+    return (int)$db->query("SELECT id FROM accounts WHERE code = '2400' AND type = 'liability' ORDER BY id LIMIT 1")->fetchColumn();
+}
+
+function yaman_basket_amount(array $basket): float
+{
+    return ($basket['final_price_override'] !== null && (float)$basket['final_price_override'] > 0)
+        ? (float)$basket['final_price_override']
+        : (float)($basket['final_amount'] ?? 0);
+}
+
+/**
+ * Move money back to / out of the payment source, mirroring delete_basket.
+ * $direction: 'restore' (cancel) or 'deduct' (un-cancel).
+ */
+function yaman_basket_source_movement(PDO $db, array $basket, float $amount, float $recognizedDeferred, string $direction, int $userId): void
+{
+    $type = (string)($basket['payment_source_type'] ?? '');
+    $sourceId = (int)($basket['payment_source_id'] ?? 0);
+    if ($amount <= 0 || $type === '') {
+        return;
+    }
+    $basketId = (int)$basket['id'];
+    $code = (string)($basket['basket_code'] ?: ('#' . $basketId));
+    $lock = yaman_basket_lock_suffix($db);
+
+    if ($type === 'purchase_card' && $sourceId > 0) {
+        $stmt = $db->prepare("SELECT id, balance, purchase_amount, deferred_discount_initial, deferred_discount_remaining, closed_at FROM purchase_cards WHERE id = ?" . $lock);
+        $stmt->execute([$sourceId]);
+        $card = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$card) {
+            throw new DomainException('بطاقة الشراء المرتبطة بالسلة غير موجودة.');
+        }
+        if ($direction === 'restore') {
+            // Same guard as delete: later card use makes exact reversal unsafe.
+            $later = $db->prepare("SELECT id FROM purchase_baskets WHERE payment_source_type = 'purchase_card' AND payment_source_id = ? AND id > ? AND status NOT IN ('cancelled', 'rejected') LIMIT 1" . $lock);
+            $later->execute([$sourceId, $basketId]);
+            if ($later->fetchColumn()) {
+                throw new DomainException('لا يمكن إلغاء السلة لأن بطاقة الشراء استُخدمت بعدها في سلة أخرى.');
+            }
+            $newBalance = round((float)$card['balance'] + $amount, 2);
+            $least = $db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? 'LEAST' : 'MIN';
+            $db->prepare("UPDATE purchase_cards SET balance = ?, purchase_amount = ?, deferred_discount_remaining = {$least}(deferred_discount_initial, deferred_discount_remaining + ?) WHERE id = ?")
+                ->execute([$newBalance, max(0.0, round((float)$card['purchase_amount'] - $amount, 2)), round($recognizedDeferred, 2), $sourceId]);
+            $db->prepare("INSERT INTO purchase_card_transactions (purchase_card_id, transaction_type, amount, balance_before, balance_after, reference_type, reference_id, description, created_by) VALUES (?, 'refund', ?, ?, ?, 'basket_cancel', ?, ?, ?)")
+                ->execute([$sourceId, $amount, (float)$card['balance'], $newBalance, $basketId, 'عكس شراء سلة ملغاة ' . $code, $userId]);
+        } else {
+            if (!empty($card['closed_at'])) {
+                throw new DomainException('بطاقة الشراء مغلقة ولا يمكن إعادة تفعيل السلة عليها.');
+            }
+            if ((float)$card['balance'] + 0.0001 < $amount) {
+                throw new DomainException('رصيد بطاقة الشراء غير كافٍ لإعادة تفعيل السلة. المتاح: ' . number_format((float)$card['balance'], 2));
+            }
+            $newBalance = round((float)$card['balance'] - $amount, 2);
+            $greatest = $db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? 'GREATEST' : 'MAX';
+            $db->prepare("UPDATE purchase_cards SET balance = ?, purchase_amount = ?, deferred_discount_remaining = {$greatest}(0, deferred_discount_remaining - ?) WHERE id = ?")
+                ->execute([$newBalance, round((float)$card['purchase_amount'] + $amount, 2), round($recognizedDeferred, 2), $sourceId]);
+            $db->prepare("INSERT INTO purchase_card_transactions (purchase_card_id, transaction_type, amount, balance_before, balance_after, reference_type, reference_id, description, created_by) VALUES (?, 'deduct', ?, ?, ?, 'basket_uncancel', ?, ?, ?)")
+                ->execute([$sourceId, $amount, (float)$card['balance'], $newBalance, $basketId, 'إعادة شراء سلة ' . $code, $userId]);
+        }
+        return;
+    }
+
+    if ($type === 'bank_account' && $sourceId > 0) {
+        $stmt = $db->prepare("SELECT id, currency, current_balance FROM bank_accounts WHERE id = ? AND is_active = 1" . $lock);
+        $stmt->execute([$sourceId]);
+        $bank = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$bank) {
+            throw new DomainException('الحساب البنكي المرتبط بالسلة غير موجود.');
+        }
+        if ($direction === 'deduct' && function_exists('resolveBankChartAccountId') && function_exists('getChartAccountBalance')) {
+            // Repost entry is already posted, so ledger is post-deduction:
+            // it must not have gone negative.
+            $ledger = getChartAccountBalance($db, resolveBankChartAccountId($db, $sourceId), 'asset');
+            if ($ledger < -0.009) {
+                throw new DomainException('الرصيد المحاسبي في الحساب البنكي غير كافٍ لإعادة تفعيل السلة.');
+            }
+        }
+        $delta = $direction === 'restore' ? $amount : -$amount;
+        $newBalance = round((float)$bank['current_balance'] + $delta, 2);
+        $db->prepare('UPDATE bank_accounts SET current_balance = ? WHERE id = ?')->execute([$newBalance, $sourceId]);
+        $db->prepare("INSERT INTO bank_account_transactions (account_id, transaction_type, amount, balance_before, balance_after, description, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)")
+            ->execute([$sourceId, $direction === 'restore' ? 'deposit' : 'withdrawal', $amount, (float)$bank['current_balance'], $newBalance,
+                ($direction === 'restore' ? 'عكس إلغاء سلة ' : 'إعادة شراء سلة ') . $code, $userId]);
+        return;
+    }
+
+    if ($type === 'cash_box') {
+        if ($direction === 'deduct' && function_exists('get_accounting_setting') && function_exists('getChartAccountBalance')) {
+            $cashId = (int)(get_accounting_setting($db, 'default_cash_account_id') ?: 0);
+            if ($cashId > 0 && getChartAccountBalance($db, $cashId, 'asset') < -0.009) { // repost already posted
+                throw new DomainException('رصيد الصندوق غير كافٍ لإعادة تفعيل السلة.');
+            }
+        }
+        $stmt = $db->prepare("SELECT id, current_balance FROM bank_accounts WHERE bank_name = 'الصندوق' AND is_active = 1 ORDER BY id LIMIT 1" . $lock);
+        $stmt->execute();
+        $box = $stmt->fetch(PDO::FETCH_ASSOC);
+        if ($box) {
+            $delta = $direction === 'restore' ? $amount : -$amount;
+            $db->prepare('UPDATE bank_accounts SET current_balance = ? WHERE id = ?')
+                ->execute([round((float)$box['current_balance'] + $delta, 2), (int)$box['id']]);
+        }
+        try {
+            $db->prepare('INSERT INTO cash_transactions (amount, type, description, created_by) VALUES (?, ?, ?, ?)')
+                ->execute([$amount, $direction === 'restore' ? 'in' : 'out',
+                    ($direction === 'restore' ? 'عكس إلغاء سلة ' : 'إعادة شراء سلة ') . $code, $userId]);
+        } catch (Throwable $ignored) {
+            // cash_transactions is a mirror log; the journal is authoritative.
+        }
+    }
+}
+
+/**
+ * Set a basket's status, posting/reversing its purchase accounting when
+ * the transition crosses the void boundary. Caller owns the transaction
+ * (one is opened if none is active).
+ *
+ * @return array{old_status:string,new_status:string,posted_entry_ids:int[],action:string}
+ */
+function yaman_basket_set_status(PDO $db, int $basketId, string $newStatus, int $userId): array
+{
+    $own = !$db->inTransaction();
+    if ($own) {
+        $db->beginTransaction();
+    }
+    try {
+        $stmt = $db->prepare('SELECT * FROM purchase_baskets WHERE id = ?' . yaman_basket_lock_suffix($db));
+        $stmt->execute([$basketId]);
+        $basket = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$basket) {
+            throw new DomainException('السلة غير موجودة.');
+        }
+        $oldStatus = (string)($basket['status'] ?? '');
+        $result = ['old_status' => $oldStatus, 'new_status' => $newStatus, 'posted_entry_ids' => [], 'action' => 'none'];
+        if ($oldStatus === $newStatus) {
+            if ($own) $db->commit();
+            return $result;
+        }
+        $wasVoid = yaman_basket_is_void_status($oldStatus);
+        $isVoid = yaman_basket_is_void_status($newStatus);
+        $code = (string)($basket['basket_code'] ?: ('#' . $basketId));
+        $deferredId = yaman_basket_deferred_account_id($db);
+        $recognizedDeferred = 0.0;
+
+        if (!$wasVoid && $isVoid) {
+            foreach (yaman_basket_active_entries($db, $basketId) as $entry) {
+                $lines = yaman_basket_entry_lines($db, (int)$entry['id']);
+                if (!$lines) {
+                    throw new DomainException('قيد السلة فارغ؛ لا يمكن عكسه بأمان.');
+                }
+                $reversal = [];
+                foreach ($lines as $line) {
+                    $reversal[] = ['account_id' => $line['account_id'],
+                        'type' => $line['type'] === 'debit' ? 'credit' : 'debit',
+                        'amount' => $line['amount']];
+                    if ($deferredId > 0 && $line['account_id'] === $deferredId && $line['type'] === 'debit') {
+                        $recognizedDeferred += $line['amount'];
+                    }
+                }
+                $result['posted_entry_ids'][] = yaman_basket_post_entry(
+                    $db,
+                    'عكس إثبات مشتريات السلة الملغاة ' . $code,
+                    $reversal,
+                    $entry['source_module'] . '_cancel_reversal',
+                    (int)$entry['id'],
+                    $userId
+                );
+            }
+            if ($result['posted_entry_ids'] !== []) {
+                yaman_basket_source_movement($db, $basket, yaman_basket_amount($basket), $recognizedDeferred, 'restore', $userId);
+            }
+            $result['action'] = 'cancelled';
+        } elseif ($wasVoid && !$isVoid) {
+            foreach (yaman_basket_cancel_reversed_entries($db, $basketId) as $entry) {
+                $lines = yaman_basket_entry_lines($db, (int)$entry['id']);
+                if (!$lines) {
+                    continue;
+                }
+                foreach ($lines as $line) {
+                    if ($deferredId > 0 && $line['account_id'] === $deferredId && $line['type'] === 'debit') {
+                        $recognizedDeferred += $line['amount'];
+                    }
+                }
+                $result['posted_entry_ids'][] = yaman_basket_post_entry(
+                    $db,
+                    'إعادة إثبات مشتريات السلة ' . $code,
+                    $lines,
+                    $entry['source_module'],
+                    $basketId,
+                    $userId
+                );
+            }
+            if ($result['posted_entry_ids'] !== []) {
+                yaman_basket_source_movement($db, $basket, yaman_basket_amount($basket), $recognizedDeferred, 'deduct', $userId);
+            }
+            $result['action'] = 'uncancelled';
+        }
+
+        $db->prepare('UPDATE purchase_baskets SET status = ?, updated_at = ' . ($db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? 'NOW()' : 'CURRENT_TIMESTAMP') . ' WHERE id = ?')
+            ->execute([$newStatus, $basketId]);
+        if ($own) {
+            $db->commit();
+        }
+        return $result;
+    } catch (Throwable $e) {
+        if ($own && $db->inTransaction()) {
+            $db->rollBack();
+        }
+        throw $e;
+    }
+}

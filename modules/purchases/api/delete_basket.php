@@ -20,6 +20,7 @@ require_once '../../../includes/accounting_setup.php';
 require_once '../../../includes/csrf.php';
 require_once '../../../includes/accounting_functions.php';
 require_once '../../../includes/account_helpers.php';
+require_once '../../../includes/basket_status_accounting.php';
 yaman_setup_gate_response($db, true);
 yaman_csrf_require_post();
 if (!isset($_SESSION['user_id'])) {
@@ -60,6 +61,7 @@ try {
             final_price_override, 
             payment_source_type, 
             payment_source_id,
+            status,
             basket_code,
             basket_name,
             id
@@ -86,9 +88,10 @@ try {
     // journal entry already references the basket entry.
     // Reverse the basket purchase entry AND any COGS data-repair entry
     // (1300 -> 5000) for this basket, so deletion nets 5000/1300 to zero.
-    $basketEntries=$db->prepare("SELECT id,source_module FROM journal_entries WHERE source_module IN ('baskets','basket_cogs_repair') AND source_id=? ORDER BY id FOR UPDATE");
-    $basketEntries->execute([(int)$basket_id]);
-    $entryRows=$basketEntries->fetchAll(PDO::FETCH_ASSOC);
+    // Only entries still in force: a cancelled basket already reversed its
+    // purchase/repair entries and restored its payment source.
+    $entryRows=yaman_basket_active_entries($db,(int)$basket_id);
+    $basketIsVoid=yaman_basket_is_void_status($basket['status'] ?? '');
     $entryIds=array_map(static fn($r)=>(int)$r['id'],$entryRows);
     $entryModules=[]; foreach($entryRows as $r)$entryModules[(int)$r['id']]=$r['source_module'];
     $recognizedDeferred=0.0;
@@ -118,9 +121,9 @@ try {
             ? (float) $basket['final_price_override']
             : (float) $basket['final_amount'];
 
-        if($amount_to_revert>0 && !$entryIds)throw new DomainException('لا يوجد قيد محاسبي للسلة لعكسه؛ تعذر الحذف بأمان.');
+        if($amount_to_revert>0 && !$entryIds && !$basketIsVoid)throw new DomainException('لا يوجد قيد محاسبي للسلة لعكسه؛ تعذر الحذف بأمان.');
 
-        if ($amount_to_revert > 0) {
+        if ($amount_to_revert > 0 && !$basketIsVoid) {
             // ** LOGIC FOR PURCHASE CARD REVERSAL **
             if ($basket['payment_source_type'] === 'purchase_card') {
                 $card_stmt = $db->prepare("SELECT id,balance,purchase_amount,deferred_discount_initial,deferred_discount_remaining FROM purchase_cards WHERE id = :card_id FOR UPDATE");

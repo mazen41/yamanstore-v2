@@ -7,6 +7,9 @@ header('Content-Type: application/json');
 
 require_once '../../../config/database.php';
 require_once '../../../includes/check_permissions.php';
+require_once '../../../includes/accounting_functions.php';
+require_once '../../../includes/account_helpers.php';
+require_once '../../../includes/basket_status_accounting.php';
 
 // --- 1. SECURITY & PERMISSIONS ---
 if (!isset($_SESSION['user_id'])) {
@@ -57,11 +60,8 @@ try {
         throw new Exception('فشل في إضافة الحالة الجديدة إلى قاعدة البيانات.');
     }
     
-    // Update the basket's status to the new one
-    $update_stmt = $db->prepare("UPDATE purchase_baskets SET status = ? WHERE id = ?");
-    if (!$update_stmt->execute([$status_key, $basket_id])) {
-        throw new Exception('فشل تحديث حالة السلة.');
-    }
+    // Update the basket's status (void transitions reverse/re-post accounting)
+    yaman_basket_set_status($db, $basket_id, $status_key, (int)$user_id);
     
     $db->commit();
 

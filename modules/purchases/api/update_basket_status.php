@@ -8,6 +8,9 @@ header('Content-Type: application/json');
 
 require_once '../../../config/database.php';
 require_once '../../../includes/check_permissions.php';
+require_once '../../../includes/accounting_functions.php';
+require_once '../../../includes/account_helpers.php';
+require_once '../../../includes/basket_status_accounting.php';
 
 // --- 1. SECURITY & PERMISSIONS ---
 if (!isset($_SESSION['user_id'])) {
@@ -41,12 +44,14 @@ try {
         throw new Exception('الحالة المحددة غير صالحة.');
     }
 
-    // --- 3. DATABASE UPDATE ---
-    $update_stmt = $db->prepare("UPDATE purchase_baskets SET status = ?, updated_at = NOW() WHERE id = ?");
-    $success = $update_stmt->execute([$status_key, $basket_id]);
-
-    if (!$success) {
-        throw new Exception('فشل تحديث قاعدة البيانات.');
+    // --- 3. DATABASE UPDATE (void transitions reverse/re-post accounting) ---
+    $db->beginTransaction();
+    try {
+        $result = yaman_basket_set_status($db, $basket_id, $status_key, (int)$_SESSION['user_id']);
+        $db->commit();
+    } catch (Throwable $statusError) {
+        if ($db->inTransaction()) $db->rollBack();
+        throw $statusError;
     }
 
     echo json_encode(['success' => true, 'message' => 'تم تحديث حالة السلة بنجاح.']);

@@ -1,0 +1,99 @@
+<?php
+/** Basket status-cancel accounting: cancel reverses purchase+repair+reward,
+ *  un-cancel re-posts, repeats are no-ops. Seeded sqlite scenarios. */
+declare(strict_types=1);
+
+function get_accounting_setting(PDO $db, string $key) { return $key === 'default_cash_account_id' ? 1 : null; }
+function getChartAccountBalance(PDO $db, int $id, string $type): float {
+    $s = $db->prepare("SELECT COALESCE(SUM(CASE WHEN type='debit' THEN amount ELSE -amount END),0) FROM journal_entry_items WHERE account_id=?");
+    $s->execute([$id]); return round((float)$s->fetchColumn(), 2);
+}
+function resolveBankChartAccountId(PDO $db, int $bankId): int { return 10; }
+require_once __DIR__ . '/../includes/basket_status_accounting.php';
+
+function bsc_assert(bool $c, string $m): void { if (!$c) throw new RuntimeException($m); }
+function bsc_money(float $a, float $e, string $m): void { if (abs($a-$e) > 0.01) throw new RuntimeException("$m expected $e got $a"); }
+function bsc_db(): PDO {
+    $db = new PDO('sqlite::memory:');
+    $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    $db->exec('CREATE TABLE accounts (id INTEGER PRIMARY KEY, code TEXT, type TEXT)');
+    $db->exec('CREATE TABLE journal_entries (id INTEGER PRIMARY KEY AUTOINCREMENT, entry_date TEXT, description TEXT, source_module TEXT, source_id INTEGER)');
+    $db->exec('CREATE TABLE journal_entry_items (id INTEGER PRIMARY KEY AUTOINCREMENT, entry_id INTEGER, account_id INTEGER, type TEXT, amount REAL)');
+    $db->exec('CREATE TABLE purchase_baskets (id INTEGER PRIMARY KEY, basket_code TEXT, status TEXT, final_amount REAL, final_price_override REAL, payment_source_type TEXT, payment_source_id INTEGER, updated_at TEXT)');
+    $db->exec('CREATE TABLE purchase_cards (id INTEGER PRIMARY KEY, balance REAL, purchase_amount REAL, deferred_discount_initial REAL, deferred_discount_remaining REAL, closed_at TEXT)');
+    $db->exec('CREATE TABLE purchase_card_transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, purchase_card_id INTEGER, transaction_type TEXT, amount REAL, balance_before REAL, balance_after REAL, reference_type TEXT, reference_id INTEGER, description TEXT, created_by INTEGER)');
+    $db->exec('CREATE TABLE bank_accounts (id INTEGER PRIMARY KEY, bank_name TEXT, currency TEXT, current_balance REAL, is_active INTEGER DEFAULT 1)');
+    $db->exec('CREATE TABLE bank_account_transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, account_id INTEGER, transaction_type TEXT, amount REAL, balance_before REAL, balance_after REAL, description TEXT, created_by INTEGER)');
+    $db->exec('CREATE TABLE cash_transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, amount REAL, type TEXT, description TEXT, created_by INTEGER)');
+    $db->exec("INSERT INTO accounts VALUES (1,'1000','asset'),(3,'1300','asset'),(4,'1400','asset'),(5,'2400','liability'),(8,'4900','revenue'),(9,'5000','expense'),(10,'1010','asset')");
+    return $db;
+}
+function bsc_post(PDO $db, string $module, int $source, array $lines): int {
+    $db->prepare('INSERT INTO journal_entries (entry_date, description, source_module, source_id) VALUES (date(),?,?,?)')->execute([$module,$module,$source]);
+    $id=(int)$db->lastInsertId();
+    $s=$db->prepare('INSERT INTO journal_entry_items (entry_id,account_id,type,amount) VALUES (?,?,?,?)');
+    foreach($lines as [$a,$t,$amt]) $s->execute([$id,$a,$t,$amt]);
+    return $id;
+}
+function bsc_net(PDO $db, string $code): float {
+    $s=$db->prepare("SELECT COALESCE(SUM(CASE WHEN jei.type='debit' THEN jei.amount ELSE -jei.amount END),0) FROM journal_entry_items jei JOIN accounts a ON a.id=jei.account_id WHERE a.code=?");
+    $s->execute([$code]); return round((float)$s->fetchColumn(),2);
+}
+function bsc_entries(PDO $db): int { return (int)$db->query('SELECT COUNT(*) FROM journal_entries')->fetchColumn(); }
+
+// Card basket 500,000 + reward 50,000: cancel, cancel again, un-cancel, un-cancel again.
+$db = bsc_db();
+$db->exec("INSERT INTO purchase_baskets VALUES (1,'B1','ordered',500000,NULL,'purchase_card',7,NULL)");
+$db->exec("INSERT INTO purchase_cards VALUES (7,500000,500000,50000,0,NULL)"); // after purchase: balance spent from 1,000,000
+bsc_post($db,'baskets',1,[[9,'debit',500000],[4,'credit',500000],[5,'debit',50000],[8,'credit',50000]]);
+$r=yaman_basket_set_status($db,1,'cancelled',1);
+bsc_assert($r['action']==='cancelled' && count($r['posted_entry_ids'])===1,'cancel posts one reversal');
+bsc_money(bsc_net($db,'5000'),0,'cancel 5000 net'); bsc_money(bsc_net($db,'1400'),0,'cancel 1400 net');
+bsc_money(bsc_net($db,'2400'),0,'cancel 2400 net'); bsc_money(bsc_net($db,'4900'),0,'cancel 4900 net');
+$card=$db->query('SELECT * FROM purchase_cards WHERE id=7')->fetch(PDO::FETCH_ASSOC);
+bsc_money((float)$card['balance'],1000000,'card balance restored'); bsc_money((float)$card['purchase_amount'],0,'card purchase_amount restored');
+bsc_money((float)$card['deferred_discount_remaining'],50000,'deferred restored');
+$n=bsc_entries($db);
+$r=yaman_basket_set_status($db,1,'cancelled',1);
+bsc_assert($r['action']==='none' && bsc_entries($db)===$n,'cancel again is no-op');
+$r=yaman_basket_set_status($db,1,'rejected',1);
+bsc_assert($r['action']==='none' && bsc_entries($db)===$n,'void->void is no-op');
+$r=yaman_basket_set_status($db,1,'ordered',1);
+bsc_assert($r['action']==='uncancelled','un-cancel reposts');
+bsc_money(bsc_net($db,'5000'),500000,'uncancel 5000'); bsc_money(bsc_net($db,'1400'),-500000,'uncancel 1400');
+bsc_money(bsc_net($db,'2400'),50000,'uncancel 2400'); bsc_money(bsc_net($db,'4900'),-50000,'uncancel 4900');
+$card=$db->query('SELECT * FROM purchase_cards WHERE id=7')->fetch(PDO::FETCH_ASSOC);
+bsc_money((float)$card['balance'],500000,'card re-deducted'); bsc_money((float)$card['deferred_discount_remaining'],0,'deferred re-recognised');
+$n=bsc_entries($db);
+$r=yaman_basket_set_status($db,1,'ordered',1);
+bsc_assert($r['action']==='none' && bsc_entries($db)===$n,'un-cancel again is no-op');
+// Second cancel reverses only the repost generation.
+yaman_basket_set_status($db,1,'cancelled',1);
+bsc_money(bsc_net($db,'5000'),0,'second cancel 5000 net');
+yaman_basket_set_status($db,1,'ordered',1);
+bsc_money(bsc_net($db,'5000'),500000,'second uncancel 5000 once');
+
+// Repaired legacy basket: purchase Dr1300 + repair Dr5000/Cr1300.
+$db = bsc_db();
+$db->exec("INSERT INTO purchase_baskets VALUES (2,'B2','ordered',600000,NULL,NULL,NULL,NULL)");
+bsc_post($db,'baskets',2,[[3,'debit',600000],[10,'credit',600000]]);
+bsc_post($db,'basket_cogs_repair',2,[[9,'debit',600000],[3,'credit',600000]]);
+$r=yaman_basket_set_status($db,2,'cancelled',1);
+bsc_assert(count($r['posted_entry_ids'])===2,'repaired cancel reverses both entries');
+bsc_money(bsc_net($db,'5000'),0,'repaired cancel 5000'); bsc_money(bsc_net($db,'1300'),0,'repaired cancel 1300');
+yaman_basket_set_status($db,2,'ordered',1);
+bsc_money(bsc_net($db,'5000'),600000,'repaired uncancel 5000'); bsc_money(bsc_net($db,'1300'),0,'repaired uncancel 1300 net');
+
+// Cash basket: cancel restores mirror, un-cancel re-deducts.
+$db = bsc_db();
+$db->exec("INSERT INTO purchase_baskets VALUES (3,'B3','ordered',500000,NULL,'cash_box',1,NULL)");
+$db->exec("INSERT INTO bank_accounts VALUES (1,'الصندوق','YER',0,1)");
+bsc_post($db,'opening_balance',0,[[1,'debit',500000]]);
+bsc_post($db,'baskets',3,[[9,'debit',500000],[1,'credit',500000]]);
+yaman_basket_set_status($db,3,'cancelled',1);
+bsc_money((float)$db->query('SELECT current_balance FROM bank_accounts WHERE id=1')->fetchColumn(),500000,'cash mirror restored');
+yaman_basket_set_status($db,3,'ordered',1);
+bsc_money((float)$db->query('SELECT current_balance FROM bank_accounts WHERE id=1')->fetchColumn(),0,'cash mirror re-deducted');
+bsc_money(bsc_net($db,'1000'),0,'cash 1000 back to opening minus purchase');
+
+echo "basket status-cancel checks passed.\n";

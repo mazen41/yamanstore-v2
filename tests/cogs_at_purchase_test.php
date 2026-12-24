@@ -162,6 +162,8 @@ foreach (['modules/orders/create.php', 'modules/orders/edit.php', 'modules/order
 $deleteOrder = file_get_contents("$root/modules/orders/api/delete_order.php");
 cap_assert(!str_contains($deleteOrder, "'orders_cogs'"), 'order delete must not delete legacy COGS entries');
 $deleteBasket = file_get_contents("$root/modules/purchases/api/delete_basket.php");
-cap_assert(str_contains($deleteBasket, "'basket_cogs_repair'"), 'basket delete must reverse repair entries too');
+cap_assert(str_contains($deleteBasket, 'yaman_basket_active_entries'), 'basket delete must reverse active purchase+repair entries');
+$statusLib = file_get_contents("$root/includes/basket_status_accounting.php");
+cap_assert(str_contains($statusLib, "'basket_cogs_repair'"), 'active-entry set must include repair entries');
 
 echo "PASS COGS-at-purchase scenarios (T1-T6) verified.\n";

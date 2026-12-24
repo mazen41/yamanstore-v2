@@ -6,6 +6,9 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once '../../config/database.php';
+require_once '../../includes/accounting_functions.php';
+require_once '../../includes/account_helpers.php';
+require_once '../../includes/basket_status_accounting.php';
 
 $basket_id = intval($_GET['basket_id'] ?? 0);
 $success = false;
@@ -63,9 +66,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         
         $invoice_id = $db->lastInsertId();
         
-        // Update basket status
-        $stmt = $db->prepare("UPDATE purchase_baskets SET status = 'ordered' WHERE id = ?");
-        $stmt->execute([$basket_id]);
+        // Update basket status (re-posts accounting if it was cancelled)
+        yaman_basket_set_status($db, $basket_id, 'ordered', (int)$_SESSION['user_id']);
         
         $db->commit();
         $success = true;
