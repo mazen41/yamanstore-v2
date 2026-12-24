@@ -21,8 +21,10 @@ try {
 <div class="s-card"><div class="s-card-body" style="display:flex;flex-direction:column;gap:12px;max-width:560px;margin:auto">
 <video id="scannerVideo" playsinline muted style="width:100%;max-width:100%"></video>
 <div style="display:flex;gap:8px"><button id="btnCamStart" type="button" class="s-btn s-btn-green" style="flex:1">تشغيل الكاميرا</button><button id="btnCamStop" type="button" class="s-btn s-btn-muted" style="flex:1">إيقاف</button></div>
+<div class="sku-suggest-wrap">
 <input id="scanInput" type="text" class="scan-input" placeholder="أدخل SKU..." autocomplete="off" style="font-size:16px" role="combobox" aria-expanded="false" aria-controls="skuSuggest">
-<div id="skuSuggest" role="listbox" style="display:none"></div>
+<div id="skuSuggest" class="sku-suggest-list" role="listbox" style="display:none"></div>
+</div>
 <div id="sortMsg" style="display:none"></div>
 <div id="results"></div>
 </div></div>
@@ -65,12 +67,20 @@ document.addEventListener('DOMContentLoaded',function(){
  }
  function renderSuggest(){
    var box=$('skuSuggest');
-   if(!suggestItems.length){hideSuggest();return}
+   if(!suggestItems.length){
+     box.innerHTML='<div class="sku-suggest-empty">لا توجد نتائج مطابقة في طلباتك</div>';
+     box.style.display='block';$('scanInput').setAttribute('aria-expanded','true');return;
+   }
    box.innerHTML=suggestItems.map(function(i,idx){
-     return '<button type="button" role="option" data-suggest="'+idx+'" aria-selected="'+(idx===suggestIdx)+'" style="display:block;width:100%;text-align:right;padding:12px;margin:6px 0;border:1px solid '+(idx===suggestIdx?'#16a34a':'#ddd')+';border-radius:12px;background:'+(idx===suggestIdx?'#f0fdf4':'#fff')+';font-size:16px">'
-     +'<strong dir="ltr">'+esc(i.sku)+'</strong> · '+esc(i.product_name)+' · '+esc(i.client_name)+'</button>';
+     return '<button type="button" role="option" data-suggest="'+idx+'" aria-selected="'+(idx===suggestIdx)+'" class="sku-suggest-item'+(idx===suggestIdx?' is-active':'')+'">'
+     +'<span class="sku-suggest-top"><span class="sku-suggest-sku" dir="ltr">'+esc(i.sku)+'</span>'
+     +(i.client_name?'<span class="sku-suggest-client">'+esc(i.client_name)+'</span>':'')+'</span>'
+     +(i.product_name?'<span class="sku-suggest-name">'+esc(i.product_name)+'</span>':'')
+     +'</button>';
    }).join('');
    box.style.display='block';$('scanInput').setAttribute('aria-expanded','true');
+   var act=box.querySelector('.sku-suggest-item.is-active');
+   if(act&&act.scrollIntoView)act.scrollIntoView({block:'nearest'});
  }
  $('skuSuggest').addEventListener('click',function(e){var b=e.target.closest('[data-suggest]');if(b)pickSuggestion(Number(b.dataset.suggest))});
  $('scanInput').addEventListener('input',function(){
