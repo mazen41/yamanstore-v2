@@ -154,7 +154,7 @@ include '../../includes/header.php';
                 <div class="mt-3 pt-3 border-t">
                     <div class="text-xs font-semibold text-gray-600">صافي الربح من القيود المحاسبية</div>
                     <div class="text-lg font-bold mt-1 <?php echo $pl['net_after_basket_cost'] >= 0 ? 'text-emerald-600' : 'text-red-600'; ?>"><?php echo fmt($pl['net_after_basket_cost']); ?> ر.ي</div>
-                    <p class="text-xs text-gray-500">تكلفة البضاعة المباعة (5000) مثبتة في دفتر اليومية عند التسليم، وصافي الربح بعد خصمها.</p>
+                    <p class="text-xs text-gray-500">تكلفة البضاعة المباعة (5000) تُثبت في دفتر اليومية عند شراء سلة الشراء، وصافي الربح بعد خصمها.</p>
                 </div>
             </div>
             <div class="bg-white rounded-2xl shadow-md p-5 border-r-4 border-amber-500">
@@ -194,7 +194,7 @@ include '../../includes/header.php';
         <!-- Purchase baskets: sale value minus purchase cost -->
         <div class="bg-white rounded-2xl shadow-md p-5 overflow-x-auto">
             <h3 class="font-bold text-gray-800 mb-1">مشتريات السلال (من القيود المرحّلة)</h3>
-            <p class="text-xs text-gray-500 mb-3">قيمة البيع وتكلفة المبيعات (COGS) من نفس قيود دفتر اليومية وفترة التقرير أعلاه. سلة اشتريت ولم تُبع طلباتها بعد تظهر بصفر، لأن تكلفتها مخزون وليست خسارة في الفترة.</p>
+            <p class="text-xs text-gray-500 mb-3">قيمة البيع من قيود إيراد طلبات السلة، وتكلفة الشراء من قيد شراء السلة نفسه؛ فتكلفة السلة تُحمَّل مصروفاً على حساب 5000 لحظة الشراء، وسلة اشتريت ولم تُبع طلباتها بعد تظهر تكلفتها كاملة خسارةً في الفترة حتى تُباع طلباتها.</p>
             <table class="min-w-full text-sm">
                 <thead class="bg-gray-50 text-gray-600">
                     <tr>
@@ -202,7 +202,7 @@ include '../../includes/header.php';
                         <th class="px-3 py-2 text-right">التاريخ</th>
                         <th class="px-3 py-2 text-right">الحالة</th>
                         <th class="px-3 py-2 text-right">قيمة البيع المثبتة</th>
-                        <th class="px-3 py-2 text-right">تكلفة المبيعات المثبتة</th>
+                        <th class="px-3 py-2 text-right">تكلفة الشراء المثبتة</th>
                         <th class="px-3 py-2 text-right">الربح</th>
                     </tr>
                 </thead>

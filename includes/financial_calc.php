@@ -5,7 +5,9 @@
 // Owner decisions (27-11-2026):
 //   REVENUE  = posted revenue and contra-revenue journal lines by entry date.
 //   EXPENSES = posted expense journal lines by entry date.
-//   BASKET PROFIT = posted sale revenue minus posted COGS of the basket's orders, per basket (F8).
+//   BASKET PROFIT = posted sale revenue of the basket's orders minus the basket
+//                   purchase cost expensed to 5000 when the basket was bought
+//                   (client decision 2026-12-24), per basket.
 //   COUPONS  = show both the discount given and the profit after coupons.
 //
 // Decisions still to confirm with the owner (default used, change here if needed):
@@ -77,22 +79,30 @@ function calcApprovedExpenses(PDO $db, string $from, string $to): float
 
 /**
  * Per-basket profit rows from the SAME posted journal entries and period as
- * the P&L headline (yaman_ledger_profit_loss): sale = net revenue /
- * contra-revenue lines of the basket's orders, cost = net expense lines
- * (posted COGS) of those orders, reversals included with their signs.
- * A basket that was bought but whose orders have not sold yet therefore
- * shows 0 / 0 / 0 -- its purchase cost is inventory, not a period loss --
- * instead of contradicting the P&L with sale 0 / cost 600,000 / -600,000.
- * Orders are attributed to a basket by customer_orders.basket_id, falling
- * back to their basket_items link. Journal lines of orders with no basket
- * (and non-order revenue/expenses) are the residual the P&L page shows
- * under the table, so basket sums + residual = P&L revenue/expenses.
- * Baskets bought in the period are listed even with no journal activity.
+ * the P&L headline (yaman_ledger_profit_loss):
+ *   sale = net revenue / contra-revenue lines of the basket's orders
+ *          (attributed by customer_orders.basket_id, falling back to the
+ *          basket_items link), reversals included with their signs;
+ *   cost = net expense lines of the basket purchase entries themselves
+ *          (source 'baskets': Dr 5000 at purchase, plus purchase shipping),
+ *          their reversals, any COGS data-repair entry moving legacy basket
+ *          cost from 1300 to 5000 ('basket_cogs_repair'), and legacy
+ *          per-order COGS entries ('orders_cogs' family) posted before the
+ *          2026-12-24 policy change. A repaired legacy basket therefore
+ *          shows legacy COGS + repair remainder = its full purchase cost,
+ *          never double-counted.
+ * A basket bought but not yet sold shows sale 0 and its full purchase cost
+ * as a period loss -- that is the client's chosen recognition point.
+ * Card reward release (4900) is not basket sale value; it stays in the
+ * residual the P&L page shows under the table, so basket sums + residual
+ * = P&L revenue/expenses. Baskets bought in the period are listed even
+ * with no journal activity.
  */
 function getBasketProfitRows(PDO $db, string $from, string $to): array
 {
     $excluded = PL_BASKET_EXCLUDED_STATUSES;
     $placeholders = implode(',', array_fill(0, count($excluded), '?'));
+    $orderBasket = "COALESCE(o.basket_id, (SELECT MIN(bi.basket_id) FROM basket_items bi WHERE bi.order_id = o.id))";
     $sql = "
         SELECT
             pb.id,
@@ -104,41 +114,90 @@ function getBasketProfitRows(PDO $db, string $from, string $to): array
             COALESCE(act.purchase_cost, 0) AS purchase_cost
         FROM purchase_baskets pb
         LEFT JOIN (
-            SELECT
-                MAX(COALESCE(o.basket_id, (SELECT MIN(bi.basket_id) FROM basket_items bi WHERE bi.order_id = o.id))) AS basket_id,
-                SUM(CASE
-                    WHEN a.type = 'revenue' THEN CASE WHEN jei.type = 'credit' THEN jei.amount ELSE -jei.amount END
-                    WHEN a.type = 'contra_revenue' THEN CASE WHEN jei.type = 'debit' THEN -jei.amount ELSE jei.amount END
-                    ELSE 0 END) AS sale_value,
-                SUM(CASE
-                    WHEN a.type = 'expense' THEN CASE WHEN jei.type = 'debit' THEN jei.amount ELSE -jei.amount END
-                    ELSE 0 END) AS purchase_cost
-            FROM journal_entries je
-            LEFT JOIN journal_entries orig
-                ON orig.id = je.source_id
-               AND je.source_module IN ('orders_reversal', 'orders_cogs_reversal')
-            LEFT JOIN journal_entries rev
-                ON rev.id = je.source_id
-               AND je.source_module IN ('orders_reversal_reversal', 'orders_cogs_reversal_reversal')
-            LEFT JOIN journal_entries orig2 ON orig2.id = rev.source_id
-            JOIN customer_orders o ON o.id = CASE
-                WHEN je.source_module IN ('orders', 'orders_cogs') THEN je.source_id
-                WHEN je.source_module IN ('orders_reversal', 'orders_cogs_reversal') THEN orig.source_id
-                ELSE orig2.source_id END
-            JOIN journal_entry_items jei ON jei.entry_id = je.id
-            JOIN accounts a ON a.id = jei.account_id
-            WHERE je.source_module IN ('orders', 'orders_reversal', 'orders_reversal_reversal',
-                                       'orders_cogs', 'orders_cogs_reversal', 'orders_cogs_reversal_reversal')
-              AND je.entry_date BETWEEN ? AND ?
-              AND a.type IN ('revenue', 'contra_revenue', 'expense')
-            GROUP BY COALESCE(o.basket_id, (SELECT MIN(bi.basket_id) FROM basket_items bi WHERE bi.order_id = o.id))
+            SELECT basket_id, SUM(sale_value) AS sale_value, SUM(purchase_cost) AS purchase_cost
+            FROM (
+                SELECT
+                    $orderBasket AS basket_id,
+                    SUM(CASE
+                        WHEN a.type = 'revenue' THEN CASE WHEN jei.type = 'credit' THEN jei.amount ELSE -jei.amount END
+                        WHEN a.type = 'contra_revenue' THEN CASE WHEN jei.type = 'debit' THEN -jei.amount ELSE jei.amount END
+                        ELSE 0 END) AS sale_value,
+                    0 AS purchase_cost
+                FROM journal_entries je
+                LEFT JOIN journal_entries orig
+                    ON orig.id = je.source_id AND je.source_module = 'orders_reversal'
+                LEFT JOIN journal_entries rev
+                    ON rev.id = je.source_id AND je.source_module = 'orders_reversal_reversal'
+                LEFT JOIN journal_entries orig2 ON orig2.id = rev.source_id
+                JOIN customer_orders o ON o.id = CASE
+                    WHEN je.source_module = 'orders' THEN je.source_id
+                    WHEN je.source_module = 'orders_reversal' THEN orig.source_id
+                    ELSE orig2.source_id END
+                JOIN journal_entry_items jei ON jei.entry_id = je.id
+                JOIN accounts a ON a.id = jei.account_id
+                WHERE je.source_module IN ('orders', 'orders_reversal', 'orders_reversal_reversal')
+                  AND je.entry_date BETWEEN ? AND ?
+                  AND a.type IN ('revenue', 'contra_revenue')
+                GROUP BY $orderBasket
+
+                UNION ALL
+
+                SELECT
+                    CASE
+                        WHEN je.source_module IN ('baskets', 'basket_cogs_repair') THEN je.source_id
+                        WHEN je.source_module IN ('baskets_reversal', 'basket_cogs_repair_reversal') THEN orig.source_id
+                        ELSE orig2.source_id END AS basket_id,
+                    0 AS sale_value,
+                    SUM(CASE WHEN jei.type = 'debit' THEN jei.amount ELSE -jei.amount END) AS purchase_cost
+                FROM journal_entries je
+                LEFT JOIN journal_entries orig
+                    ON orig.id = je.source_id
+                   AND je.source_module IN ('baskets_reversal', 'basket_cogs_repair_reversal')
+                LEFT JOIN journal_entries rev
+                    ON rev.id = je.source_id
+                   AND je.source_module IN ('baskets_reversal_reversal', 'basket_cogs_repair_reversal_reversal')
+                LEFT JOIN journal_entries orig2 ON orig2.id = rev.source_id
+                JOIN journal_entry_items jei ON jei.entry_id = je.id
+                JOIN accounts a ON a.id = jei.account_id AND a.type = 'expense'
+                WHERE je.source_module IN ('baskets', 'baskets_reversal', 'baskets_reversal_reversal',
+                                           'basket_cogs_repair', 'basket_cogs_repair_reversal',
+                                           'basket_cogs_repair_reversal_reversal')
+                  AND je.entry_date BETWEEN ? AND ?
+                GROUP BY CASE
+                        WHEN je.source_module IN ('baskets', 'basket_cogs_repair') THEN je.source_id
+                        WHEN je.source_module IN ('baskets_reversal', 'basket_cogs_repair_reversal') THEN orig.source_id
+                        ELSE orig2.source_id END
+
+                UNION ALL
+
+                SELECT
+                    $orderBasket AS basket_id,
+                    0 AS sale_value,
+                    SUM(CASE WHEN jei.type = 'debit' THEN jei.amount ELSE -jei.amount END) AS purchase_cost
+                FROM journal_entries je
+                LEFT JOIN journal_entries orig
+                    ON orig.id = je.source_id AND je.source_module = 'orders_cogs_reversal'
+                LEFT JOIN journal_entries rev
+                    ON rev.id = je.source_id AND je.source_module = 'orders_cogs_reversal_reversal'
+                LEFT JOIN journal_entries orig2 ON orig2.id = rev.source_id
+                JOIN customer_orders o ON o.id = CASE
+                    WHEN je.source_module = 'orders_cogs' THEN je.source_id
+                    WHEN je.source_module = 'orders_cogs_reversal' THEN orig.source_id
+                    ELSE orig2.source_id END
+                JOIN journal_entry_items jei ON jei.entry_id = je.id
+                JOIN accounts a ON a.id = jei.account_id AND a.type = 'expense'
+                WHERE je.source_module IN ('orders_cogs', 'orders_cogs_reversal', 'orders_cogs_reversal_reversal')
+                  AND je.entry_date BETWEEN ? AND ?
+                GROUP BY $orderBasket
+            ) parts
+            GROUP BY basket_id
         ) act ON act.basket_id = pb.id
         WHERE pb.status NOT IN ($placeholders)
           AND (COALESCE(pb.purchase_date, DATE(pb.created_at)) BETWEEN ? AND ? OR act.basket_id IS NOT NULL)
         ORDER BY basket_date DESC, pb.id DESC
     ";
     $stmt = $db->prepare($sql);
-    $stmt->execute(array_merge([$from, $to], $excluded, [$from, $to]));
+    $stmt->execute(array_merge([$from, $to, $from, $to, $from, $to], $excluded, [$from, $to]));
     $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
     foreach ($rows as &$r) {
@@ -194,7 +253,8 @@ function getProfitReport(PDO $db, string $from, string $to): array
     $expenses = calcApprovedExpenses($db, $from, $to);
     $net = $revenue - $expenses;
 
-    // Basket rows are posted journal detail (sale revenue / COGS) already reflected above; never deduct again.
+    // Basket rows are posted journal detail (order revenue / basket purchase
+    // cost expensed at purchase) already reflected above; never deduct again.
     $basket_rows = getBasketProfitRows($db, $from, $to);
     $basket_cost = array_sum(array_column($basket_rows, 'purchase_cost'));
 

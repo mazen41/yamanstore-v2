@@ -14,7 +14,7 @@ try { $statement=yaman_ledger_balance_sheet($db,$as_of); }
 catch(Throwable $e) { error_log('Ledger balance sheet failed: '.$e->getMessage()); $error='تعذر إنشاء التقرير من دفتر اليومية.'; $statement=['assets'=>[],'liabilities'=>[],'equity'=>[],'assets_total'=>0,'liabilities_total'=>0,'equity_total'=>0,'difference'=>0,'unbalanced_entries'=>[]]; }
 function ledgerSection(string $title,array $rows): void {
     echo '<section class="rounded-xl bg-white p-5 shadow"><h2 class="mb-3 text-xl font-bold">'.htmlspecialchars($title,ENT_QUOTES,'UTF-8').'</h2><table class="w-full"><thead><tr><th class="py-2 text-right">الحساب</th><th class="py-2 text-right">الرصيد (ر.ي)</th></tr></thead><tbody>';
-    foreach($rows as $row) { $label = trim(($row['code']??'').' '.(($row['code']??'')==='1300' ? 'مشتريات (سلال الشراء)' : $row['name'])); echo '<tr class="border-t"><td class="py-2">'.htmlspecialchars($label,ENT_QUOTES,'UTF-8').'</td><td class="py-2 text-left">'.number_format((float)$row['value'],2).'</td></tr>'; }
+    foreach($rows as $row) { $label = trim(($row['code']??'').' '.(($row['code']??'')==='1300' ? 'المخزون' : $row['name'])); echo '<tr class="border-t"><td class="py-2">'.htmlspecialchars($label,ENT_QUOTES,'UTF-8').'</td><td class="py-2 text-left">'.number_format((float)$row['value'],2).'</td></tr>'; }
     if(!$rows) echo '<tr><td colspan="2" class="py-3 text-gray-500">لا توجد أرصدة مسجلة.</td></tr>';
     echo '</tbody></table></section>';
 }
