@@ -207,3 +207,30 @@ function yamanCalculateDeferredDiscountRecognition(
     $proportional = round(($amountSpent / $originalFaceValue) * $deferredInitial, 2);
     return min($deferredRemaining, max(0.0, $proportional));
 }
+
+/**
+ * Journal lines for editing a card's available balance (and/or purchase
+ * price) so 1400/2400 move with the card. Asset delta mirrors balance
+ * delta; deferred remainder rescales proportionally to the new balance;
+ * the plug is write-off expense 5300 (loss) or revenue 4900 (gain);
+ * a purchase-price change settles against the paying account.
+ * Returns [lines, newDeferredRemaining].
+ */
+function yamanBuildPurchaseCardEditAdjustmentLines(array $accounts, float $oldBalance, float $newBalance, float $oldDeferred, float $oldPrice, float $newPrice): array
+{
+    $oldBalance=round($oldBalance,2); $newBalance=round($newBalance,2); $oldDeferred=round(max(0.0,$oldDeferred),2);
+    $newDeferred = $oldBalance>0.009 ? round($oldDeferred * max(0.0,$newBalance) / $oldBalance, 2) : 0.0;
+    if ($newBalance<=0.009) $newDeferred=0.0;
+    $assetDelta=round($newBalance-$oldBalance,2);
+    $deferredDelta=round($newDeferred-$oldDeferred,2); // + = more liability (credit)
+    $priceDelta=round($newPrice-$oldPrice,2);          // + = paid more (credit paying)
+    $lines=[];
+    if (abs($assetDelta)>0.009) $lines[]=['account_id'=>$accounts['1400'],'type'=>$assetDelta>0?'debit':'credit','amount'=>abs($assetDelta)];
+    if (abs($deferredDelta)>0.009) $lines[]=['account_id'=>$accounts['2400'],'type'=>$deferredDelta>0?'credit':'debit','amount'=>abs($deferredDelta)];
+    if (abs($priceDelta)>0.009 && !empty($accounts['paying'])) $lines[]=['account_id'=>$accounts['paying'],'type'=>$priceDelta>0?'credit':'debit','amount'=>abs($priceDelta)];
+    $net=0.0; foreach($lines as $l) $net += $l['type']==='debit' ? $l['amount'] : -$l['amount'];
+    $net=round($net,2);
+    if ($net>0.009) $lines[]=['account_id'=>$accounts['4900'],'type'=>'credit','amount'=>$net];
+    elseif ($net<-0.009) $lines[]=['account_id'=>$accounts['5300'],'type'=>'debit','amount'=>abs($net)];
+    return [$lines,$newDeferred];
+}

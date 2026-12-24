@@ -9,6 +9,7 @@ require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/csrf.php';
 require_once '../../includes/purchase_card_helpers.php';
+require_once '../../includes/accounting_functions.php';
 yaman_csrf_require_post();
 yamanEnsurePurchaseCardDeferredSchema($db);
 
@@ -102,17 +103,30 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             $new_balance          = $initial_balance_value - $current_purchase_amount;
 
             $db->beginTransaction();
-            $closedCheck=$db->prepare('SELECT closed_at FROM purchase_cards WHERE id=? FOR UPDATE');
+            $closedCheck=$db->prepare('SELECT * FROM purchase_cards WHERE id=? FOR UPDATE');
             $closedCheck->execute([$id]);
             if (!($lockedCard=$closedCheck->fetch(PDO::FETCH_ASSOC))) throw new RuntimeException('البطاقة غير موجودة.');
             if (!empty($lockedCard['closed_at'])) throw new RuntimeException('البطاقة مغلقة ولا يمكن تعديلها.');
-            $update_stmt = $db->prepare('UPDATE purchase_cards SET card_number = ?, card_name = ?, card_purchase_amount = ?, initial_balance = ?, balance = ? WHERE id = ?');
+            // Post the balance/price difference so 1400/2400 move with the card.
+            $accounts=['1400'=>0,'2400'=>0,'5300'=>0,'4900'=>0,'paying'=>(int)($lockedCard['paying_account_id']??0)];
+            foreach(['1400'=>'asset','2400'=>'liability','5300'=>'expense','4900'=>'revenue'] as $code=>$type){
+                $q=$db->prepare('SELECT id FROM accounts WHERE code=? AND type=? AND is_active=1 LIMIT 1');$q->execute([$code,$type]);
+                $accounts[$code]=(int)$q->fetchColumn();
+            }
+            [$adjLines,$newDeferred]=yamanBuildPurchaseCardEditAdjustmentLines($accounts,(float)$lockedCard['balance'],$new_balance,(float)($lockedCard['deferred_discount_remaining']??0),(float)$lockedCard['card_purchase_amount'],$card_purchase_amount);
+            foreach($adjLines as $l){ if(empty($l['account_id'])) throw new RuntimeException('حساب محاسبي مطلوب غير مفعّل لتسجيل تعديل البطاقة.'); }
+            $adjEntryId=null;
+            if($adjLines){
+                $adjEntryId=create_journal_entry($db,date('Y-m-d'),'تعديل رصيد بطاقة شراء '.$card_number,$adjLines,'purchase_card_edit',$id,(int)$_SESSION['user_id']);
+            }
+            $update_stmt = $db->prepare('UPDATE purchase_cards SET card_number = ?, card_name = ?, card_purchase_amount = ?, initial_balance = ?, balance = ?, deferred_discount_remaining = ? WHERE id = ?');
             $update_stmt->execute([
                 $card_number,
                 $card_name,
                 $card_purchase_amount,
                 $initial_balance,
                 $new_balance,
+                $newDeferred,
                 $id,
             ]);
             $db->commit();
@@ -173,7 +187,7 @@ include '../../includes/header.php';
                 <input type="number" step="0.01" min="0" name="initial_balance" 
                        value="<?php echo htmlspecialchars($initial_balance); ?>" 
                        class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500" required>
-                <p class="text-xs text-gray-500 mt-1">تعديل هذا الرصيد سيقوم بإعادة احتساب الرصيد الحالي (الرصيد المتاح - مبلغ المشتريات).</p>
+                <p class="text-xs text-gray-500 mt-1">تعديل هذا الرصيد يعيد احتساب الرصيد الحالي ويُسجَّل الفرق في دفتر اليومية على حسابي 1400 و2400.</p>
             </div>
 
             <div class="flex gap-4">

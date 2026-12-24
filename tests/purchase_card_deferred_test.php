@@ -118,3 +118,9 @@ if (!yamanPurchaseCardNeverUsed($editedCard)) { fwrite(STDERR,"unused card must 
 $usedCard = $editedCard; $usedCard['purchase_amount'] = 50;
 if (yamanPurchaseCardNeverUsed($usedCard)) { fwrite(STDERR,"used card must not be never-used\n"); exit(1); }
 echo "round3 card cleanup ok\n";
+
+// Round3-2: balance edit 100.40 -> 0.40, deferred 0.40: Cr1400 100, Dr2400 0.40, Dr5300 99.60.
+[$adjLines,$adjDef]=yamanBuildPurchaseCardEditAdjustmentLines(['1400'=>1,'2400'=>2,'5300'=>3,'4900'=>4,'paying'=>5],100.40,0.40,0.40,100.0,100.0);
+$sum=0; foreach($adjLines as $l) $sum += $l['type']==='debit'?$l['amount']:-$l['amount'];
+if (abs($sum)>0.001 || abs($adjDef)>0.001) { fwrite(STDERR,"edit adjustment unbalanced\n"); exit(1); }
+echo "round3 edit adjustment ok\n";
