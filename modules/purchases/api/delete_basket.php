@@ -80,9 +80,9 @@ try {
         exit();
     }
 
-    $linkedOrders=$db->prepare('SELECT id,order_number FROM customer_orders WHERE basket_id=? LIMIT 1 FOR UPDATE');
-    $linkedOrders->execute([$basket_id]);
-    if($linkedOrders->fetch(PDO::FETCH_ASSOC))throw new DomainException('لا يمكن حذف السلة لأنها مرتبطة بطلب عميل. افصل الطلب أو عالجه أولاً.');
+    // Refuse while linked customer orders still carry revenue (same rule
+    // as status-cancel); cancelled linked orders do not block.
+    yaman_basket_assert_no_live_linked_orders($db,(int)$basket_id,'حذف');
 
     // Preserve the original entry and add an exact reversal. Refuse if any later
     // journal entry already references the basket entry.
@@ -192,6 +192,10 @@ try {
     $activityExists=$db->prepare("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='basket_activity_log'");
     $activityExists->execute();
     if((int)$activityExists->fetchColumn()>0){$db->prepare('DELETE FROM basket_activity_log WHERE basket_id=?')->execute([(int)$basket_id]);}
+
+    // Only cancelled orders can still be linked here; detach them so no
+    // order points at a deleted basket. Their revenue is already reversed.
+    $db->prepare('UPDATE customer_orders SET basket_id=NULL WHERE basket_id=?')->execute([(int)$basket_id]);
 
     // Step 5: Finally, delete the basket itself from the 'purchase_baskets' table.
     $stmt_basket = $db->prepare("DELETE FROM purchase_baskets WHERE id = :basket_id");

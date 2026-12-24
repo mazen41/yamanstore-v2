@@ -24,6 +24,8 @@ function bsc_db(): PDO {
     $db->exec('CREATE TABLE purchase_card_transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, purchase_card_id INTEGER, transaction_type TEXT, amount REAL, balance_before REAL, balance_after REAL, reference_type TEXT, reference_id INTEGER, description TEXT, created_by INTEGER)');
     $db->exec('CREATE TABLE bank_accounts (id INTEGER PRIMARY KEY, bank_name TEXT, currency TEXT, current_balance REAL, is_active INTEGER DEFAULT 1)');
     $db->exec('CREATE TABLE bank_account_transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, account_id INTEGER, transaction_type TEXT, amount REAL, balance_before REAL, balance_after REAL, description TEXT, created_by INTEGER)');
+    $db->exec('CREATE TABLE customer_orders (id INTEGER PRIMARY KEY, order_number TEXT, status TEXT, basket_id INTEGER)');
+    $db->exec('CREATE TABLE basket_items (id INTEGER PRIMARY KEY AUTOINCREMENT, basket_id INTEGER, order_id INTEGER)');
     $db->exec('CREATE TABLE cash_transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, amount REAL, type TEXT, description TEXT, created_by INTEGER)');
     $db->exec("INSERT INTO accounts VALUES (1,'1000','asset'),(3,'1300','asset'),(4,'1400','asset'),(5,'2400','liability'),(8,'4900','revenue'),(9,'5000','expense'),(10,'1010','asset')");
     return $db;
@@ -95,5 +97,36 @@ bsc_money((float)$db->query('SELECT current_balance FROM bank_accounts WHERE id=
 yaman_basket_set_status($db,3,'ordered',1);
 bsc_money((float)$db->query('SELECT current_balance FROM bank_accounts WHERE id=1')->fetchColumn(),0,'cash mirror re-deducted');
 bsc_money(bsc_net($db,'1000'),0,'cash 1000 back to opening minus purchase');
+
+
+// Linked live customer orders block cancel/delete; cancelled ones do not.
+$db = bsc_db();
+$db->exec("INSERT INTO purchase_baskets VALUES (4,'B4','ordered',500000,NULL,NULL,NULL,NULL)");
+bsc_post($db,'baskets',4,[[9,'debit',500000],[10,'credit',500000]]);
+$db->exec("INSERT INTO customer_orders VALUES (41,'ORD-41','delivered',4),(42,'ORD-42','new',NULL),(43,'ORD-43','cancelled',4),(44,'ORD-44','ملغي',NULL)");
+$db->exec("INSERT INTO basket_items (basket_id,order_id) VALUES (4,42),(4,44)");
+$n=bsc_entries($db);
+try { yaman_basket_set_status($db,4,'cancelled',1); bsc_assert(false,'cancel with live linked orders must refuse'); }
+catch (DomainException $e) {
+    bsc_assert(str_contains($e->getMessage(),'ORD-41') && str_contains($e->getMessage(),'ORD-42'),'refusal names live linked orders');
+    bsc_assert(!str_contains($e->getMessage(),'ORD-43') && !str_contains($e->getMessage(),'ORD-44'),'refusal omits cancelled orders');
+}
+bsc_assert($db->query('SELECT status FROM purchase_baskets WHERE id=4')->fetchColumn()==='ordered','refused cancel leaves status');
+bsc_assert(bsc_entries($db)===$n,'refused cancel posts no journal');
+bsc_money(bsc_net($db,'5000'),500000,'refused cancel keeps cost');
+try { yaman_basket_assert_no_live_linked_orders($db,4,'حذف'); bsc_assert(false,'delete guard must refuse'); }
+catch (DomainException $e) { bsc_assert(str_contains($e->getMessage(),'حذف') && str_contains($e->getMessage(),'ORD-41'),'delete refusal names orders'); }
+try { yaman_basket_set_status($db,4,'rejected',1); bsc_assert(false,'rejected with live linked orders must refuse'); }
+catch (DomainException $e) { bsc_assert(true,'rejected refused'); }
+// Once every linked order is cancelled, cancel is allowed.
+$db->exec("UPDATE customer_orders SET status='cancelled' WHERE id IN (41,42)");
+yaman_basket_assert_no_live_linked_orders($db,4,'حذف');
+$r=yaman_basket_set_status($db,4,'cancelled',1);
+bsc_assert($r['action']==='cancelled','cancel allowed when all linked cancelled');
+bsc_money(bsc_net($db,'5000'),0,'allowed cancel reverses cost');
+// Un-cancel unaffected by linked orders.
+$db->exec("UPDATE customer_orders SET status='delivered' WHERE id=41");
+$r=yaman_basket_set_status($db,4,'ordered',1);
+bsc_assert($r['action']==='uncancelled','un-cancel unaffected by linked orders');
 
 echo "basket status-cancel checks passed.\n";

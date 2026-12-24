@@ -17,6 +17,7 @@ error_reporting(E_ALL);
 session_start();
 require_once '../../../../config/database.php';
 require_once '../../../../includes/accounting_setup.php';
+require_once '../../../../includes/basket_status_accounting.php';
 yaman_setup_gate_response($db, true);
 if (!isset($_SESSION['user_id'])) {
     http_response_code(401); // Unauthorized
@@ -73,6 +74,9 @@ try {
         echo json_encode(['success' => false, 'message' => 'السلة غير موجودة']);
         exit();
     }
+
+    // Refuse while linked customer orders still carry revenue.
+    yaman_basket_assert_no_live_linked_orders($db,(int)$basket_id,'حذف');
 
     // Step 2: Reverse financial transactions if a payment source exists.
     if ($basket['payment_source_type'] && $basket['payment_source_id']) {
@@ -132,6 +136,8 @@ try {
     $stmt_tracking->bindParam(':basket_id', $basket_id, PDO::PARAM_INT);
     $stmt_tracking->execute();
 
+    $db->prepare('UPDATE customer_orders SET basket_id=NULL WHERE basket_id=?')->execute([(int)$basket_id]);
+
     // Step 5: Finally, delete the basket itself from the 'purchase_baskets' table.
     $stmt_basket = $db->prepare("DELETE FROM purchase_baskets WHERE id = :basket_id");
     $stmt_basket->bindParam(':basket_id', $basket_id, PDO::PARAM_INT);
@@ -142,6 +148,10 @@ try {
     
     echo json_encode(['success' => true, 'message' => 'تم حذف السلة وكل البيانات المرتبطة بها بنجاح.']);
 
+} catch (DomainException $e) {
+    if ($db->inTransaction()) $db->rollBack();
+    http_response_code(409);
+    echo json_encode(['success' => false, 'message' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
 } catch (PDOException $e) {
     // If any database error occurs, rollback all changes.
     $db->rollBack();

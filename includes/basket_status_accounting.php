@@ -205,6 +205,62 @@ function yaman_basket_source_movement(PDO $db, array $basket, float $amount, flo
     }
 }
 
+
+/**
+ * Customer orders linked to this basket whose revenue still stands:
+ * direct customer_orders.basket_id link, or the basket_items.order_id
+ * link (the same two attributions the basket-profit report uses).
+ * Cancelled/deleted orders are excluded -- their revenue is already
+ * reversed, so they do not block. Deleted orders are simply absent.
+ */
+function yaman_basket_linked_live_orders(PDO $db, int $basketId): array
+{
+    $stmt = $db->prepare(
+        "SELECT o.id, o.order_number, o.status FROM customer_orders o
+         WHERE o.basket_id = ?
+            OR EXISTS (SELECT 1 FROM basket_items bi WHERE bi.basket_id = ? AND bi.order_id = o.id)
+         ORDER BY o.id" . yaman_basket_lock_suffix($db)
+    );
+    $stmt->execute([$basketId, $basketId]);
+    $live = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $order) {
+        $status = strtolower(trim((string)($order['status'] ?? '')));
+        if (in_array($status, ['cancelled', 'canceled', 'deleted', 'ملغي', 'ملغى', 'ملغية', 'ملغاة', 'محذوف'], true)
+            || str_contains($status, 'cancel') || str_contains($status, 'ملغ')) {
+            continue;
+        }
+        $live[] = $order;
+    }
+    return $live;
+}
+
+/**
+ * Refuse voiding/deleting a basket while linked customer orders still
+ * carry revenue: reversing the basket cost would leave that revenue in
+ * the P&L with no cost against it. Throws before anything is posted,
+ * so the caller's transaction leaves status/journal/mirrors untouched.
+ */
+function yaman_basket_assert_no_live_linked_orders(PDO $db, int $basketId, string $action): void
+{
+    $live = yaman_basket_linked_live_orders($db, $basketId);
+    if ($live === []) {
+        return;
+    }
+    $names = [];
+    foreach (array_slice($live, 0, 50) as $order) {
+        $number = trim((string)($order['order_number'] ?? ''));
+        $names[] = ($number !== '' ? $number : 'طلب') . ' (#' . (int)$order['id'] . ')';
+    }
+    $list = implode('، ', $names);
+    if (count($live) > 50) {
+        $list .= '، و' . (count($live) - 50) . ' طلبات أخرى';
+    }
+    throw new DomainException(
+        'لا يمكن ' . $action . ' السلة لأنها مرتبطة بطلبات عميل غير ملغية: ' . $list
+        . '. ألغِ هذه الطلبات أو احذفها أولاً، حتى لا تبقى إيراداتها في الأرباح بدون تكلفة السلة.'
+    );
+}
+
 /**
  * Set a basket's status, posting/reversing its purchase accounting when
  * the transition crosses the void boundary. Caller owns the transaction
@@ -238,6 +294,7 @@ function yaman_basket_set_status(PDO $db, int $basketId, string $newStatus, int 
         $recognizedDeferred = 0.0;
 
         if (!$wasVoid && $isVoid) {
+            yaman_basket_assert_no_live_linked_orders($db, $basketId, 'إلغاء');
             foreach (yaman_basket_active_entries($db, $basketId) as $entry) {
                 $lines = yaman_basket_entry_lines($db, (int)$entry['id']);
                 if (!$lines) {
