@@ -963,8 +963,6 @@ include '../../includes/header.php';
     .btn-delete-row { background-color: #fee2e2; color: #dc2626; border: 1px solid #fca5a5; border-radius: 0.375rem; padding: 0.3rem 0.65rem; font-size: 0.85rem; font-weight: 700; cursor: pointer; line-height: 1; transition: background .15s; }
     .btn-delete-row:hover { background-color: #dc2626; color: #fff; border-color: #dc2626; }
     @media (max-width: 640px) {
-        .damaged-items-table thead { display: none; }
-        .damaged-items-table, .damaged-items-table tbody { display: block; width: 100%; min-width: 0; }
         .damaged-items-table{min-width:600px} /* F17 same table, scrolls sideways */
     }
 </style>
