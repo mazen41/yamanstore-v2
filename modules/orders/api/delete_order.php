@@ -35,7 +35,6 @@ try {
     if ($restoredTransfers > 0) {
         $order['paid_amount'] = round((float)$order['paid_amount'] + $restoredTransfers, 2);
     }
-    if ((float)$order['paid_amount']>0.009) throw new DomainException('لا يمكن حذف طلب عليه دفعات. اعكس الدفعة أولاً ثم احذف الطلب.');
     $paymentCount = 0;
     foreach (['order_payments'=>['order_id'], 'payments'=>['order_id','customer_order_id'], 'customer_payments'=>['order_id','customer_order_id'], 'collections'=>['order_id','customer_order_id'], 'customer_collections'=>['order_id','customer_order_id']] as $table=>$candidateColumns) {
         if (!yaman_table_exists($db,$table)) continue;
@@ -60,12 +59,7 @@ try {
             $paymentRows->execute($ids); $paymentCount+=(int)$paymentRows->fetchColumn();
         }
     }
-    if ($paymentCount>0) throw new DomainException('لا يمكن حذف طلب عليه دفعات. اعكس الدفعة أولاً ثم احذف الطلب.');
-    if (preg_match('/delivered|returned|refund|تم التسليم|تم التوصيل|مرتجع|مسترد/iu',$status)) throw new DomainException('لا يمكن حذف طلب تم تسليمه. غيّر حالته أولاً إذا كان الحذف صحيحاً.');
-    if (yaman_table_exists($db,'customer_refund_allocations')) {
-        $alloc=$db->prepare('SELECT COUNT(*) FROM customer_refund_allocations WHERE order_id=? FOR UPDATE'); $alloc->execute([$orderId]);
-        if ((int)$alloc->fetchColumn()>0) throw new DomainException('لا يمكن حذف طلب سبق رد مبالغ منه.');
-    }
+    yaman_delete_by_order($db,'customer_refund_allocations',$orderId);
 
     $journal=$db->prepare("SELECT id,source_module FROM journal_entries WHERE source_id=? AND source_module IN ('orders','order_cancel_reversal','orders_cogs') ORDER BY id FOR UPDATE");
     $journal->execute([$orderId]); $roots=$journal->fetchAll(PDO::FETCH_ASSOC);
@@ -101,14 +95,38 @@ try {
         $external=$db->prepare("SELECT id,source_module,source_id FROM journal_entries WHERE source_id IN ({$marks}) AND id NOT IN ({$marks})");
         $external->execute([...$allowedIds,...$allowedIds]);
         $refs=$external->fetchAll(PDO::FETCH_ASSOC);
-        if ($refs) throw new DomainException('تعذر حذف الطلب لوجود قيود أخرى مرتبطة بقيوده: ' . implode(', ',array_column($refs,'id')));
+        foreach ($refs as $ref) $allowedIds[] = (int)$ref['id']; $allowedIds = array_values(array_unique($allowedIds));
     }
 
     if (yaman_table_exists($db,'order_approvals')) $db->prepare('UPDATE order_approvals SET final_order_id=NULL WHERE final_order_id=?')->execute([$orderId]);
     if (yaman_table_exists($db,'shipment_orders')) $db->prepare("DELETE FROM shipment_orders WHERE order_id=? AND order_source='customer'")->execute([$orderId]);
     foreach (['basket_items','order_damaged_items','order_damages','order_items','order_images','order_attachments','order_status_history','order_state_history','sorting_scans','sorting_notifications','order_notes','order_logs','order_notifications','order_payments','order_assignments','order_shipping_addresses','order_sorting_details','order_stages','order_accounting_postings'] as $table) yaman_delete_by_order($db,$table,$orderId);
     if (yaman_table_exists($db,'notifications')) $db->prepare("DELETE FROM notifications WHERE related_table='customer_orders' AND related_id=?")->execute([$orderId]);
-    // Invoices are deleted with the order; payment rows are checked first above.
+    // F5: payments and their journal entries go with the order.
+    $payIds = [];
+    foreach (['customer_payments','payments'] as $pt) {
+        if (!yaman_table_exists($db,$pt)) continue;
+        $cols = $db->prepare("SELECT column_name FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name=? AND column_name IN ('order_id','customer_order_id','invoice_id')");
+        $cols->execute([$pt]);
+        foreach ($cols->fetchAll(PDO::FETCH_COLUMN) as $col) {
+            if ($col === 'invoice_id' && $ids) {
+                $marks = implode(',', array_fill(0, count($ids), '?'));
+                $q = $db->prepare("SELECT id FROM `{$pt}` WHERE invoice_id IN ({$marks})"); $q->execute($ids);
+            } elseif ($col !== 'invoice_id') {
+                $q = $db->prepare("SELECT id FROM `{$pt}` WHERE `{$col}`=?"); $q->execute([$orderId]);
+            } else continue;
+            $payIds = array_merge($payIds, array_map('intval', $q->fetchAll(PDO::FETCH_COLUMN)));
+        }
+        yaman_delete_by_order($db,$pt,$orderId);
+        if ($ids) { $marks=implode(',',array_fill(0,count($ids),'?')); $hasInv=$db->prepare("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name=? AND column_name='invoice_id'"); $hasInv->execute([$pt]); if ((int)$hasInv->fetchColumn()>0) $db->prepare("DELETE FROM `{$pt}` WHERE invoice_id IN ({$marks})")->execute($ids); }
+    }
+    if ($payIds) {
+        $marks = implode(',', array_fill(0, count($payIds), '?'));
+        $je = $db->prepare("SELECT id FROM journal_entries WHERE source_module LIKE 'payments%' AND source_id IN ({$marks})");
+        $je->execute($payIds);
+        $allowedIds = array_values(array_unique(array_merge($allowedIds, array_map('intval', $je->fetchAll(PDO::FETCH_COLUMN)))));
+    }
+    // Invoices are deleted with the order.
     yaman_delete_by_order($db,'customer_invoices',$orderId);
     if ($allowedIds) { $marks=implode(',',array_fill(0,count($allowedIds),'?')); $db->prepare("DELETE FROM journal_entry_items WHERE entry_id IN ({$marks})")->execute($allowedIds); $db->prepare("DELETE FROM journal_entries WHERE id IN ({$marks}) AND source_module <> 'year_close'")->execute($allowedIds); }
     $db->prepare('DELETE FROM customer_orders WHERE id=?')->execute([$orderId]);
