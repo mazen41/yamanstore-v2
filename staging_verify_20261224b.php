@@ -51,6 +51,15 @@ if ($action === 'backup') {
     exit;
 }
 
+if ($action === 'guard_check') {
+    require_once __DIR__ . '/includes/basket_status_accounting.php';
+    out('linked_live_orders_basket2', yaman_basket_linked_live_orders($db, 2));
+    try { yaman_basket_assert_no_live_linked_orders($db, 2, 'إلغاء'); echo "GUARD_NOT_TRIGGERED\n"; }
+    catch (DomainException $e) { echo 'GUARD_TRIGGERED: ' . $e->getMessage() . "\n"; }
+    out('dropdown_statuses', yaman_basket_statuses($db));
+    exit;
+}
+
 $rate = (float)$db->query("SELECT setting_value FROM system_settings WHERE setting_key='exchange_rate_sar_yer' LIMIT 1")->fetchColumn();
 echo "configured_rate={$rate}\n";
 
