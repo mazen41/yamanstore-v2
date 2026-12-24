@@ -58,20 +58,30 @@ $report_permission_map = [
     'sales-report.php' => ['orders', 'view'],
     'shop_orders_overview.php' => ['shop_orders', 'view'],
     'shop_reports.php' => ['shop_orders', 'view'],
+    // F10: sorting reports belong to the sorting module (same permission as
+    // modules/sorting/). A delegate is a customer type, not a system role,
+    // and the delegate report aggregates every delegate, so it is never
+    // delegate-accessible; admin (مدير النظام) bypasses via is_admin below.
+    'sorting_report.php' => ['sorting', 'view'],
+    'delegate_sorting_report.php' => ['sorting', 'view'],
     'universal_transfer_report.php' => ['financial', 'view'],
     'universal_transfers_report.php' => ['financial', 'view'],
     'index.php' => ['reports', 'view'],
     'filter_component.php' => ['reports', 'view'],
 ];
 
-$has_report_access = isset($report_permission_map[$report_file])
-    && hasPermission($_SESSION['user_id'], ...$report_permission_map[$report_file]);
+// Admin (مدير النظام, users.is_admin=1) opens every report. Without this,
+// a report missing from the map was denied even to admin because the isset()
+// check short-circuited before hasPermission()'s admin bypass could run (F10).
+$has_report_access = isUserAdmin($_SESSION['user_id'], $db)
+    || (isset($report_permission_map[$report_file])
+        && hasPermission($_SESSION['user_id'], ...$report_permission_map[$report_file]));
 if ($report_file === 'journal_entry_view.php') {
     $has_report_access = $has_report_access
         || hasPermission($_SESSION['user_id'], 'journal', 'view');
 }
 if (in_array($report_file, ['index.php', 'filter_component.php'], true)) {
-    foreach (['reports', 'orders', 'customers', 'customer_summary', 'customer_accounts', 'baskets', 'purchase_groups', 'payments', 'expenses', 'financial', 'bank_accounts', 'inventory', 'coupons'] as $module) {
+    foreach (['reports', 'orders', 'customers', 'customer_summary', 'customer_accounts', 'baskets', 'purchase_groups', 'payments', 'expenses', 'financial', 'bank_accounts', 'inventory', 'coupons', 'sorting'] as $module) {
         if (hasPermission($_SESSION['user_id'], $module, 'view')) {
             $has_report_access = true;
             break;
