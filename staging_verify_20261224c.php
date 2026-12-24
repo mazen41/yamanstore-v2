@@ -1,8 +1,8 @@
 <?php
 // One-off read-only verification for the 2026-12-24 three-issue round.
 // Token-guarded, staging host only, writes nothing. Stubbed after use.
-if ((['HTTP_HOST'] ?? '') !== 'staging.yamanstore.org') { http_response_code(404); exit; }
-if (!hash_equals('ac5b526e1dda0c6e85b8ea541f5223de', (string)(['t'] ?? ''))) { http_response_code(404); exit; }
+if (strtolower(explode(':', (string)($_SERVER['HTTP_HOST'] ?? ''))[0]) !== 'staging.yamanstore.org') { http_response_code(404); exit; }
+if (!hash_equals('ac5b526e1dda0c6e85b8ea541f5223de', (string)($_GET['t'] ?? ''))) { http_response_code(404); exit; }
 header('Content-Type: application/json; charset=utf-8');
 require_once __DIR__ . '/config/database.php';
 require_once __DIR__ . '/includes/ledger_reports.php';
