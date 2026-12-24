@@ -108,6 +108,12 @@ try {
     ");
     $history_stmt->execute([$order_id]);
     $history = $history_stmt->fetchAll(PDO::FETCH_ASSOC);
+    // F12: portal log shows only status changes and payments.
+    $history = array_values(array_filter($history, function ($log) {
+        $notes = (string)($log['notes'] ?? '');
+        if (preg_match('/فرز|sorting/iu', $notes)) return false;
+        return (bool)preg_match('/دفعة|دفع|سداد|حالة|تم التسليم|تم الإلغاء|ملغي|قيد|جديد/iu', $notes . ' ' . (string)($log['status'] ?? ''));
+    }));
 
     // 6. Fetch State History (Status Changes)
     $state_history_stmt = $db->prepare("
