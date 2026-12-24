@@ -26,7 +26,7 @@ function calcOrdersRevenue(PDO $db, string $from, string $to): float
         FROM journal_entry_items jei
         JOIN journal_entries je ON je.id = jei.entry_id
         JOIN accounts a ON a.id = jei.account_id
-        WHERE a.type IN ('revenue', 'contra_revenue') AND COALESCE(je.source_module, '') <> 'year_close' AND je.entry_date BETWEEN ? AND ?");
+        WHERE a.type IN ('revenue', 'contra_revenue') AND COALESCE(je.source_module, '') NOT IN ('year_close','year_close_reversal') AND je.entry_date BETWEEN ? AND ?");
     $stmt->execute([$from, $to]);
     return (float)$stmt->fetchColumn();
 }
@@ -70,7 +70,7 @@ function calcApprovedExpenses(PDO $db, string $from, string $to): float
         FROM journal_entry_items jei
         JOIN journal_entries je ON je.id = jei.entry_id
         JOIN accounts a ON a.id = jei.account_id
-        WHERE a.type = 'expense' AND COALESCE(je.source_module, '') <> 'year_close' AND je.entry_date BETWEEN ? AND ?");
+        WHERE a.type = 'expense' AND COALESCE(je.source_module, '') NOT IN ('year_close','year_close_reversal') AND je.entry_date BETWEEN ? AND ?");
     $stmt->execute([$from, $to]);
     return (float)$stmt->fetchColumn();
 }

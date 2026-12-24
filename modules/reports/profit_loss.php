@@ -60,7 +60,7 @@ try {
         JOIN accounts a ON a.id=jei.account_id AND a.type='expense'
         LEFT JOIN expenses e ON je.source_module='expenses' AND e.id=je.source_id
         LEFT JOIN expense_categories ec ON ec.id=e.category_id
-        WHERE je.entry_date BETWEEN ? AND ? AND COALESCE(je.source_module,'') <> 'year_close'
+        WHERE je.entry_date BETWEEN ? AND ? AND COALESCE(je.source_module,'') NOT IN ('year_close','year_close_reversal')
         GROUP BY COALESCE(ec.category_name, a.name, 'مصروف غير مصنف')
         HAVING ABS(category_total) > 0.005
         ORDER BY category_total DESC

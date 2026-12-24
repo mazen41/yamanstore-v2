@@ -45,7 +45,7 @@ function yaman_ledger_profit_loss(PDO $db, string $fromDate, string $toDate): ar
         FROM accounts a JOIN journal_entry_items jei ON jei.account_id=a.id
         JOIN journal_entries je ON je.id=jei.entry_id
         WHERE a.type IN ('revenue','contra_revenue','expense') AND je.entry_date BETWEEN ? AND ?
-        AND COALESCE(je.source_module,'') <> 'year_close' GROUP BY a.type");
+        AND COALESCE(je.source_module,'') NOT IN ('year_close','year_close_reversal') GROUP BY a.type");
     $stmt->execute([$fromDate,$toDate]);
     $amounts = ['revenue'=>0.0,'contra_revenue'=>0.0,'expense'=>0.0];
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) $amounts[$row['type']] = (float)$row['amount'];
@@ -55,7 +55,7 @@ function yaman_ledger_profit_loss(PDO $db, string $fromDate, string $toDate): ar
         FROM accounts a JOIN journal_entry_items jei ON jei.account_id=a.id
         JOIN journal_entries je ON je.id=jei.entry_id
         WHERE a.type='expense' AND je.entry_date BETWEEN ? AND ?
-          AND COALESCE(je.source_module,'')<>'year_close'
+          AND COALESCE(je.source_module,'') NOT IN ('year_close','year_close_reversal')
         GROUP BY a.id,a.code,a.name
         HAVING credit_balance>0.005 ORDER BY a.code");
     $creditStmt->execute([$fromDate,$toDate]);
@@ -82,7 +82,7 @@ function yaman_ledger_retained_earnings(PDO $db, string $toDate): float
         FROM accounts a JOIN journal_entry_items jei ON jei.account_id=a.id
         JOIN journal_entries je ON je.id=jei.entry_id
         WHERE a.type IN ('revenue','contra_revenue','expense')
-          AND je.entry_date BETWEEN ? AND ? AND COALESCE(je.source_module,'') <> 'year_close'");
+          AND je.entry_date BETWEEN ? AND ? AND COALESCE(je.source_module,'') NOT IN ('year_close','year_close_reversal')");
     $stmt->execute([$fromDate, $toDate]);
     return (float)$stmt->fetchColumn();
 }

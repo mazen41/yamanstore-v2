@@ -17,9 +17,9 @@ function yc_state(PDO $db, int $year): void {
                              COALESCE(SUM(CASE WHEN type='credit' THEN amount END),0) c FROM journal_entry_items")->fetch(PDO::FETCH_ASSOC);
     echo "Trial balance (all entries): debit=" . number_format($tb['d'],2) . " credit=" . number_format($tb['c'],2)
        . " diff=" . number_format($tb['d']-$tb['c'],2) . "\n";
-    $pl = $db->prepare("SELECT a.type, COALESCE(SUM(CASE WHEN jei.type='debit' THEN jei.amount ELSE -jei.amount END),0) bal
+    $pl = $db->prepare("SELECT a.type, COALESCE(SUM(CASE WHEN je.id IS NULL THEN 0 WHEN jei.type='debit' THEN jei.amount ELSE -jei.amount END),0) bal
         FROM accounts a LEFT JOIN journal_entry_items jei ON jei.account_id=a.id
-        LEFT JOIN journal_entries je ON je.id=jei.entry_id AND je.entry_date>=? AND je.entry_date<?
+        LEFT JOIN journal_entries je ON je.id=jei.entry_id AND je.entry_date>=? AND je.entry_date<? AND COALESCE(je.source_module,'') NOT IN ('year_close','year_close_reversal')
         WHERE a.type IN ('revenue','contra_revenue','expense') GROUP BY a.type");
     $pl->execute(["$year-01-01", ($year+1) . '-01-01']);
     foreach ($pl->fetchAll(PDO::FETCH_ASSOC) as $r) echo "P&L {$r['type']} debit-balance=" . number_format($r['bal'],2) . "\n";

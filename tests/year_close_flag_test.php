@@ -11,5 +11,10 @@ if (yc_test_flag()) { echo "FAIL lookalike host flag on\n"; $fail++; }
 $page = file_get_contents(__DIR__ . '/../modules/financial/year_close.php');
 foreach (['yc_preview', 'yc_test_flag', 'reopen_year', 'معاينة قيد الإقفال'] as $n)
     if (!str_contains($page, $n)) { echo "FAIL page missing $n\n"; $fail++; }
+foreach (['includes/financial_calc.php','includes/ledger_reports.php','modules/reports/profit_loss.php'] as $f) {
+    $c = file_get_contents(__DIR__ . '/../' . $f);
+    if (preg_match("/<>\s*'year_close'/", $c)) { echo "FAIL $f still excludes only year_close\n"; $fail++; }
+    if (!str_contains($c, 'year_close_reversal')) { echo "FAIL $f missing reversal exclusion\n"; $fail++; }
+}
 echo $fail ? "$fail failures\n" : "year_close_flag_test PASS\n";
 exit($fail ? 1 : 0);
