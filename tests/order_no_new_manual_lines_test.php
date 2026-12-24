@@ -38,15 +38,22 @@ no_manual_assert(str_contains($create, "\$_POST['manual_items']"), 'Create serve
 // Edit save path: new lines only from the fetched cart; existing by id.
 no_manual_assert(!str_contains($edit, 'yaman_shein_append_manual_rows'), 'Edit must not append submitted rows past the fetched basket.');
 no_manual_assert(!str_contains($edit, 'yaman_shein_expand_order_lines'), 'Edit must not pad the line count with placeholder lines.');
-no_manual_assert(str_contains($edit, "empty(\$item['_shein_imported']) && !\$isManualLine && !isset(\$originalItemIds[\$id])"), 'Edit must reject new lines that are neither imported, pieces-raised manual, nor existing by id.');
+// Loosened rule (placeholder round): unfilled placeholder/blank manual
+// rows drop silently before any rejection and never block the save; a
+// genuinely new line is still rejected unless it is pieces-raised manual
+// or existing by id — an imported flag alone no longer exempts it.
+no_manual_assert(str_contains($edit, 'yaman_order_edit_row_is_empty_placeholder($item)'), 'Edit must drop unfilled placeholder/blank manual rows silently instead of rejecting the save.');
+no_manual_assert(str_contains($edit, "if (!\$isManualLine && !isset(\$originalItemIds[\$id]))"), 'Edit must reject new lines that are neither pieces-raised manual nor existing by id.');
+no_manual_assert(str_contains($edit, "if (!\$isGenericManual && \$sku === '' && !\$hasPrice)"), 'Name-and-(SKU-or-price) rule must apply only to rows without a SKU; SKU rows always save.');
 no_manual_assert(str_contains($edit, 'لا يمكن إضافة سطر منتج يدوي جديد إلا برفع عدد القطع'), 'Edit rejection must be a visible Arabic error naming the pieces route.');
 no_manual_assert(str_contains($edit, 'function appendManualEditRow()'), 'Edit raising pieces must append manual item rows.');
-no_manual_assert(str_contains($edit, "'manual_line' => '1', '_manual_new' => true"), 'Edit server must synthesize empty manual lines for a pieces excess.');
+no_manual_assert(str_contains($edit, "\$postedRow['_manual_new'] = true;"), 'Edit server must mark posted pieces-raised manual lines as new.');
+no_manual_assert(!str_contains($edit, "'name' => 'منتج يدوي', 'quantity' => 1, 'unit_price' => ''"), 'Edit server must not synthesise placeholder rows for a pieces excess; unfilled excess drops and pieces settle on kept rows.');
 no_manual_assert(!str_contains($edit, 'function addItem()'), 'Dead add-item row builder must be gone.');
 no_manual_assert(str_contains($edit, '$display_items = $original_items;'), 'Existing lines (manual included) must render as stored, keeping their id.');
 
 // SKU counter initialises from existing edit lines and syncs on removal.
-no_manual_assert(str_contains($edit, '$sheinExistingLinesCounter = true'), 'Edit must keep the SKU counter visible for existing lines.');
+no_manual_assert(str_contains($edit, 'name="edit_total_pieces"') && str_contains($edit, 'data-baseline-pieces='), 'Edit pieces input must carry the existing-lines baseline (import-form counter removed with the SHEIN blocks).');
 no_manual_assert(str_contains($js, 'function existingLineCounts()'), 'Counter must derive from existing edit lines.');
 no_manual_assert(str_contains($js, "document.addEventListener('yaman:existing-lines-change', updateLineCounter)"), 'Counter must sync when existing lines change.');
 no_manual_assert(str_contains($edit, "dispatchEvent(new CustomEvent('yaman:existing-lines-change'))"), 'Edit totals/removal must notify the counter.');
