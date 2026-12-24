@@ -1032,10 +1032,11 @@ include '../../includes/header.php';
         </div>
 
         <?php if ($error_message): ?>
-            <div class="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded-lg mb-6 text-sm">
+            <div id="serverErrorBanner" role="alert" class="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded-lg mb-6 text-sm font-bold">
                 <i class="fas fa-exclamation-circle ml-2"></i>
-                <?php echo $error_message; ?>
+                تعذر الحفظ: <?php echo htmlspecialchars($error_message, ENT_QUOTES, 'UTF-8'); ?>
             </div>
+            <script>document.getElementById('serverErrorBanner')?.scrollIntoView({block:'center'});</script>
         <?php endif; ?>
 
 <?php
@@ -1483,8 +1484,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const count = Math.max(0, parseInt(quantityInput.value, 10) || 0);
 
-        // Preserve existing values before re-render
-        const existing = {};
+        // Preserve existing values before re-render; seed from the rejected
+        // POST so a typed SKU survives a server-side rejection.
+        const existing = <?php echo json_encode(array_values(array_map(static fn($r) => ['sku'=>(string)($r['sku']??''),'name'=>(string)($r['name']??''),'image'=>(string)($r['image']??'')], is_array($_POST['shein_items'] ?? null) ? $_POST['shein_items'] : [])), JSON_UNESCAPED_UNICODE); ?>;
         container.querySelectorAll('[data-shein-index]').forEach(group => {
             const idx = group.dataset.sheinIndex;
             existing[idx] = {
@@ -2040,16 +2042,17 @@ document.addEventListener('DOMContentLoaded', () => {
         if (createBanner) createBanner.classList.add('hidden');
         if (!createOrderForm.checkValidity()) {
             event.preventDefault();
-            if (createBanner) {
-                createBanner.textContent = 'تعذر الحفظ: تحقق من الحقول المظللة';
-                createBanner.classList.remove('hidden');
-            }
             const invalids = Array.from(createOrderForm.querySelectorAll(':invalid'));
-            invalids.forEach(el => showCreateInlineError(el, el.validationMessage || 'يرجى إدخال قيمة صالحة.'));
-            if (invalids[0]) {
-                invalids[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
-                setTimeout(() => invalids[0].focus({ preventScroll: true }), 0);
+            const reasons = invalids.map(el => el.id === 'customer_id'
+                ? 'يرجى اختيار العميل'
+                : (el.validationMessage || 'يرجى إدخال قيمة صالحة.'));
+            if (createBanner) {
+                createBanner.textContent = 'تعذر الحفظ: ' + [...new Set(reasons)].join(' • ');
+                createBanner.classList.remove('hidden');
+                createBanner.scrollIntoView({ behavior: 'smooth', block: 'center' });
             }
+            invalids.forEach(el => showCreateInlineError(el.id === 'customer_id' ? document.getElementById('customerSearch') : el,
+                el.id === 'customer_id' ? 'يرجى اختيار العميل' : (el.validationMessage || 'يرجى إدخال قيمة صالحة.')));
             return;
         }
         if (!validatePiecesInline()) {
@@ -2059,7 +2062,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 createBanner.textContent = document.getElementById('piecesInlineError')?.textContent || 'تعذر الحفظ: تحقق من عدد القطع';
                 createBanner.classList.remove('hidden');
             }
-            piecesInput?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            (createBanner || piecesInput)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
             setTimeout(() => piecesInput?.focus({ preventScroll: true }), 0);
             return;
         }
