@@ -552,9 +552,6 @@ $remaining_amount = $final_amount - $paid_amount;
                             <span class="font-bold text-gray-800 dir-ltr"><?php echo number_format($subtotal, 0); ?> ريال</span>
                         </div>
 
-                        </div>
-                        <?php endif; ?>
-
                         <!-- Discounts (All Shown even if 0) -->
                         <div class="flex justify-between items-center text-amber-600 bg-gray-50 px-2 py-1 rounded">
                             <span>خصم تلقائي (<?php echo floatval($auto_discount_percent); ?>%)</span>
