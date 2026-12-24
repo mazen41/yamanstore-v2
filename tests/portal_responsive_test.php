@@ -16,6 +16,13 @@ foreach (glob(__DIR__ . '/../customer_portal/*.php') as $file) {
         pr_assert(str_contains($src, 'portal-table-wrap'), basename($file) . ' wraps tables.');
     }
 }
+// طلباتي: actions column must scroll with the table, not stick.
+$ordersPage = file_get_contents(__DIR__ . '/../customer_portal/orders.php');
+pr_assert(str_contains($ordersPage, '.portal-table-wrap td:last-child, .portal-table-wrap th:last-child')
+    && str_contains($ordersPage, 'position: static'),
+    'orders.php un-sticks the actions column.');
+pr_assert(strpos($ordersPage, 'position: static') > strpos($ordersPage, 'portal-responsive.css'),
+    'orders.php override loads after portal-responsive.css.');
 $delegate = file_get_contents(__DIR__ . '/../assets/css/delegate_sorting.css');
 pr_assert(str_contains($delegate, 'Phone hardening'), 'Delegate CSS phone rules.');
 echo "Portal responsive checks passed.\n";

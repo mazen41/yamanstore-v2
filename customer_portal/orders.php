@@ -42,6 +42,13 @@ $orders = $orders_stmt->fetchAll(PDO::FETCH_ASSOC);
         .status-badge { @apply px-3 py-1 rounded-full text-xs font-bold; }
     </style>
 <link rel="stylesheet" href="../assets/css/portal-responsive.css">
+<style>
+/* طلباتي only: the actions (عرض) column scrolls with the table instead of
+   staying pinned (portal-responsive.css sticks the last column). */
+.portal-table-wrap td:last-child, .portal-table-wrap th:last-child {
+    position: static; inset-inline-end: auto;
+}
+</style>
 </head>
 <body class="bg-gray-50">
 
