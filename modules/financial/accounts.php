@@ -30,6 +30,16 @@ $error_message = '';
 if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
     try {
         $action = $_POST['action'];
+        if ($action === 'toggle_active') {
+            $id = intval($_POST['account_id'] ?? 0);
+            if ($id <= 0) throw new Exception('معرف الحساب غير صالح.');
+            $stmt = $db->prepare("UPDATE accounts SET is_active = 1 - is_active WHERE id = ?");
+            $stmt->execute([$id]);
+            if ($stmt->rowCount() !== 1) throw new Exception('الحساب المطلوب غير موجود.');
+            $now = $db->prepare("SELECT is_active FROM accounts WHERE id = ?");
+            $now->execute([$id]);
+            $success_message = ((int)$now->fetchColumn() === 1) ? 'تم تفعيل الحساب؛ سيظهر الآن في القوائم.' : 'تم إلغاء تفعيل الحساب؛ لن يظهر في القوائم.';
+        } else {
         $code = normalizeArabicDigits(trim($_POST['code'] ?? '')); // store Western digits only
         $name = trim($_POST['name'] ?? '');
         $type = $_POST['type'] ?? '';
@@ -40,9 +50,12 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
         }
 
         if ($action == 'add') {
-            // is_active and currency set explicitly so new accounts always appear in every picker (P2)
-            $stmt = $db->prepare("INSERT INTO accounts (code, name, type, parent_id, is_active, currency, created_by) VALUES (?, ?, ?, ?, 1, 'YER', ?)");
-            $stmt->execute([$code, $name, $type, $parent_id, $_SESSION['user_id']]);
+            // مفعّل defaults to checked on the create form; honour it so an
+            // account created without touching the checkbox is born active
+            // and appears in every picker. Currency explicit YER.
+            $is_active = isset($_POST['is_active']) ? 1 : 0;
+            $stmt = $db->prepare("INSERT INTO accounts (code, name, type, parent_id, is_active, currency, created_by) VALUES (?, ?, ?, ?, ?, 'YER', ?)");
+            $stmt->execute([$code, $name, $type, $parent_id, $is_active, $_SESSION['user_id']]);
             $success_message = 'تم إضافة الحساب بنجاح.';
         } elseif ($action == 'edit') {
             $id = intval($_POST['account_id'] ?? 0);
@@ -61,6 +74,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
             $stmt = $db->prepare("UPDATE accounts SET code = ?, name = ?, type = ?, parent_id = ?, is_active = ? WHERE id = ?");
             $stmt->execute([$code, $name, $type, $parent_id, $is_active, $id]);
             $success_message = 'تم تحديث الحساب بنجاح.';
+        }
         }
     } catch (PDOException $e) {
         if ($e->getCode() == '23000') { // Integrity constraint violation (duplicate entry)
@@ -183,6 +197,7 @@ include '../../includes/header.php';
                             <th class="px-6 py-3 text-right">رمز الحساب</th>
                             <th class="px-6 py-3 text-right">اسم الحساب</th>
                             <th class="px-6 py-3 text-right">النوع</th>
+                            <th class="px-6 py-3 text-right">الحالة</th>
                             <th class="px-6 py-3 text-right">الحساب الرئيسي</th>
                             <th class="px-6 py-3 text-right">المدين</th>
                             <th class="px-6 py-3 text-right">الدائن</th>
@@ -208,6 +223,13 @@ include '../../includes/header.php';
                                 ?>
                                 <span class="px-3 py-1 rounded-full text-xs <?php echo $typeInfo['class']; ?>"><?php echo $typeInfo['text']; ?></span>
                             </td>
+                            <td class="px-6 py-4">
+                                <?php if ((int)($acc['is_active'] ?? 0) === 1): ?>
+                                <span class="px-3 py-1 rounded-full text-xs bg-green-100 text-green-700 font-bold">مفعّل</span>
+                                <?php else: ?>
+                                <span class="px-3 py-1 rounded-full text-xs bg-red-100 text-red-700 font-bold">غير مفعّل</span>
+                                <?php endif; ?>
+                            </td>
                             <td class="px-6 py-4 text-sm text-gray-500"><?php echo htmlspecialchars($acc['parent_name'] ?? '-'); ?></td>
                             <td class="px-6 py-4 text-sm text-green-600 font-mono"><?php echo number_format($acc['total_debit'], 2); ?></td>
                             <td class="px-6 py-4 text-sm text-red-600 font-mono"><?php echo number_format($acc['total_credit'], 2); ?></td>
@@ -229,13 +251,19 @@ include '../../includes/header.php';
                                 <?php if (normalizeArabicDigits($acc['code']) === '1000' && $acc['type'] === 'asset'): ?>
                                 <a href="cash.php" class="inline-flex items-center rounded-lg bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-100" title="إيداع أو سحب من الصندوق"><i class="fas fa-cash-register ml-1"></i>حركة الصندوق</a>
                                 <?php endif; ?>
+                                <form method="POST" class="inline" onsubmit="return confirm('<?php echo (int)($acc['is_active'] ?? 0) === 1 ? 'إلغاء تفعيل هذا الحساب؟ سيختفي من القوائم.' : 'تفعيل هذا الحساب؟ سيظهر في القوائم.'; ?>');">
+                                    <?php echo yaman_csrf_field(); ?>
+                                    <input type="hidden" name="action" value="toggle_active">
+                                    <input type="hidden" name="account_id" value="<?php echo (int)$acc['id']; ?>">
+                                    <button type="submit" class="rounded-lg px-3 py-2 text-xs font-bold <?php echo (int)($acc['is_active'] ?? 0) === 1 ? 'bg-red-50 text-red-700 hover:bg-red-100' : 'bg-green-50 text-green-700 hover:bg-green-100'; ?>"><?php echo (int)($acc['is_active'] ?? 0) === 1 ? 'إلغاء التفعيل' : 'تفعيل'; ?></button>
+                                </form>
                                 <button @click="openModal(<?php echo htmlspecialchars(json_encode($acc)); ?>)" class="text-blue-500 hover:text-blue-700 p-1"><i class="fas fa-edit"></i></button>
                                 <a href="?delete=<?php echo $acc['id']; ?>" onclick="return confirm('هل أنت متأكد من حذف هذا الحساب؟')" class="text-red-500 hover:text-red-700 p-1"><i class="fas fa-trash"></i></a>
                             </td>
                         </tr>
                         <?php endforeach; ?>
                         <?php if (empty($accounts)): ?>
-                        <tr><td colspan="8" class="px-6 py-8 text-center text-gray-500">لا توجد حسابات مضافة بعد.</td></tr>
+                        <tr><td colspan="9" class="px-6 py-8 text-center text-gray-500">لا توجد حسابات مضافة بعد.</td></tr>
                         <?php endif; ?>
                     </tbody>
                 </table>
@@ -275,8 +303,8 @@ include '../../includes/header.php';
                                     </select>
                                 </div>
                                 <div class="flex items-center gap-2">
-                                    <input type="checkbox" id="is_active" name="is_active" value="1" x-model="formData.is_active" class="h-4 w-4 rounded border-gray-300 text-indigo-600">
-                                    <label for="is_active" class="text-sm font-bold text-gray-700">الحساب نشط (يظهر في القوائم المنسدلة)</label>
+                                    <input type="checkbox" id="is_active" name="is_active" value="1" checked x-model="formData.is_active" class="h-4 w-4 rounded border-gray-300 text-indigo-600">
+                                    <label for="is_active" class="text-sm font-bold text-gray-700">مفعّل (يظهر في القوائم المنسدلة)</label>
                                 </div>
                                 <div>
                                     <label class="block text-sm font-bold text-gray-700 mb-1">الحساب الرئيسي</label>

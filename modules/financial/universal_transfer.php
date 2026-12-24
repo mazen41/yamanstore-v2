@@ -327,6 +327,8 @@ include '../../includes/header.php';
                         <div id="from_bank_group">
                             <div class="form-group">
                                 <label for="from_bank_id"><span class="required">*</span> اختر الحساب البنكي</label>
+                                <?php if (!$bank_accounts): ?><p class="alert alert-danger">لا توجد حسابات بنكية مفعّلة. فعّل حساباً من <a href="accounts.php">دليل الحسابات</a> أولاً.</p><?php endif; ?>
+                                
                                 <select name="from_id_bank" id="from_bank_id" class="form-control" onchange="updateBalanceDisplay('from', this)">
                                     <option value="">-- اختر حساب بنكي --</option>
                                     <?php foreach ($bank_accounts as $account): ?>
@@ -344,6 +346,8 @@ include '../../includes/header.php';
                         <div id="from_account_group" style="display:none;">
                            <div class="form-group">
                                 <label for="from_account_id"><span class="required">*</span> اختر الحساب المالي</label>
+                                <?php if (!$all_accounts): ?><p class="alert alert-danger">لا توجد حسابات مفعّلة في دليل الحسابات. فعّل حساباً من <a href="accounts.php">دليل الحسابات</a> أولاً.</p><?php endif; ?>
+                                
                                 <select name="from_id_account" id="from_account_id" class="form-control" onchange="updateBalanceDisplay('from', this)" disabled>
                                     <option value="">-- اختر حساب مالي --</option>
                                     <?php foreach ($all_accounts as $account): ?>
@@ -379,6 +383,8 @@ include '../../includes/header.php';
                          <div id="to_bank_group">
                             <div class="form-group">
                                 <label for="to_bank_id"><span class="required">*</span> اختر الحساب البنكي</label>
+                                <?php if (!$bank_accounts): ?><p class="alert alert-danger">لا توجد حسابات بنكية مفعّلة. فعّل حساباً من <a href="accounts.php">دليل الحسابات</a> أولاً.</p><?php endif; ?>
+                                
                                 <select name="to_id_bank" id="to_bank_id" class="form-control" onchange="updateBalanceDisplay('to', this)">
                                     <option value="">-- اختر حساب بنكي --</option>
                                     <?php foreach ($bank_accounts as $account): ?>
@@ -396,6 +402,8 @@ include '../../includes/header.php';
                         <div id="to_account_group" style="display:none;">
                             <div class="form-group">
                                 <label for="to_account_id"><span class="required">*</span> اختر الحساب المالي</label>
+                                <?php if (!$all_accounts): ?><p class="alert alert-danger">لا توجد حسابات مفعّلة في دليل الحسابات. فعّل حساباً من <a href="accounts.php">دليل الحسابات</a> أولاً.</p><?php endif; ?>
+                                
                                 <select name="to_id_account" id="to_account_id" class="form-control" onchange="updateBalanceDisplay('to', this)" disabled>
                                     <option value="">-- اختر حساب مالي --</option>
                                     <?php foreach ($all_accounts as $account): ?>

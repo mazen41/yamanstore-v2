@@ -151,6 +151,29 @@ include '../../includes/header.php';
                             <i class="fas <?php echo $field['icon']; ?> text-purple-500"></i>
                             <?php echo $field['label']; ?> <span class="text-red-500">*</span>
                         </label>
+                        <?php
+                        $requiredTypes = [
+                            'default_accounts_receivable_id' => ['asset'],
+                            'default_sales_revenue_id' => ['revenue'], 'default_shipping_revenue_id' => ['revenue'],
+                            'default_sales_discount_id' => ['contra_revenue','expense'],
+                            'default_purchases_account_id' => ['asset','expense'],
+                            'default_inventory_asset_id' => ['asset'],
+                            'default_cost_of_goods_sold_id' => ['expense'],
+                            'default_accounts_payable_id' => ['liability'],
+                            'default_shipping_expense_id' => ['expense'],
+                            'default_purchase_card_asset_id' => ['asset'],
+                            'default_cash_account_id' => ['asset'],
+                            'default_customer_deposit_liability_id' => ['liability'],
+                            'default_owner_equity_id' => ['equity'], 'default_retained_earnings_id' => ['equity'],
+                            'default_shipping_expense_account_id' => ['expense'],
+                            'default_shipping_payment_account_id' => ['asset'],
+                        ][$key] ?? [];
+                        $classAccounts = array_values(array_filter($accounts_list,
+                            static fn($a) => in_array($a['type'], $requiredTypes, true)));
+                        ?>
+                        <?php if (!$classAccounts): ?>
+                        <p class="mb-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-bold text-red-800">لا توجد حسابات مفعّلة من هذا النوع. فعّل أو أنشئ حساباً من <a class="underline" href="../financial/accounts.php">دليل الحسابات</a> أولاً.</p>
+                        <?php endif; ?>
                         <select id="<?php echo $key; ?>" name="settings[<?php echo $key; ?>]" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 bg-white" required>
                             <option value="">-- اختر الحساب --</option>
                             <?php foreach ($accounts_list as $account): ?>
