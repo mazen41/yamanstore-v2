@@ -29,10 +29,12 @@ mixed_assert($journalDebits === $journalCredits, 'Journal debits must equal sale
 $caseA = yaman_calculate_order_totals(7000.0, 0.0, 0.0, 0.0, 0.0);
 mixed_assert($caseA['total'] === 7000.0, 'Case A total must equal 7000');
 
-// 3. Edit financial change detection catches addons_price changes
+// 3. Legacy addons_price column is no longer read on edit: an addons-only
+// difference must not trigger a journal repost (stored subtotal already
+// includes any legacy amount, so totals stay unchanged).
 mixed_assert(
-    yaman_order_edit_financial_figures_changed(['addons_price' => 0], ['addons_price' => 150]),
-    'Changing addons_price must trigger journal repost'
+    !yaman_order_edit_financial_figures_changed(['addons_price' => 150], []),
+    'Legacy addons_price alone must not trigger journal repost'
 );
 
 // 4. Absurd addons_price rejected against sane max 99999999.99
