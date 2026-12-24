@@ -338,7 +338,10 @@ body.ds-body {
 @media (max-width: 480px) {
   .sku-suggest-list { max-height: min(55vh, 340px); border-radius: 12px; }
   .sku-suggest-item { min-height: 52px; padding: 11px 12px; }
-  .sku-suggest-sku { font-size: .9rem; }
-  .sku-suggest-client { max-width: 40%; font-size: .74rem; padding: 1px 8px; }
+  /* SKU gets its own nowrap line; chip sits under it full-width so neither
+     the number nor the client name truncates mid-word at 390px. */
+  .sku-suggest-top { flex-direction: column; align-items: flex-start; gap: 4px; }
+  .sku-suggest-sku { font-size: .85rem; letter-spacing: 0; white-space: nowrap; overflow-wrap: normal; }
+  .sku-suggest-client { max-width: 100%; font-size: .74rem; padding: 1px 8px; }
   .sku-suggest-name { font-size: .85rem; }
 }
