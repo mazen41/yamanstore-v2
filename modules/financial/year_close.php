@@ -33,6 +33,7 @@ if ($selected_year < 2000 || $selected_year > $current_year) {
     $selected_year = $current_year;
 }
 $message = null;
+$yc_test_flag = yc_test_flag();
 $currency_symbol = 'ر.ي';
 
 // Exchange rates - keep in sync with modules/financial/index.php
@@ -48,7 +49,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'close
     }
     $post_year = (int)($_POST['year'] ?? 0);
     try {
-        if ($post_year < 2000 || $post_year >= $current_year) {
+        if ($post_year < 2000 || $post_year > $current_year || ($post_year === $current_year && !yc_test_flag())) {
             throw new RuntimeException('يمكن إقفال السنوات السابقة المكتملة فقط.');
         }
         $db->beginTransaction();
@@ -195,6 +196,12 @@ include '../../includes/header.php';
         </div>
     <?php endif; ?>
 
+    <?php if ($yc_test_flag): ?>
+    <div class="rounded-lg p-4 mb-6 font-bold bg-amber-100 text-amber-900 border border-amber-300">
+        وضع الاختبار مفعّل (staging): إقفال السنة الحالية مسموح به فقط لأن علم الاختبار مفعّل على هذا المضيف. على الإنتاج هذا غير ممكن.
+    </div>
+    <?php endif; ?>
+
     <!-- Year Selector & Status -->
     <div class="bg-white rounded-xl shadow-sm border border-gray-100 p-4 mb-6 flex flex-wrap items-center justify-between gap-4">
         <form method="GET" class="flex items-center gap-3">
@@ -320,7 +327,7 @@ include '../../includes/header.php';
     </div>
     <?php endif; ?>
 
-    <?php if (!$already_closed && $selected_year < $current_year && hasPermission($user_id, 'financial', 'edit')): ?>
+    <?php if (!$already_closed && ($selected_year < $current_year || $yc_test_flag) && hasPermission($user_id, 'financial', 'edit')): ?>
     <form method="POST" class="bg-red-50 border border-red-200 rounded-xl p-4 text-center" onsubmit="return confirm('سيتم إنشاء قيد إقفال وقفل جميع القيود حتى نهاية السنة. هل تريد المتابعة؟');">
         <?php echo yaman_csrf_field(); ?>
         <input type="hidden" name="action" value="close_year">

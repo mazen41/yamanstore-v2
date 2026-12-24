@@ -52,3 +52,12 @@ function yc_preview(PDO $db, int $year): array {
         'total_credit' => array_sum(array_column($lines, 'credit')),
     ];
 }
+
+/** Test flag: OFF by default. ON only via env YAMAN_ALLOW_CURRENT_YEAR_CLOSE=1
+ *  or on the staging host. Production host never matches. */
+function yc_test_flag(): bool {
+    if (getenv('YAMAN_ALLOW_CURRENT_YEAR_CLOSE') === '1') return true;
+    $host = strtolower((string)($_SERVER['HTTP_HOST'] ?? ''));
+    $host = preg_replace('/:\d+$/', '', $host);
+    return $host === 'staging.yamanstore.org';
+}
