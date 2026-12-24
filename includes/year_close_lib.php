@@ -33,8 +33,8 @@ function yc_preview(PDO $db, int $year): array {
                     'credit' => $type === 'credit' ? $amount : 0.0, 'is_retained' => false];
         $netDebit += $type === 'debit' ? $amount : -$amount;
     }
-    // Net profit transferred = revenue - expenses = -netDebit of clearing lines.
-    $netProfit = -$netDebit;
+    // Net profit = revenue - expenses = clearing debits - clearing credits.
+    $netProfit = $netDebit;
     if (abs($netDebit) > 0.005 && $retained) {
         $type = $netDebit >= 0 ? 'credit' : 'debit';
         $items[] = ['account_id' => (int)$retained['id'], 'type' => $type, 'amount' => abs($netDebit)];
