@@ -267,9 +267,39 @@ function yaman_order_cost_from_lines(PDO $db, int $orderId): ?float
 function yaman_allocate_pool_cost(float $pool, float $orderValue, float $linkedTotal, int $linkedCount): ?float
 {
     if (!is_finite($pool) || $pool <= 0) return null;
-    if ($orderValue > 0 && $linkedTotal > 0) return round($pool * ($orderValue / $linkedTotal), 2);
+    // Proportional share, capped at the pool: an allocation can never exceed
+    // the pool, and when the denominator is larger than this order's value
+    // the share is strictly less than the whole pool.
+    if ($orderValue > 0 && $linkedTotal > 0) return round(min($pool, $pool * ($orderValue / $linkedTotal)), 2);
     if ($linkedCount > 1) return round($pool / $linkedCount, 2);
+    // Guard: a denominator larger than this order's value means other orders
+    // share the pool, so never fall through to charging the whole pool to
+    // this order (the order-6 / 600,000 COGS bug). No proportion can be
+    // computed without an order value, so report no cost instead and let
+    // yaman_delivered_orders_without_cogs() surface it.
+    if ($linkedTotal > max(0.0, $orderValue)) return null;
     return round($pool, 2);
+}
+
+/**
+ * Denominator for allocating a purchase-group cost pool: [count, total value]
+ * of every non-cancelled order bought through the group, however it is
+ * linked -- directly (customer_orders.purchase_group_id), through a group
+ * basket (customer_orders.basket_id), or through basket_items rows pointing
+ * at a group basket. The order being costed is always included, even if
+ * cancelled/returned, so its own value is never missing from the total.
+ */
+function yaman_purchase_group_order_denominator(PDO $db, int $groupId, int $orderId): array
+{
+    $valueStmt=$db->prepare("SELECT COUNT(*) AS cnt, COALESCE(SUM(final_amount),0) AS total
+        FROM customer_orders
+        WHERE (purchase_group_id=?
+            OR basket_id IN (SELECT id FROM purchase_baskets WHERE purchase_group_id=?)
+            OR id IN (SELECT bi.order_id FROM basket_items bi JOIN purchase_baskets pb ON pb.id=bi.basket_id WHERE pb.purchase_group_id=?))
+          AND (status NOT IN ('cancelled','canceled','returned') OR id=?)");
+    $valueStmt->execute([$groupId,$groupId,$groupId,$orderId]);
+    $row=$valueStmt->fetch(PDO::FETCH_ASSOC) ?: ['cnt'=>0,'total'=>0];
+    return [(int)$row['cnt'], (float)$row['total']];
 }
 
 /**
@@ -320,7 +350,16 @@ function yaman_order_cost_from_basket_items(PDO $db, int $orderId): ?float
 /**
  * COGS from the basket cost of the order's lines: for every basket the
  * order is linked to (directly or via basket_items), allocate that
- * basket's purchase-cost pool across all orders linked to it the same way.
+ * basket's purchase-cost pool across the orders it was bought for.
+ *
+ * When the basket belongs to a purchase group, the denominator is every
+ * non-cancelled order in the group (yaman_purchase_group_order_denominator),
+ * not just the orders linked to this one basket: the basket is one purchase
+ * for the whole group, so the sole basket-linked order must not be charged
+ * the basket's entire pool (order 6 was charged the full 600,000 that way
+ * when its group denominator was 610,154.20 against its 16,573.20 value).
+ * Only a basket with no purchase group allocates across its own linked
+ * orders.
  */
 function yaman_order_cost_from_baskets(PDO $db, array $order): ?float
 {
@@ -331,13 +370,22 @@ function yaman_order_cost_from_baskets(PDO $db, array $order): ?float
     foreach (yaman_order_basket_ids($db, $order) as $basketId) {
         $pool = yaman_basket_cost_pool($db, $basketId);
         if ($pool <= 0) continue;
-        $linked = $db->prepare("SELECT COUNT(*) AS cnt, COALESCE(SUM(final_amount),0) AS total
-            FROM customer_orders
-            WHERE (basket_id=? OR id IN (SELECT order_id FROM basket_items WHERE basket_id=?))
-              AND (status NOT IN ('cancelled','canceled','returned') OR id=?)");
-        $linked->execute([$basketId, $basketId, $orderId]);
-        $row = $linked->fetch(PDO::FETCH_ASSOC) ?: ['cnt'=>0,'total'=>0];
-        $share = yaman_allocate_pool_cost($pool, $orderValue, (float)$row['total'], (int)$row['cnt']);
+        $groupStmt = $db->prepare('SELECT purchase_group_id FROM purchase_baskets WHERE id=?');
+        $groupStmt->execute([$basketId]);
+        $groupId = (int)$groupStmt->fetchColumn();
+        if ($groupId > 0) {
+            [$linkedCount, $linkedTotal] = yaman_purchase_group_order_denominator($db, $groupId, $orderId);
+        } else {
+            $linked = $db->prepare("SELECT COUNT(*) AS cnt, COALESCE(SUM(final_amount),0) AS total
+                FROM customer_orders
+                WHERE (basket_id=? OR id IN (SELECT order_id FROM basket_items WHERE basket_id=?))
+                  AND (status NOT IN ('cancelled','canceled','returned') OR id=?)");
+            $linked->execute([$basketId, $basketId, $orderId]);
+            $row = $linked->fetch(PDO::FETCH_ASSOC) ?: ['cnt'=>0,'total'=>0];
+            $linkedCount = (int)$row['cnt'];
+            $linkedTotal = (float)$row['total'];
+        }
+        $share = yaman_allocate_pool_cost($pool, $orderValue, $linkedTotal, $linkedCount);
         if ($share !== null && $share > 0) { $total += $share; $seen = true; }
     }
     return $seen ? round($total, 2) : null;
@@ -378,15 +426,8 @@ function yaman_order_cost_from_purchase_group(PDO $db, array $order): ?float
     $orderId=(int)($order['id']??0);
     // Denominator covers every order bought through the group, however it is
     // linked: directly, through a group basket, or through basket_items.
-    $valueStmt=$db->prepare("SELECT COUNT(*) AS cnt, COALESCE(SUM(final_amount),0) AS total
-        FROM customer_orders
-        WHERE (purchase_group_id=?
-            OR basket_id IN (SELECT id FROM purchase_baskets WHERE purchase_group_id=?)
-            OR id IN (SELECT bi.order_id FROM basket_items bi JOIN purchase_baskets pb ON pb.id=bi.basket_id WHERE pb.purchase_group_id=?))
-          AND (status NOT IN ('cancelled','canceled','returned') OR id=?)");
-    $valueStmt->execute([$groupId,$groupId,$groupId,$orderId]);
-    $row=$valueStmt->fetch(PDO::FETCH_ASSOC) ?: ['cnt'=>0,'total'=>0];
-    return yaman_allocate_pool_cost($pool,(float)($order['final_amount']??0),(float)$row['total'],(int)$row['cnt']);
+    [$linkedCount,$linkedTotal]=yaman_purchase_group_order_denominator($db,$groupId,$orderId);
+    return yaman_allocate_pool_cost($pool,(float)($order['final_amount']??0),$linkedTotal,$linkedCount);
 }
 
 /** Active (not reversed) COGS existence, as a reusable SQL fragment on alias o. */
