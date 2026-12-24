@@ -1027,7 +1027,6 @@ include '../../includes/header.php';
                             </h3>
                             <div class="flex items-center gap-2">
                 <i id="order-items-chevron" class="fas fa-chevron-down text-gray-400" style="transition:transform .2s; transform:rotate(180deg);"></i>
-                                <button type="button" class="btn btn-primary text-sm" onclick="event.stopPropagation(); addItem()">+ إضافة منتج</button>
                             </div>
                         </div>
                         <div id="order-items-body" style="display:block;">
