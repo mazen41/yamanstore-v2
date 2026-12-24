@@ -38,9 +38,7 @@ try {
     }
 
     // Validate that the status key exists in our new table
-    $stmt = $db->prepare("SELECT id FROM purchase_basket_statuses WHERE status_key = ?");
-    $stmt->execute([$status_key]);
-    if (!$stmt->fetch()) {
+    if (!yaman_basket_status_known($db, $status_key)) {
         throw new Exception('الحالة المحددة غير صالحة.');
     }
 

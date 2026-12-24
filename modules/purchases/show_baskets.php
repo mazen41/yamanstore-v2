@@ -30,6 +30,7 @@ if (!isset($_SESSION['user_id'])) {
 
 // --- 2. DATABASE & CONFIGURATION ---
 require_once '../../config/database.php';
+require_once '../../includes/basket_status_accounting.php';
 require_once '../../includes/check_permissions.php';
 require_once '../../includes/csrf.php';
 $csrfToken=yaman_csrf_token();
@@ -56,7 +57,7 @@ $purchase_groups = []; // To store purchase groups for the filter
 // --- 3. FETCH DATA FROM DATABASE ---
 try {
     // Fetch all available statuses for the dropdowns, ordered for better display
-    $all_statuses = $db->query("SELECT status_key, status_name_ar FROM purchase_basket_statuses ORDER BY is_default DESC, status_name_ar ASC")->fetchAll(PDO::FETCH_ASSOC);
+    $all_statuses = yaman_basket_statuses($db);
 
     // Fetch all purchase groups for the filter dropdown
     $purchase_groups = $db->query("SELECT id, group_name FROM purchase_groups ORDER BY group_name ASC")->fetchAll(PDO::FETCH_ASSOC);

@@ -7,6 +7,7 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once '../../config/database.php';
+require_once '../../includes/basket_status_accounting.php';
 $page_title = 'التقرير المالي المتقدم لسلال الشراء';
 
 // --- 1. GET FILTERS & INITIALIZE ---
@@ -22,7 +23,7 @@ $error = '';
 
 try {
     // --- 2. FETCH DATA FOR FILTERS ---
-    $all_statuses = $db->query("SELECT status_key, status_name_ar FROM purchase_basket_statuses ORDER BY is_default DESC, status_name_ar ASC")->fetchAll(PDO::FETCH_ASSOC);
+    $all_statuses = yaman_basket_statuses($db);
     $groups = $db->query("SELECT id, group_name FROM purchase_groups ORDER BY group_name")->fetchAll(PDO::FETCH_ASSOC);
     $purchase_cards = $db->query("SELECT id, card_name, card_number FROM purchase_cards ORDER BY card_name")->fetchAll(PDO::FETCH_ASSOC);
     $bank_accounts = $db->query("SELECT id, bank_name, account_number FROM bank_accounts ORDER BY bank_name")->fetchAll(PDO::FETCH_ASSOC);

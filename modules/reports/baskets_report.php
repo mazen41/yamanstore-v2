@@ -7,6 +7,7 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once '../../config/database.php';
+require_once '../../includes/basket_status_accounting.php';
 $page_title = 'تقرير سلال الشراء';
 
 // --- 1. GET FILTERS & INITIALIZE VARIABLES ---
@@ -25,7 +26,7 @@ $error = '';
 try {
     // --- 2. FETCH DATA FOR FILTERS ---
     // Fetch all available statuses for the filter dropdown
-    $all_statuses = $db->query("SELECT status_key, status_name_ar FROM purchase_basket_statuses ORDER BY is_default DESC, status_name_ar ASC")->fetchAll(PDO::FETCH_ASSOC);
+    $all_statuses = yaman_basket_statuses($db);
 
     // Get all groups for the filter dropdown
     $groups = $db->query("SELECT id, group_name FROM purchase_groups ORDER BY group_name")->fetchAll(PDO::FETCH_ASSOC);
