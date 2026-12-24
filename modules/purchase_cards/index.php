@@ -227,6 +227,12 @@ include '../../includes/header.php';
                             // Ensure these keys exist, provide default 0 if not
                             $card_purchase_amount = $item['card_purchase_amount'] ?? 0;
                             $initial_balance = $item['initial_balance'] ?? 0;
+                            // الرصيد الأولي column shows the card's original face
+                            // value: initial_balance is rewritten by balance edits
+                            // (down to 0), original_face_value never is.
+                            $display_initial_balance = (float)($item['original_face_value'] ?? 0) > 0
+                                ? (float)$item['original_face_value']
+                                : (float)$initial_balance;
                             $purchase_amount = $item['purchase_amount'] ?? 0;
                             $current_balance = $item['balance'] ?? ($initial_balance - $purchase_amount); // Use 'balance' if it exists, else calculate
                             $can_round_close = empty($item['closed_at']) && yamanPurchaseCardCanRoundClose((float)$initial_balance,(float)$current_balance);
@@ -238,7 +244,7 @@ include '../../includes/header.php';
                             $discount_commission_percentage = ($face_value > 0) ? ($profit / $face_value) * 100 : 0;
 
                             $total_card_purchase_amount += $card_purchase_amount;
-                            $total_initial_balance += $initial_balance;
+                            $total_initial_balance += $display_initial_balance;
                             $total_purchase_amount += $purchase_amount;
                             $total_current_balance += $current_balance;
                             $total_profit += $profit;
@@ -251,7 +257,7 @@ include '../../includes/header.php';
                                 <?php echo number_format($card_purchase_amount, 0, '', ''); ?> <?php echo $currency_symbol; ?>
                             </td>
                             <td class="px-6 py-4 whitespace-nowrap text-sm text-blue-600 font-medium">
-                                <?php echo number_format($initial_balance, 0, '', ''); ?> <?php echo $currency_symbol; ?>
+                                <?php echo number_format($display_initial_balance, 0, '', ''); ?> <?php echo $currency_symbol; ?>
                             </td>
                             <td class="px-6 py-4 whitespace-nowrap text-sm text-red-600 font-medium">
                                 <?php echo number_format($purchase_amount, 0, '', ''); ?> <?php echo $currency_symbol; ?>
