@@ -117,7 +117,7 @@ function getBasketProfitRows(PDO $db, string $from, string $to): array
             SELECT basket_id, SUM(sale_value) AS sale_value, SUM(purchase_cost) AS purchase_cost
             FROM (
                 SELECT
-                    $orderBasket AS basket_id,
+                    MAX($orderBasket) AS basket_id,
                     SUM(CASE
                         WHEN a.type = 'revenue' THEN CASE WHEN jei.type = 'credit' THEN jei.amount ELSE -jei.amount END
                         WHEN a.type = 'contra_revenue' THEN CASE WHEN jei.type = 'debit' THEN -jei.amount ELSE jei.amount END
@@ -143,10 +143,10 @@ function getBasketProfitRows(PDO $db, string $from, string $to): array
                 UNION ALL
 
                 SELECT
-                    CASE
+                    MAX(CASE
                         WHEN je.source_module IN ('baskets', 'basket_cogs_repair') THEN je.source_id
                         WHEN je.source_module IN ('baskets_reversal', 'basket_cogs_repair_reversal') THEN orig.source_id
-                        ELSE orig2.source_id END AS basket_id,
+                        ELSE orig2.source_id END) AS basket_id,
                     0 AS sale_value,
                     SUM(CASE WHEN jei.type = 'debit' THEN jei.amount ELSE -jei.amount END) AS purchase_cost
                 FROM journal_entries je
@@ -171,7 +171,7 @@ function getBasketProfitRows(PDO $db, string $from, string $to): array
                 UNION ALL
 
                 SELECT
-                    $orderBasket AS basket_id,
+                    MAX($orderBasket) AS basket_id,
                     0 AS sale_value,
                     SUM(CASE WHEN jei.type = 'debit' THEN jei.amount ELSE -jei.amount END) AS purchase_cost
                 FROM journal_entries je
