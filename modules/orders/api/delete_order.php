@@ -61,16 +61,17 @@ try {
     }
     yaman_delete_by_order($db,'customer_refund_allocations',$orderId);
 
-    $journal=$db->prepare("SELECT id,source_module FROM journal_entries WHERE source_id=? AND source_module IN ('orders','order_cancel_reversal','orders_cogs') ORDER BY id FOR UPDATE");
+    // Legacy orders_cogs entries are deliberately NOT deleted: deleting an
+    // order must change nothing in 5000/1300 (cost sits at basket purchase).
+    $journal=$db->prepare("SELECT id,source_module FROM journal_entries WHERE source_id=? AND source_module IN ('orders','order_cancel_reversal') ORDER BY id FOR UPDATE");
     $journal->execute([$orderId]); $roots=$journal->fetchAll(PDO::FETCH_ASSOC);
     // Include the known reversal chains. Any additional entry that points at one
     // of these ids is treated as an external dependency and makes deletion stop.
-    $allowedIds=[]; $idsByModule=['orders'=>[],'order_cancel_reversal'=>[],'orders_cogs'=>[]];
+    $allowedIds=[]; $idsByModule=['orders'=>[],'order_cancel_reversal'=>[]];
     foreach($roots as $root){$id=(int)$root['id'];$allowedIds[]=$id;$idsByModule[$root['source_module']][]=$id;}
     $childModules=[
         'orders'=>'orders_reversal',
         'order_cancel_reversal'=>'order_cancel_reversal_reversal',
-        'orders_cogs'=>'orders_cogs_reversal',
     ];
     $childrenByModule=[];
     foreach($childModules as $parentModule=>$childModule){

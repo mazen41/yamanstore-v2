@@ -34,10 +34,9 @@ foreach (['date_from' => 'date_from', 'date_to' => 'date_to'] as $k => $_) {
 $error_message = '';
 $invalidMargin = false;
 $credit_expense_accounts = [];
-$delivered_without_cogs = [];
 try {
-    yaman_backfill_delivered_cogs($db, (int)$_SESSION['user_id']); // F8
-    $delivered_without_cogs = yaman_delivered_orders_without_cogs($db); // F8 warning list
+    // Read-only: basket cost is expensed at purchase, so loading the P&L
+    // never backfills COGS for delivered orders.
     $pl = getProfitReport($db, $date_from, $date_to);
     $ledger_pl = yaman_ledger_profit_loss($db, $date_from, $date_to);
     $pl['revenue'] = $ledger_pl['revenue'];
@@ -104,18 +103,6 @@ include '../../includes/header.php';
 
         <?php if ($error_message): ?>
         <div class="bg-red-100 border-r-4 border-red-500 text-red-700 p-4 rounded-lg"><?php echo htmlspecialchars($error_message); ?></div>
-        <?php endif; ?>
-
-        <?php if (!empty($delivered_without_cogs)): ?>
-        <div class="rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-900" role="alert">
-            <h2 class="font-bold">تنبيه: طلبات تم تسليمها بدون قيد تكلفة مبيعات (COGS)</h2>
-            <p class="mt-1 text-sm">هامش الربح أعلاه لا يشمل تكلفة هذه الطلبات. اربط كل طلب بسلة الشراء أو مجموعة الشراء ثم أعد حفظ الطلب أو افتح هذا التقرير ليُرحَّل القيد.</p>
-            <ul class="mt-2 list-inside list-disc text-sm">
-                <?php foreach ($delivered_without_cogs as $missingCogs): ?>
-                <li><?= htmlspecialchars((string)($missingCogs['order_number'] ?: ('#' . $missingCogs['id']))) ?> — <?= htmlspecialchars((string)$missingCogs['status']) ?> — <?= fmt($missingCogs['final_amount']) ?> ر.ي</li>
-                <?php endforeach; ?>
-            </ul>
-        </div>
         <?php endif; ?>
 
         <?php if (!empty($credit_expense_accounts)): ?>

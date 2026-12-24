@@ -981,11 +981,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                     $order_id,     // Source ID
                     $_SESSION['user_id']
                 );
-                $costOrderStmt = $db->prepare('SELECT * FROM customer_orders WHERE id = ? FOR UPDATE');
-                $costOrderStmt->execute([(int)$order_id]);
-                $costOrder = $costOrderStmt->fetch(PDO::FETCH_ASSOC);
-                if (!$costOrder) throw new RuntimeException('تعذر تحميل الطلب لحساب تكلفة البضاعة.');
-                yaman_post_order_cogs($db, $costOrder, (int)$_SESSION['user_id']);
+                // No COGS on order creation: basket cost was expensed to
+                // 5000 when the purchase basket was bought.
 
             } catch (Exception $acc_e) {
                 error_log("Accounting entry failed for Order ID $order_id: " . $acc_e->getMessage());

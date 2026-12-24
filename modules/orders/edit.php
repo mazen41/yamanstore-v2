@@ -635,7 +635,6 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order) && yaman_order_status
                             $embeddedPaymentTotal += $paymentAmount;
                         }
                     }
-                    yaman_reverse_active_order_cogs($db,$order_id,date('Y-m-d'),'عكس تكلفة المبيعات لتعديل الطلب رقم ' . $order['order_number'],(int)$_SESSION['user_id']);
                     yaman_reverse_order_revenue(
                         $db,
                         $order_id,
@@ -670,8 +669,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order) && yaman_order_status
                         $entry_items[] = ['account_id' => (int)$tax_payable_id, 'type' => 'credit', 'amount' => $tax_amount];
                     }
                     create_journal_entry($db, date('Y-m-d'), $description, $entry_items, 'orders', $order_id, $_SESSION['user_id']);
-                    $costOrder=array_merge($order,['final_amount'=>$final_amount]);
-                    yaman_post_order_cogs($db,$costOrder,(int)$_SESSION['user_id']);
+                    // No COGS on edit: basket cost was expensed at purchase.
                 } catch (Exception $acc_e) {
                     error_log("Accounting update failed for Order ID $order_id: " . $acc_e->getMessage());
                     if (str_contains($acc_e->getMessage(), 'تكلفة البضاعة')) throw new Exception($acc_e->getMessage(), 0, $acc_e);
@@ -681,17 +679,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order) && yaman_order_status
                 }
             }
 
-            // F8: re-saving a delivered order posts any missing COGS (e.g. the
-            // basket/group link was added after delivery). The active-entry
-            // guard inside makes this a no-op when COGS already posted, so a
-            // re-save never doubles the cost.
-            if (!$willBeCancelledStatus) {
-                yaman_post_delivered_order_cogs(
-                    $db,
-                    array_merge($order, ['status' => (string)$order_status, 'final_amount' => $final_amount]),
-                    (int)$_SESSION['user_id']
-                );
-            }
+            // Re-saving a delivered order posts nothing to 5000/1300:
+            // basket cost was expensed when the basket was bought.
 
             // --- 9. Change Logging ---
             $change_descriptions = [];
