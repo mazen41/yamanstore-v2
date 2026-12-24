@@ -289,7 +289,7 @@ include '../../includes/header.php';
                                     </form>
                                 <?php endif; ?>
 
-                                <?php if ($can_delete && empty($item['closed_at'])): ?>
+                                <?php if ($can_delete): ?>
                                     <form method="POST" action="delete.php" class="inline" onsubmit="return confirm('سيُعكس قيد شراء البطاقة أولاً. لا يمكن حذف بطاقة لها رصيد متبقٍ أو سجل استخدام. هل تريد المتابعة؟');">
                                         <?php echo yaman_csrf_field(); ?>
                                         <input type="hidden" name="id" value="<?php echo (int)$item['id']; ?>">

@@ -73,14 +73,20 @@ try {
     // write-off) and Dr2400 for the full deferred remainder (Cr4900). The
     // deferred remainder is the proportional share not yet recognised during
     // consumption, so releasing it whole leaves 2400 at zero for this card.
-    $lines = yamanBuildPurchaseCardCloseJournalLines($accounts['1400'],$accounts['5300'],$accounts['2400'],$accounts['4900'],$balance,$deferred);
+    // Clear the card's whole 1400 subledger, not just the card balance:
+    // consumption/edit history can leave 1400 holding more than balance.
+    $netStmt = $db->prepare("SELECT COALESCE(SUM(CASE WHEN i.type='debit' THEN i.amount ELSE -i.amount END),0) FROM journal_entry_items i JOIN journal_entries e ON e.id=i.entry_id WHERE i.account_id=? AND e.source_id=? AND e.source_module IN ('purchase_card','purchase_card_edit','purchase_card_close','purchase_card_funding')");
+    $netStmt->execute([$accounts['1400'],$cardId]);
+    $net1400 = round((float)$netStmt->fetchColumn(),2);
+    $writeoff = max($balance,$net1400);
+    $lines = yamanBuildPurchaseCardCloseJournalLines($accounts['1400'],$accounts['5300'],$accounts['2400'],$accounts['4900'],$writeoff,$deferred);
     $entryId = null;
     if ($lines) {
         $entryId = create_journal_entry($db, date('Y-m-d'), 'إغلاق رصيد بطاقة شراء ' . (string)$card['card_number'] . ' ومعالجة المتبقي', $lines, 'purchase_card_close', $cardId, $userId);
     }
 
     $db->prepare('UPDATE purchase_cards SET balance=0, deferred_discount_remaining=0, closed_at=NOW(), rounding_writeoff_amount=?, deferred_release_amount=? WHERE id=?')
-        ->execute([$balance, $deferred, $cardId]);
+        ->execute([$writeoff, $deferred, $cardId]);
     $log = $db->prepare('INSERT INTO purchase_card_transactions (purchase_card_id,transaction_type,amount,balance_before,balance_after,reference_type,reference_id,description,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,?,NOW())');
     if ($balance > 0.009) $log->execute([$cardId,'rounding_close',$balance,$balance,0,'purchase_card_close',$entryId,'إقفال المتبقي التقريبي للبطاقة — قيد #' . $entryId,$userId]);
     if ($deferred > 0.009) $log->execute([$cardId,'deferred_release',$deferred,0,0,'purchase_card_close',$entryId,'تحرير الإيراد المؤجل المتبقي — قيد #' . $entryId,$userId]);
