@@ -9,7 +9,16 @@ if (empty($_SESSION['user_id'])) {
 }
 
 require_once __DIR__ . '/../config/database.php';
+// This file can be re-entered from yaman_enforce_module_route_permission()
+// (inside check_permissions.php) in function scope, where $db from
+// database.php is not visible. Always read the global connection, and
+// mark the check done so the re-entry does not run it twice.
+$db = $GLOBALS['db'] ?? null;
+if (!defined('YAMAN_REPORT_ACCESS_CHECKED')) {
+    define('YAMAN_REPORT_ACCESS_CHECKED', true);
+}
 require_once __DIR__ . '/check_permissions.php';
+$db = $GLOBALS['db'] ?? $db;
 
 $report_file = basename($_SERVER['SCRIPT_FILENAME'] ?? '');
 $report_permission_map = [

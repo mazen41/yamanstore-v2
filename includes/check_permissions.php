@@ -163,6 +163,9 @@ if (!function_exists('yaman_enforce_module_route_permission')) {
 }
 
 function isUserAdmin($user_id, $db) {
+    if (!$db instanceof PDO) {
+        return false;
+    }
     static $cache = [];
     
     if (isset($cache[$user_id])) {

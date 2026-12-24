@@ -47,3 +47,16 @@ foreach (['sorting_report.php', 'delegate_sorting_report.php'] as $file) {
 }
 
 echo "Report access sorting checks passed.\n";
+
+// Hotfix regression: report_access is re-entered from
+// yaman_enforce_module_route_permission() in function scope, where $db is
+// not visible; isUserAdmin(..., $db) fatals on null and every report 500s.
+report_access_assert(
+    str_contains($src, "\$db = \$GLOBALS['db']"),
+    'report_access must read $db from $GLOBALS (function-scope re-entry)'
+);
+$cp = file_get_contents(__DIR__ . '/../includes/check_permissions.php');
+report_access_assert(
+    str_contains($cp, 'if (!$db instanceof PDO)'),
+    'isUserAdmin must be null-safe'
+);
