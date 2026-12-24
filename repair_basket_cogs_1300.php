@@ -64,8 +64,8 @@ function repair_plan(PDO $db, int $invId): array
     $unattributedCogs = [];
     $multiBasketOrders = [];
     $stmt = $db->prepare("SELECT je.id, je.source_id AS order_id,
-            COALESCE(o.basket_id, (SELECT MIN(bi.basket_id) FROM basket_items bi WHERE bi.order_id = o.id)) AS basket_id,
-            (SELECT COUNT(DISTINCT bi2.basket_id) FROM basket_items bi2 WHERE bi2.order_id = o.id) AS item_baskets,
+            MAX(COALESCE(o.basket_id, (SELECT MIN(bi.basket_id) FROM basket_items bi WHERE bi.order_id = o.id))) AS basket_id,
+            MAX((SELECT COUNT(DISTINCT bi2.basket_id) FROM basket_items bi2 WHERE bi2.order_id = o.id)) AS item_baskets,
             COALESCE(SUM(CASE WHEN jei.type='debit' THEN jei.amount ELSE -jei.amount END),0) AS net1300
         FROM journal_entries je
         LEFT JOIN journal_entries orig ON orig.id = je.source_id AND je.source_module = 'orders_cogs_reversal'
@@ -77,7 +77,7 @@ function repair_plan(PDO $db, int $invId): array
             ELSE orig2.source_id END
         JOIN journal_entry_items jei ON jei.entry_id = je.id AND jei.account_id = ?
         WHERE je.source_module IN ('orders_cogs','orders_cogs_reversal','orders_cogs_reversal_reversal')
-        GROUP BY je.id, je.source_id, basket_id, item_baskets");
+        GROUP BY je.id, je.source_id");
     $stmt->execute([$invId]);
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
         $moved = round(-(float)$r['net1300'], 2); // credit to 1300 = cost already in 5000
