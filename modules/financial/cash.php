@@ -13,6 +13,7 @@ require_once '../../includes/formatting.php';
 require_once '../../includes/csrf.php';
 require_once '../../includes/customer_refund_helpers.php';
 require_once '../../includes/customer_refund_save.php';
+require_once '../../includes/reporting_movements.php';
 yaman_csrf_require_post();
 
 $userId = (int)$_SESSION['user_id'];
@@ -25,6 +26,11 @@ $page_title = 'حركة الصندوق النقدي';
 $errorMessage = '';
 $successMessage = '';
 $csrfToken = yaman_csrf_token();
+$cashFromDate = $_GET['from_date'] ?? '';
+$cashToDate = $_GET['to_date'] ?? '';
+foreach (['cashFromDate','cashToDate'] as $k) {
+    if ($$k !== '') { $d = DateTime::createFromFormat('!Y-m-d', $$k); if (!$d || $d->format('Y-m-d') !== $$k) $$k = ''; }
+}
 $cashAccountId = (int)(get_accounting_setting($db, 'default_cash_account_id') ?: 0);
 $cashAccount = null;
 $cashBalance = 0.0;
@@ -184,24 +190,60 @@ include '../../includes/header.php';
         <?php endif; ?>
       </section>
       <section class="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
-        <div class="border-b border-gray-200 bg-gray-50 px-5 py-4"><h2 class="font-bold text-gray-800">آخر حركات الصندوق</h2></div>
-        <div class="divide-y divide-gray-100">
-          <?php
-          $movementStmt = $db->prepare("SELECT je.id, je.entry_date, je.description, je.source_module, je.source_id, je.created_at, je.created_by, u.full_name AS user_name, ct.id AS cash_transaction_id, ct.amount AS cash_transaction_amount, ct.type AS cash_transaction_type, MAX(CASE WHEN jei.type='debit' AND jei.account_id=? THEN jei.amount ELSE 0 END) AS debit_cash, MAX(CASE WHEN jei.type='credit' AND jei.account_id=? THEN jei.amount ELSE 0 END) AS credit_cash FROM journal_entries je JOIN journal_entry_items jei ON jei.entry_id=je.id LEFT JOIN users u ON u.id=je.created_by LEFT JOIN cash_transactions ct ON ct.id=je.source_id AND je.source_module='cash_deposit' WHERE je.source_module IN ('cash_deposit','cash_withdraw','cash_customer_refund') GROUP BY je.id, je.entry_date, je.description, je.source_module, je.source_id, je.created_at, je.created_by, u.full_name, ct.id, ct.amount, ct.type ORDER BY je.id DESC LIMIT 25");
-          $movementStmt->execute([$cashAccountId, $cashAccountId]);
-          $movementRows = $movementStmt->fetchAll(PDO::FETCH_ASSOC);
-          ?>
-          <?php if (!$movementRows): ?><p class="p-6 text-center text-sm text-gray-500">لا توجد حركات مسجلة بعد.</p><?php endif; ?>
-          <?php foreach ($movementRows as $movement): $isDeposit = $movement['source_module'] === 'cash_deposit'; $displayAmount = $isDeposit ? (float)$movement['debit_cash'] : (float)$movement['credit_cash']; ?>
-            <div class="flex flex-wrap items-center justify-between gap-3 p-4">
-              <div><div class="font-semibold text-gray-800"><?= htmlspecialchars($movement['description'], ENT_QUOTES, 'UTF-8') ?></div><div class="mt-1 text-xs text-gray-500">قيد #<?= (int)$movement['id'] ?> · <?= htmlspecialchars($movement['entry_date'], ENT_QUOTES, 'UTF-8') ?> · <?= htmlspecialchars($movement['user_name'] ?: ('مستخدم #' . (int)$movement['created_by']), ENT_QUOTES, 'UTF-8') ?></div></div>
-              <div class="flex items-center gap-3"><span class="font-bold <?= $isDeposit ? 'text-emerald-700' : 'text-rose-700' ?>" dir="ltr"><?= $isDeposit ? '+' : '−' ?><?= number_format($displayAmount, 2, '.', ',') ?> ر.ي</span>
-                <?php if ($isDeposit && $canEdit && (int)($movement['cash_transaction_id']??0)>0 && $movement['cash_transaction_type']==='in' && abs((float)$movement['cash_transaction_amount']-$displayAmount)<0.009): ?>
-                <form method="POST" onsubmit="return confirm('سيتم حذف سجل الإيداع وقيده معاً. لن يمكن ذلك إذا استُخدم المبلغ لاحقاً. هل تريد المتابعة؟');"><input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken,ENT_QUOTES,'UTF-8') ?>"><input type="hidden" name="action" value="delete_cash_deposit"><input type="hidden" name="entry_id" value="<?= (int)$movement['id'] ?>"><button type="submit" class="rounded border border-red-200 px-3 py-1 text-sm font-semibold text-red-700 hover:bg-red-50">حذف الإيداع</button></form>
+        <div class="border-b border-gray-200 bg-gray-50 px-5 py-4">
+          <h2 class="font-bold text-gray-800">حركات الصندوق من دفتر اليومية</h2>
+          <p class="mt-1 text-xs text-gray-500">كل سطر قيد يمس حساب الصندوق 1000 أياً كان القسم الذي سجّله، مع الرصيد بعد كل حركة.</p>
+          <form method="GET" class="mt-3 flex flex-wrap items-end gap-3">
+            <div><label class="mb-1 block text-xs font-bold text-gray-600">من تاريخ</label><input type="date" name="from_date" value="<?= htmlspecialchars($cashFromDate, ENT_QUOTES, 'UTF-8') ?>" class="rounded-lg border border-gray-300 px-3 py-2"></div>
+            <div><label class="mb-1 block text-xs font-bold text-gray-600">إلى تاريخ</label><input type="date" name="to_date" value="<?= htmlspecialchars($cashToDate, ENT_QUOTES, 'UTF-8') ?>" class="rounded-lg border border-gray-300 px-3 py-2"></div>
+            <button type="submit" class="rounded-lg bg-emerald-600 px-4 py-2 font-bold text-white hover:bg-emerald-700">تصفية</button>
+            <a href="cash.php" class="rounded-lg border border-gray-300 bg-white px-4 py-2 font-bold text-gray-700">كل الحركات</a>
+          </form>
+        </div>
+        <?php
+        $cashLedger = yaman_cash_ledger_rows($db, $cashAccountId, $cashFromDate !== '' ? $cashFromDate : null, $cashToDate !== '' ? $cashToDate : null);
+        $movementRows = $cashLedger['rows'];
+        // Cash-transaction mirror ids for the deposit-delete action.
+        $cashTxByEntry = [];
+        try {
+            foreach ($db->query("SELECT je.id entry_id, ct.id tx_id, ct.amount, ct.type FROM journal_entries je JOIN cash_transactions ct ON ct.id=je.source_id AND je.source_module='cash_deposit'")->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $cashTxByEntry[(int)$r['entry_id']] = $r;
+            }
+        } catch (Throwable $e) { $cashTxByEntry = []; }
+        ?>
+        <div class="overflow-x-auto">
+        <table class="min-w-full divide-y divide-gray-100 text-sm">
+          <thead class="bg-gray-50 text-xs font-bold text-gray-500"><tr>
+            <th class="px-4 py-3 text-right">التاريخ</th><th class="px-4 py-3 text-right">البيان</th>
+            <th class="px-4 py-3 text-right">الحساب المقابل</th><th class="px-4 py-3 text-left">المبلغ</th>
+            <th class="px-4 py-3 text-left">الرصيد بعد الحركة</th><th class="px-4 py-3"></th>
+          </tr></thead>
+          <tbody class="divide-y divide-gray-100">
+          <?php if ($cashFromDate !== ''): ?>
+            <tr class="bg-gray-50"><td class="px-4 py-3" colspan="4">الرصيد الافتتاحي قبل <?= htmlspecialchars($cashFromDate, ENT_QUOTES, 'UTF-8') ?></td>
+            <td class="px-4 py-3 text-left font-bold" dir="ltr"><?= number_format($cashLedger['opening_balance'], 2, '.', ',') ?> ر.ي</td><td></td></tr>
+          <?php endif; ?>
+          <?php if (!$movementRows): ?><tr><td colspan="6" class="p-6 text-center text-sm text-gray-500">لا توجد حركات في هذه الفترة.</td></tr><?php endif; ?>
+          <?php foreach ($movementRows as $movement): $signed = (float)$movement['signed_amount']; $isDeposit = $movement['source_module'] === 'cash_deposit'; $tx = $cashTxByEntry[(int)$movement['entry_id']] ?? null; ?>
+            <tr>
+              <td class="px-4 py-3 whitespace-nowrap text-gray-600"><?= htmlspecialchars($movement['entry_date'], ENT_QUOTES, 'UTF-8') ?><div class="text-xs text-gray-400">قيد #<?= (int)$movement['entry_id'] ?></div></td>
+              <td class="px-4 py-3 font-semibold text-gray-800"><?= htmlspecialchars($movement['description'], ENT_QUOTES, 'UTF-8') ?></td>
+              <td class="px-4 py-3 text-xs text-gray-500"><?= htmlspecialchars($movement['counter_accounts'] ?? '', ENT_QUOTES, 'UTF-8') ?></td>
+              <td class="px-4 py-3 text-left font-bold <?= $signed >= 0 ? 'text-emerald-700' : 'text-rose-700' ?>" dir="ltr"><?= $signed >= 0 ? '+' : '−' ?><?= number_format(abs($signed), 2, '.', ',') ?> ر.ي</td>
+              <td class="px-4 py-3 text-left font-bold text-gray-900" dir="ltr"><?= number_format((float)$movement['balance_after'], 2, '.', ',') ?> ر.ي</td>
+              <td class="px-4 py-3">
+                <?php if ($isDeposit && $canEdit && $tx && $tx['type'] === 'in' && abs((float)$tx['amount'] - $signed) < 0.009): ?>
+                <form method="POST" onsubmit="return confirm('سيتم حذف سجل الإيداع وقيده معاً. لن يمكن ذلك إذا استُخدم المبلغ لاحقاً. هل تريد المتابعة؟');"><input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken,ENT_QUOTES,'UTF-8') ?>"><input type="hidden" name="action" value="delete_cash_deposit"><input type="hidden" name="entry_id" value="<?= (int)$movement['entry_id'] ?>"><button type="submit" class="rounded border border-red-200 px-3 py-1 text-sm font-semibold text-red-700 hover:bg-red-50">حذف الإيداع</button></form>
                 <?php endif; ?>
-              </div>
-            </div>
+              </td>
+            </tr>
           <?php endforeach; ?>
+          </tbody>
+          <tfoot><tr class="bg-emerald-50 font-bold">
+            <td class="px-4 py-3" colspan="4">رصيد الصندوق (<?= (int)$cashLedger['row_count'] ?> حركة)</td>
+            <td class="px-4 py-3 text-left text-emerald-800" dir="ltr"><?= number_format($cashLedger['closing_balance'], 2, '.', ',') ?> ر.ي</td><td></td>
+          </tr></tfoot>
+        </table>
         </div>
       </section>
     <?php endif; ?>
