@@ -21,7 +21,7 @@ $checks = [
         && !str_contains($createSrc, "manual_extra_rows']"),
     'edit.php extra pieces become manual lines, existing SKUs preserved' =>
         str_contains($editSrc, 'function syncManualEditRows()')
-        && str_contains($editSrc, "'manual_line' => '1', '_manual_new' => true")
+        && str_contains($editSrc, 'yaman_order_edit_row_is_empty_placeholder($item)')
         && str_contains($editSrc, "\$safe_sku = (!empty(\$sku_value)) ? \$sku_value : (\$existing_item['shein_sku'] ?? null);"),
     'shein_cart_import.js has no manual rows to append' =>
         !str_contains($sheinJsSrc, 'manualRows') && !str_contains($sheinJsSrc, 'requestedLineCount'),

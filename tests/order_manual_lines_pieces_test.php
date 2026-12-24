@@ -69,7 +69,8 @@ manual_pieces_assert(str_contains($edit, 'data-baseline-pieces'), 'Edit flat ord
 // Edit server: accept pieces>lines, synthesise remainder, mark _manual_new,
 // insert as order_items (status pending = sortable like every line).
 manual_pieces_assert(str_contains($edit, "} elseif (\$postedTotalPieces > \$effectivePiecesCount) {"), 'Edit server must accept pieces above the line count.');
-manual_pieces_assert(str_contains($edit, "'manual_line' => '1', '_manual_new' => true"), 'Edit server must synthesise empty manual lines for the excess.');
+manual_pieces_assert(str_contains($edit, 'yaman_order_edit_row_is_empty_placeholder($item)'), 'Edit server must drop unfilled manual rows instead of persisting placeholders.');
+manual_pieces_assert(str_contains($edit, '$postedTotalPieces = yaman_order_edit_pieces_of_kept_rows($posted_items, $flatBaselinePieces);'), 'Edit pieces must settle on the rows that remain.');
 manual_pieces_assert(str_contains($edit, "\$postedRow['_manual_new'] = true;"), 'Edit server must mark posted manual lines before totals.');
 manual_pieces_assert(!str_contains($edit, 'عدد القطع أكبر من قطع سطور الطلب'), 'Edit server must not reject pieces above the lines.');
 manual_pieces_assert(str_contains($edit, "INSERT INTO order_items (order_id, product_name, quantity"), 'Manual lines must save as order_items rows.');

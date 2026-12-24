@@ -147,6 +147,10 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order) && yaman_order_status
     foreach ($original_items as $originalItem) $originalItemIds[(int)$originalItem['id']] = true;
     $posted_items = array_values(array_filter(is_array($posted_items) ? $posted_items : [], static function ($item) use (&$line_errors, $original_items, $originalItemIds): bool {
         if (!is_array($item)) return false;
+        // Unfilled pieces-raised rows (placeholder name, no SKU, no price)
+        // are dropped silently — including ones persisted by earlier saves,
+        // which this save then deletes. Never a blocking error.
+        if (yaman_order_edit_row_is_empty_placeholder($item)) return false;
         $id = max(0, (int)($item['id'] ?? 0));
         $name = trim((string)($item['name'] ?? ''));
         $sku = trim((string)($item['sku'] ?? ''));
@@ -163,7 +167,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order) && yaman_order_status
             $line_errors[] = 'لا يمكن إضافة سطر منتج يدوي جديد إلا برفع عدد القطع.';
             return false;
         }
-        $isGenericManual = ($name === 'قطع يدوية' && $sku === '') || $isManualLine;
+        $isGenericManual = ($name === 'قطع يدوية' && $sku === '');
         // A line carrying only an SKU (or only a price) is valid, as at create time;
         // its name may be empty and is preserved from the stored line on save.
         if (!$isGenericManual && $sku === '' && !$hasPrice) {
@@ -221,16 +225,10 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order) && yaman_order_status
             // here is a stale POST, refused visibly rather than trapped.
             $error_message = 'عدد القطع أقل من قطع سطور الطلب (' . $effectivePiecesCount . ').';
         } elseif ($postedTotalPieces > $effectivePiecesCount) {
-            // Raising عدد القطع past the lines creates qty=1 manual lines:
-            // posted manual rows fill most of the excess, any remainder
-            // becomes empty manual lines that still save and sort.
-            for ($extra = $effectivePiecesCount; $extra < $postedTotalPieces; $extra++) {
-                $posted_items[] = [
-                    'id' => 0, 'name' => 'منتج يدوي', 'quantity' => 1, 'unit_price' => '',
-                    'price_edited' => '0', 'total' => '0.00', 'sku' => '', 'status' => 'available',
-                    'notes' => '', 'link' => '', 'manual_line' => '1', '_manual_new' => true,
-                ];
-            }
+            // The excess was unfilled manual rows, dropped above: عدد القطع
+            // settles on the rows that remain instead of persisting empty
+            // placeholder lines that would block every later save.
+            $postedTotalPieces = yaman_order_edit_pieces_of_kept_rows($posted_items, $flatBaselinePieces);
         }
         // Flat baseline with fewer pieces is a plain count lowering (no
         // stored lines to delete); the form asks first, then it saves.
@@ -290,6 +288,16 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order) && yaman_order_status
                 $priceKey = $isSarPrice ? 'unit_price_sar' : 'unit_price';
                 $rawUnitPrice = $item[$priceKey] ?? null;
                 $priceEdited = ($item['price_edited'] ?? '0') === '1';
+                if (trim((string)($item['sku'] ?? '')) !== '' && $priceEdited
+                    && $rawUnitPrice !== null && trim((string)$rawUnitPrice) === '') {
+                    // Price cleared on a fetched SKU row: a real product at
+                    // zero price, saved as zero — never a blocking error.
+                    $priceEdited = false;
+                    $line_total = 0.0;
+                    $item['total'] = 0.0;
+                    $item['_unit_price_yer'] = 0.0;
+                    if ($isSarPrice) $item['_unit_price_sar'] = 0.0;
+                }
                 if (!empty($item['_manual_new']) && ($rawUnitPrice === null || trim((string)$rawUnitPrice) === '')) {
                     $priceEdited = false;
                     $line_total = 0.0;
@@ -1689,10 +1697,24 @@ document.addEventListener('DOMContentLoaded', () => {
             const totalInput = row.querySelector('.item-total');
             if (priceInput && priceInput.value.trim() === '' && totalInput) totalInput.value = '0.00';
         });
+        // Price cleared on a SKU row saves at zero: zero its total too.
+        document.querySelectorAll('#items-container .item-row').forEach(row => {
+            const flag = row.querySelector('.price-edited-flag');
+            const priceInput = row.querySelector('.item-unit-price');
+            const skuInput = row.querySelector('input[name$="[sku]"]');
+            const totalInput = row.querySelector('.item-total');
+            if (flag?.value === '1' && priceInput && priceInput.value.trim() === ''
+                && skuInput && skuInput.value.trim() !== '' && totalInput) {
+                totalInput.value = '0.00';
+            }
+        });
         const invalidPrice = [...document.querySelectorAll('.price-edited-flag')].find(flag => {
             if (flag.value !== '1') return false;
             if (flag.closest('.item-row')?.dataset.manualLine === '1') return false;
             const input = flag.closest('.item-row')?.querySelector('.item-unit-price');
+            const skuInput = flag.closest('.item-row')?.querySelector('input[name$="[sku]"]');
+            // A SKU row with its price cleared saves at zero.
+            if (skuInput && skuInput.value.trim() !== '' && input && input.value.trim() === '') return false;
             return !input || input.value.trim() === '' || !Number.isFinite(Number(input.value)) || Number(input.value) < 0;
         });
         if (invalidPrice) {

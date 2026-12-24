@@ -165,3 +165,33 @@ function yaman_replace_order_edit_damaged_items(PDO $db, int $orderId, array $it
         }
     }
 }
+
+/** A pieces-raised row the admin never filled in: the template name
+ *  "منتج يدوي" (or a still-blank manual_line row) with no SKU and no
+ *  price. Such rows are dropped on save, never persisted and never a
+ *  blocking error — persisted ones from earlier saves are dropped too,
+ *  which deletes them from the order. A row carrying a SKU is a real
+ *  product and is never a placeholder, even at a zero price. */
+function yaman_order_edit_row_is_empty_placeholder(array $item): bool
+{
+    $name = trim((string)($item['name'] ?? ''));
+    $sku = trim((string)($item['sku'] ?? $item['shein_sku'] ?? ''));
+    if ($sku !== '') return false;
+    foreach (['unit_price_sar', 'unit_price', 'total'] as $priceKey) {
+        $value = $item[$priceKey] ?? null;
+        if (is_numeric($value) && is_finite((float)$value) && (float)$value > 0) return false;
+    }
+    if ($name === 'منتج يدوي') return true;
+    return $name === '' && !empty($item['manual_line']);
+}
+
+/** عدد القطع after placeholder rows are dropped: the pieces of the rows
+ *  that remain (plus any flat-order baseline with no stored lines). */
+function yaman_order_edit_pieces_of_kept_rows(array $keptItems, int $flatBaselinePieces = 0): int
+{
+    $pieces = max(0, $flatBaselinePieces);
+    foreach ($keptItems as $item) {
+        $pieces += max(1, (int)($item['quantity'] ?? 1));
+    }
+    return $pieces;
+}
