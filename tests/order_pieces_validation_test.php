@@ -22,7 +22,10 @@ pieces_assert(!str_contains($create, 'أكبر من قطع سطور SHEIN'), 'Cr
 pieces_assert(!str_contains($create, 'quantityInput.min = String(Math.max(1, sheinImportedQuantity))'), 'Stale pieces minimum must be gone on create.');
 
 pieces_assert(str_contains($create, 'سطرًا فيه SKU أو اسم أو سعر مكتوب'), 'Lowering pieces must confirm before dropping filled flat lines.');
-pieces_assert(str_contains($create, 'quantityInput.value = String(count);'), 'Cancelling the drop must restore the pieces count.');
+pieces_assert(str_contains($create, 'function guardPiecesDrop(event)'), 'Create must guard every pieces-lowering path before truncation.');
+pieces_assert(str_contains($create, 'if (!guardPiecesDrop(event)) return;'), 'Guard must run on the pieces input (decrease control + direct edit).');
+pieces_assert(str_contains($create, 'event.stopImmediatePropagation();'), 'Cancelling must stop the render/sync that truncates lines.');
+pieces_assert(str_contains($create, 'quantityInput.value = String(restoreTo);'), 'Cancelling the drop must restore the pieces count.');
 
 // Create server rule kept: mismatch refused, not silently clamped.
 pieces_assert(str_contains($create, 'عدد القطع لا يمكن أن يكون أقل من عدد القطع المجلوبة من SHEIN'), 'Create server must refuse pieces below SHEIN lines.');

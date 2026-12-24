@@ -1563,19 +1563,8 @@ document.addEventListener('DOMContentLoaded', () => {
         // Lowering عدد القطع truncates flat cards from the end. Ask first
         // when a card being dropped carries typed SKU/name/price; empty
         // cards disappear silently. Cancelling restores the previous count.
-        const currentCards = Array.from(container.querySelectorAll('[data-shein-index]'));
-        if (count < currentCards.length) {
-            const dropping = currentCards.slice(count);
-            const filled = dropping.filter(card =>
-                (card.querySelector('.shein-sku')?.value || '').trim() !== ''
-                || (card.querySelector('.shein-name')?.value || '').trim() !== ''
-                || (card.querySelector('.shein-price')?.value || '').trim() !== '');
-            if (filled.length > 0
-                && !window.confirm('تقليل عدد القطع سيحذف ' + filled.length + ' سطرًا فيه SKU أو اسم أو سعر مكتوب. هل تريد الحذف؟')) {
-                count = currentCards.length;
-                quantityInput.value = String(count);
-            }
-        }
+        // Filled-line drop confirmation lives in guardPiecesDrop() below,
+        // which runs on the pieces input before this render truncates.
 
         // Preserve existing values before re-render; seed from the rejected
         // POST so a typed SKU survives a server-side rejection.
@@ -1777,11 +1766,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const cards = manualLineCards();
         if (cards.length > desired) {
             const removing = cards.slice(desired);
-            if (removing.some(manualLineHasData)
-                && !window.confirm('تقليل عدد القطع سيحذف ' + removing.length + ' سطرًا يدويًا فيه بيانات مكتوبة. هل تريد الحذف؟')) {
-                quantityInput.value = String(sheinImportedQuantity + cards.length);
-                return false;
-            }
+            // Confirmation handled by guardPiecesDrop() before this sync.
             removing.forEach(card => card.remove());
             reindexManualLines();
         }
@@ -1849,8 +1834,48 @@ document.addEventListener('DOMContentLoaded', () => {
         applyArabicNumericValidity(quantityInput, 'عدد القطع');
         applyArabicNumericValidity(totalInput, 'الإجمالي');
 
+        // Single guard for every pieces-lowering path (decrease control and
+        // direct edit both fire 'input' here, before renderSheinProductGroups
+        // truncates flat cards or syncManualLinesToPieces removes manual
+        // lines). Counts filled lines that would be dropped across flat,
+        // cart and manual lines; empty lines drop silently. Cancelling
+        // restores the current line count and stops the truncation.
+        function guardPiecesDrop(event) {
+            const next = parseInt(quantityInput.value, 10);
+            if (!Number.isInteger(next) || next < 0) return true;
+            const flatCards = Array.from(document.querySelectorAll('#sheinSkuGroups [data-shein-index]'));
+            const manualCards = manualLineCards();
+            const flatFilled = card => ['.shein-sku', '.shein-name', '.shein-price']
+                .some(sel => (card.querySelector(sel)?.value || '').trim() !== '');
+            let atRisk = 0;
+            let restoreTo = null;
+            if (sheinImportedQuantity === null) {
+                if (next >= flatCards.length) return true;
+                atRisk = flatCards.slice(next).filter(flatFilled).length;
+                restoreTo = flatCards.length;
+            } else {
+                const currentTotal = sheinImportedQuantity + manualCards.length;
+                if (next >= currentTotal) return true;
+                const desiredManual = Math.max(0, next - sheinImportedQuantity);
+                atRisk = manualCards.slice(desiredManual).filter(manualLineHasData).length;
+                if (next < sheinImportedQuantity) {
+                    // Pieces below the fetched cart lines: those filled cart
+                    // lines are the ones the lower count would drop.
+                    atRisk += Math.min(sheinImportedQuantity - next, sheinImportedQuantity);
+                }
+                restoreTo = currentTotal;
+            }
+            if (atRisk <= 0) return true;
+            if (window.confirm('تقليل عدد القطع سيحذف ' + atRisk + ' سطرًا فيه SKU أو اسم أو سعر مكتوب. هل تريد الحذف؟')) return true;
+            quantityInput.value = String(restoreTo);
+            event.stopImmediatePropagation();
+            validatePiecesInline();
+            return false;
+        }
+
         if (quantityInput) {
-            quantityInput.addEventListener('input', () => {
+            quantityInput.addEventListener('input', (event) => {
+                if (!guardPiecesDrop(event)) return;
                 if (sheinImportedQuantity === null) {
                     flatQuantity = Math.max(0, parseInt(quantityInput.value, 10) || 0);
                 } else {
