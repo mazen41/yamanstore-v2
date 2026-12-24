@@ -23,7 +23,7 @@ foreach (['date_from', 'date_to'] as $k) {
 }
 if ($date_from > $date_to) [$date_from, $date_to] = [$date_to, $date_from];
 $flow = yaman_cash_flow($db, $date_from, $date_to);
-$inLabels = ['customer_payments' => 'مدفوعات العملاء', 'deposits' => 'إيداعات وأرصدة افتتاحية',
+$inLabels = ['customer_payments' => 'مدفوعات العملاء', 'deposits' => 'إيداعات',
              'transfers_in' => 'تحويلات واردة', 'other_in' => 'واردات أخرى'];
 $outLabels = ['basket_purchases' => 'مشتريات السلال', 'card_purchases' => 'مشتريات بطاقات الشراء',
               'expenses' => 'مصروفات', 'transfers_out' => 'تحويلات صادرة',
@@ -48,7 +48,7 @@ include '../../includes/header.php';
     <section class="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
       <table class="min-w-full divide-y divide-gray-100 text-sm">
         <tbody class="divide-y divide-gray-100">
-          <tr class="bg-gray-50 font-bold"><td class="px-5 py-3">الرصيد الافتتاحي</td>
+          <tr class="bg-gray-50 font-bold"><td class="px-5 py-3">الرصيد الافتتاحي (مرحّل من قبل الفترة)</td>
             <td class="px-5 py-3 text-left" dir="ltr"><?= $fmt($flow['opening_balance']) ?> ر.ي</td></tr>
           <tr><td class="px-5 py-3 font-bold text-emerald-700" colspan="2">النقد الداخل</td></tr>
           <?php foreach ($inLabels as $key => $label): ?>
@@ -64,6 +64,15 @@ include '../../includes/header.php';
           <?php endforeach; ?>
           <tr class="font-bold"><td class="px-5 py-3">إجمالي الخارج</td>
             <td class="px-5 py-3 text-left text-rose-800" dir="ltr"><?= $fmt($flow['total_out']) ?> ر.ي</td></tr>
+          <tr class="font-bold bg-gray-50"><td class="px-5 py-3">صافي التدفق التشغيلي (الداخل − الخارج)</td>
+            <td class="px-5 py-3 text-left" dir="ltr"><?= $fmt($flow['total_in'] - $flow['total_out']) ?> ر.ي</td></tr>
+          <tr><td class="px-5 py-3 font-bold text-blue-700" colspan="2">التمويل (رأس المال والأرصدة الافتتاحية)</td></tr>
+          <tr><td class="px-5 py-2 pr-10 text-gray-700">إيداعات رأس المال / رصيد افتتاحي داخل الفترة</td>
+            <td class="px-5 py-2 text-left text-blue-700" dir="ltr"><?= $fmt($flow['financing']['capital_in'] ?? 0) ?> ر.ي</td></tr>
+          <tr><td class="px-5 py-2 pr-10 text-gray-700">سحوبات رأس المال</td>
+            <td class="px-5 py-2 text-left text-blue-700" dir="ltr"><?= $fmt($flow['financing']['capital_out'] ?? 0) ?> ر.ي</td></tr>
+          <tr class="font-bold"><td class="px-5 py-3">صافي التمويل</td>
+            <td class="px-5 py-3 text-left text-blue-800" dir="ltr"><?= $fmt($flow['total_financing'] ?? 0) ?> ر.ي</td></tr>
           <tr class="bg-purple-50 text-base font-bold"><td class="px-5 py-4">الرصيد الختامي (الصندوق + البنوك)</td>
             <td class="px-5 py-4 text-left text-purple-900" dir="ltr"><?= $fmt($flow['closing_balance']) ?> ر.ي</td></tr>
         </tbody>

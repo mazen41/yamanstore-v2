@@ -60,12 +60,20 @@ function yaman_cash_ledger_rows(PDO $db, int $accountId, ?string $fromDate, ?str
 function yaman_cash_flow_category(string $sourceModule, array $counterCodes, array $counterTypes, bool $isIn): string
 {
     $src = strtolower($sourceModule);
+    // Capital / opening-balance money is financing, never a period operating
+    // inflow: equity counterpart (3xxx), or an opening/capital source. This
+    // also catches owner cash deposits/withdrawals booked against capital.
+    if (str_contains($src, 'opening') || str_contains($src, 'capital')
+        || in_array('equity', $counterTypes, true)
+        || array_filter($counterCodes, static fn($c) => preg_match('/^3\d\d\d$/', (string)$c))) {
+        return 'financing';
+    }
     if (str_contains($src, 'refund') || str_contains($src, 'payout')) return 'payouts';
     if (str_contains($src, 'basket')) return 'basket_purchases';
     if (str_contains($src, 'purchase_card') || str_contains($src, 'card')) return 'card_purchases';
     if (str_contains($src, 'universal_transfer') || str_contains($src, 'transfer')) return $isIn ? 'transfers_in' : 'transfers_out';
     if (str_contains($src, 'cash_withdraw')) return 'transfers_out';
-    if (str_contains($src, 'cash_deposit') || str_contains($src, 'opening')) return 'deposits';
+    if (str_contains($src, 'cash_deposit')) return 'deposits';
     if (str_contains($src, 'expense')) return 'expenses';
     if (in_array('1100', $counterCodes, true) || str_contains($src, 'payment')) {
         return $isIn ? 'customer_payments' : 'payouts';
@@ -78,6 +86,9 @@ function yaman_cash_flow_category(string $sourceModule, array $counterCodes, arr
 /**
  * Simple cash flow statement from the journal over cash (1000) + bank (12xx)
  * chart accounts. Internal cash<->bank transfers net to zero and are skipped.
+ * opening_balance is carried in from lines dated before the range; capital /
+ * opening-balance entries dated inside the range sit in their own financing
+ * section, so opening + in - out + total_financing = closing always.
  */
 function yaman_cash_flow(PDO $db, string $fromDate, string $toDate): array
 {
@@ -87,7 +98,8 @@ function yaman_cash_flow(PDO $db, string $fromDate, string $toDate): array
         'opening_balance' => 0.0, 'closing_balance' => 0.0,
         'in' => ['customer_payments'=>0.0,'deposits'=>0.0,'transfers_in'=>0.0,'other_in'=>0.0],
         'out' => ['basket_purchases'=>0.0,'card_purchases'=>0.0,'expenses'=>0.0,'transfers_out'=>0.0,'payouts'=>0.0,'other_out'=>0.0],
-        'total_in' => 0.0, 'total_out' => 0.0];
+        'financing' => ['capital_in'=>0.0,'capital_out'=>0.0],
+        'total_in' => 0.0, 'total_out' => 0.0, 'total_financing' => 0.0];
     if (!$ids) return $result;
     $in = implode(',', array_fill(0, count($ids), '?'));
 
@@ -124,7 +136,16 @@ function yaman_cash_flow(PDO $db, string $fromDate, string $toDate): array
         $isIn = $delta > 0;
         $src = (string)($entry['source_module'] ?? '');
         $cat = yaman_cash_flow_category($src, $codes, $types, $isIn);
-        if (str_contains(strtolower($src), 'reversal')) {
+        if ($cat === 'financing') {
+            // Separate financing section: opening/capital money dated inside
+            // the range still reconciles opening -> closing, but is never
+            // mixed into operating in/out. Dated before the range it is
+            // already inside opening_balance and never reaches this loop.
+            // Signed delta, so a financing reversal nets automatically.
+            if ($isIn) $result['financing']['capital_in'] = round($result['financing']['capital_in'] + $delta, 2);
+            else $result['financing']['capital_out'] = round($result['financing']['capital_out'] - $delta, 2);
+            $result['total_financing'] = round($result['total_financing'] + $delta, 2);
+        } elseif (str_contains(strtolower($src), 'reversal')) {
             // A reversal nets against its original category instead of
             // inflating the opposite side (basket 999.60 + reversal = 0).
             if ($isIn) { $result['out'][$cat] = round(($result['out'][$cat] ?? 0) - $delta, 2); $result['total_out'] = round($result['total_out'] - $delta, 2); }

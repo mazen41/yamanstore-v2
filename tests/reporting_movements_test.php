@@ -40,10 +40,28 @@ rm_assert(abs($filtered['opening_balance']) < 0.005 && $filtered['row_count'] ==
 $flow = yaman_cash_flow($db, '1900-01-01', '2026-12-31');
 rm_assert(abs($flow['closing_balance'] - 10000) < 0.005, 'cash flow closing = cash+bank 10,000');
 rm_assert(abs($flow['opening_balance']) < 0.005, 'cash flow opening 0 all-time');
-rm_assert(abs($flow['opening_balance'] + $flow['total_in'] - $flow['total_out'] - $flow['closing_balance']) < 0.005, 'opening+in-out=closing');
+rm_assert(abs($flow['opening_balance'] + $flow['total_in'] - $flow['total_out'] + $flow['total_financing'] - $flow['closing_balance']) < 0.005, 'opening+in-out+financing=closing');
 rm_assert(abs($flow['in']['customer_payments'] - 20000) < 0.005, 'customer payments 20,000');
 rm_assert(abs($flow['out']['card_purchases'] - 500000) < 0.005, 'card purchases 500,000');
 rm_assert(abs($flow['out']['expenses'] - 10000) < 0.005, 'expenses 10,000');
+// Capital is financing, not operating in: 500k opening + 5k owner deposit in,
+// 5k owner withdraw out; operating in is customer money only.
+rm_assert(abs($flow['financing']['capital_in'] - 505000) < 0.005, 'financing capital in 505,000');
+rm_assert(abs($flow['financing']['capital_out'] - 5000) < 0.005, 'financing capital out 5,000');
+rm_assert(abs($flow['total_financing'] - 500000) < 0.005, 'net financing 500,000');
+rm_assert(abs($flow['total_in'] - 20000) < 0.005 && abs($flow['in']['deposits']) < 0.005, 'operating in excludes capital/deposit-against-capital');
+// Capital entry inside the range: own financing line, opening stays 0.
+$capDay = yaman_cash_flow($db, '2026-12-01', '2026-12-01');
+rm_assert(abs($capDay['opening_balance']) < 0.005 && abs($capDay['total_in']) < 0.005 && abs($capDay['total_out']) < 0.005
+    && abs($capDay['total_financing'] - 500000) < 0.005 && abs($capDay['closing_balance'] - 500000) < 0.005,
+    'capital-in-range: opening 0, financing 500,000, closing 500,000');
+// Capital before the range: carried in opening, not listed again.
+$after = yaman_cash_flow($db, '2026-12-02', '2026-12-07');
+rm_assert(abs($after['opening_balance'] - 500000) < 0.005, 'capital-before-range opening carried in 500,000');
+rm_assert(abs($after['financing']['capital_in'] - 5000) < 0.005 && abs($after['total_financing']) < 0.005,
+    'capital-before-range not double counted (only owner deposit/withdraw)');
+rm_assert(abs($after['opening_balance'] + $after['total_in'] - $after['total_out'] + $after['total_financing'] - $after['closing_balance']) < 0.005
+    && abs($after['closing_balance'] - 10000) < 0.005, 'after-range reconciles to closing 10,000');
 $today = yaman_cash_flow($db, '2026-12-08', '2026-12-08');
 rm_assert(abs($today['opening_balance'] - 10000) < 0.005 && abs($today['closing_balance'] - 10000) < 0.005
     && abs($today['total_in']) < 0.005 && abs($today['total_out']) < 0.005, 'internal transfer day nets zero');
