@@ -108,11 +108,26 @@ include '../../includes/header.php';
 
 <script src="https://cdn.jsdelivr.net/gh/alpinejs/alpine@v2.x.x/dist/alpine.min.js" defer></script>
 
-<div class="min-h-screen bg-gray-50 py-8" dir="rtl">
+<style>
+.journal-page{overflow-x:hidden;max-width:100vw}
+.journal-tablewrap{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%}
+.journal-tablewrap table{min-width:760px}
+.journal-tablewrap thead th{position:sticky;top:0;background:#f9fafb;z-index:2}
+.journal-tablewrap th:first-child,.journal-tablewrap td:first-child{position:sticky;right:0;background:#fff;z-index:1;box-shadow:-2px 0 4px #0001}
+.journal-tablewrap thead th:first-child{background:#f9fafb;z-index:3}
+.journal-items{min-width:560px}
+@media(max-width:640px){
+ .journal-page .max-w-7xl{padding-left:8px;padding-right:8px}
+ .journal-head h1{font-size:22px}
+ .journal-actions{flex-direction:column;align-items:stretch;gap:10px}
+ .journal-actions button{width:100%}
+}
+</style>
+<div class="journal-page min-h-screen bg-gray-50 py-8" dir="rtl">
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
 
         <!-- Header -->
-        <div class="bg-gradient-to-r from-teal-600 to-cyan-700 rounded-xl shadow-lg p-6 mb-8 text-white">
+        <div class="journal-head bg-gradient-to-r from-teal-600 to-cyan-700 rounded-xl shadow-lg p-6 mb-8 text-white">
             <div class="flex justify-between items-center">
                 <div>
                     <h1 class="text-3xl font-bold flex items-center gap-3"><i class="fas fa-book-open"></i> القيود اليومية</h1>
@@ -155,8 +170,8 @@ include '../../includes/header.php';
                 </div>
 
                 <!-- Items Table -->
-                <div class="overflow-x-auto border rounded-lg">
-                    <table class="min-w-full">
+                <div class="journal-tablewrap border rounded-lg">
+                    <table class="journal-items min-w-full">
                         <thead class="bg-gray-100">
                             <tr>
                                 <th class="p-2 text-right w-2/5">الحساب</th>
@@ -186,7 +201,7 @@ include '../../includes/header.php';
                     </table>
                 </div>
 
-                <div class="mt-4 flex justify-between items-center">
+                <div class="journal-actions mt-4 flex justify-between items-center">
                     <button type="button" @click="addRow()" class="bg-gray-200 text-gray-800 px-4 py-2 rounded-lg hover:bg-gray-300"><i class="fas fa-plus mr-2"></i> إضافة سطر</button>
                     <div>
                         <span x-show="!isBalanced()" class="text-red-600 font-semibold ml-4">القيد غير متوازن!</span>
@@ -201,6 +216,7 @@ include '../../includes/header.php';
         <!-- Journal Entries List -->
         <div class="bg-white rounded-xl shadow-lg overflow-hidden">
              <div class="px-6 py-4 border-b border-gray-100 bg-gray-50"><h2 class="text-lg font-bold text-gray-800">سجل القيود</h2></div>
+             <div class="journal-tablewrap">
              <table class="w-full">
                 <thead class="bg-gray-50 text-gray-500 text-xs uppercase font-bold">
                     <tr>
@@ -230,6 +246,7 @@ include '../../includes/header.php';
                     <?php endif; ?>
                 </tbody>
              </table>
+             </div>
         </div>
     </div>
 </div>
