@@ -38,9 +38,24 @@ function figures(PDO $db): array {
 
 try {
     if ($action === 'backup') {
-        require_once __DIR__ . '/includes/backup_tools.php';
-        putenv('YAMAN_PRIVATE_BACKUP_DIR=/home/yamanstg/backups');
-        $path = yaman_create_database_backup('yaman-staging-20261224-reports');
+        // mysqldump on this host needs --no-tablespaces (no PROCESS privilege).
+        $dir = '/home/yamanstg/backups';
+        if (!is_dir($dir)) mkdir($dir, 0700, true);
+        $path = $dir . '/yaman-staging-20261224-reports_' . date('Ymd_His') . '.sql.gz';
+        $env = getenv(); $env['MYSQL_PWD'] = (string)DB_PASS;
+        $proc = proc_open(['mysqldump','--host='.DB_HOST,'--user='.DB_USER,'--single-transaction','--quick',
+            '--routines','--triggers','--events','--hex-blob','--no-tablespaces',
+            '--default-character-set=utf8mb4', DB_NAME],
+            [0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']], $pipes, null, $env);
+        if (!is_resource($proc)) throw new RuntimeException('mysqldump start failed');
+        fclose($pipes[0]);
+        $gz = gzopen($path, 'wb6');
+        while (!feof($pipes[1])) { $chunk = fread($pipes[1], 1048576); if ($chunk) gzwrite($gz, $chunk); }
+        gzclose($gz);
+        $err = stream_get_contents($pipes[2]); fclose($pipes[1]); fclose($pipes[2]);
+        $code = proc_close($proc);
+        if ($code !== 0 || !is_file($path) || filesize($path) < 1000) { @unlink($path); throw new RuntimeException('mysqldump failed: ' . $err); }
+        chmod($path, 0600);
         $out['backup_path'] = $path;
         $out['backup_size'] = filesize($path);
         $out['tables'] = (int)$db->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()")->fetchColumn();
@@ -84,6 +99,13 @@ try {
                 }
             }
         } catch (Throwable $e) { $out['bank_error'] = $e->getMessage(); }
+        // 1205 carries its SAR tag in the name while chart currency is YER
+        // and it has no journal lines: align the name tag to YER chart.
+        $u1205 = $db->prepare("UPDATE accounts SET name='بنك العمقي' WHERE code='1205' AND name='بنك العمقي SAR' AND UPPER(COALESCE(currency,''))='YER'");
+        $u1205->execute(); $out['fixed_1205_name'] = $u1205->rowCount();
+        // Column default SAR is why 2400 was born mistagged; default to YER.
+        try { $db->exec("ALTER TABLE accounts ALTER COLUMN currency SET DEFAULT 'YER'"); $out['currency_default_set_yer'] = true; }
+        catch (Throwable $e) { $out['currency_default_error'] = $e->getMessage(); }
         // Activate client's three accounts by exact code+name.
         $targets = [['1','ديون'],['101','ابي ديون'],['1000004','ااااااااااااااا']];
         $out['activated'] = [];
