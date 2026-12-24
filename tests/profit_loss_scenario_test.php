@@ -3,7 +3,7 @@
  * Profit & Loss verification test for Item 6:
  * Proves:
  *  - Purchase card bought for 450,000 with 50,000 supplier profit (500,000 balance) is an asset (0 profit at purchase)
- *  - Basket paid 500,000 from the card deducts COGS once (500,000) and realizes 50,000 supplier profit
+ *  - Basket paid 500,000 from the card expenses COGS at purchase (500,000) and realizes 50,000 supplier profit
  *  - Order for 550,000 records 550,000 revenue -> order profit 50,000 + card profit 50,000 = 100,000 total profit
  *  - Operating expenses are subtracted (never added)
  *  - Margin = net_profit / revenue * 100
@@ -59,7 +59,8 @@ if (abs($plCardOnly['revenue'] - 0.0) > 0.01 || abs($plCardOnly['expenses'] - 0.
     exit(1);
 }
 
-// 2. Basket paid 500,000 from card: Inventory 1300 debited 500,000, Card 1400 credited 500,000,
+// 2. Basket paid 500,000 from card: COGS 5000 debited 500,000 at purchase
+//    (2026-12-24 policy), Card 1400 credited 500,000,
 //    Deferred discount 2400 debited 50,000, Supplier profit 4900 credited 50,000
 $recognized = yamanCalculateDeferredDiscountRecognition(500000.0, 500000.0, 50000.0, 50000.0, 0.0);
 if (abs($recognized - 50000.0) > 0.01) {
@@ -67,21 +68,17 @@ if (abs($recognized - 50000.0) > 0.01) {
     exit(1);
 }
 $post('2026-12-02', 'baskets', 1, [
-    [3, 'debit', 500000.00],
+    [8, 'debit', 500000.00],
     [4, 'credit', 500000.00],
     [5, 'debit', 50000.00],
     [7, 'credit', 50000.00],
 ]);
 $db->exec("INSERT INTO purchase_baskets (basket_code, basket_name, status, purchase_date, created_at, grand_total_yer, final_amount) VALUES ('B-1', 'Basket 1', 'completed', '2026-12-02', '2026-12-02 10:00:00', 500000, 500000)");
 
-// 3. Order 550,000 + COGS 500,000 (deducted once)
+// 3. Order 550,000 revenue; delivery posts no COGS (already expensed at purchase)
 $post('2026-12-03', 'orders', 1, [
     [2, 'debit', 550000.00],
     [6, 'credit', 550000.00],
-]);
-$post('2026-12-03', 'orders_cogs', 1, [
-    [8, 'debit', 500000.00],
-    [3, 'credit', 500000.00],
 ]);
 $db->exec("INSERT INTO customer_orders (order_date, final_amount, basket_id) VALUES ('2026-12-03', 550000, 1)");
 
