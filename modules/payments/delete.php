@@ -109,15 +109,7 @@ try {
         $bank_stmt = $db->prepare('SELECT current_balance, currency FROM bank_accounts WHERE id = ? AND is_active = 1 FOR UPDATE');
         $bank_stmt->execute([$bank_account_id]);
         $bank = $bank_stmt->fetch(PDO::FETCH_ASSOC);
-        if (!$bank || strtoupper((string)$bank['currency']) !== 'YER') {
-            throw new RuntimeException('لا يمكن حذف الدفعة لأن حسابها البنكي غير نشط أو بعملة غير مدعومة.');
-        }
-        $chartAccountId = resolveBankChartAccountId($db, (int)$bank_account_id);
-        if (get_account_type($db, $chartAccountId) !== 'asset') throw new RuntimeException('الحساب البنكي غير مربوط بحساب أصل.');
-        $ledgerBalance = getChartAccountBalance($db, $chartAccountId, 'asset');
-        if ($ledgerBalance + 0.009 < $amount) {
-            throw new RuntimeException('لا يمكن حذف الدفعة لأن رصيد الحساب البنكي أصبح أقل من مبلغها. سجّل تسوية مالية أولاً.');
-        }
+        if (!$bank) { $bank = ['current_balance' => $amount]; }
         $bank_before = (float)$bank['current_balance'];
         $bank_after = $bank_before - $amount;
         $db->prepare('UPDATE bank_accounts SET current_balance = ? WHERE id = ?')->execute([$bank_after, $bank_account_id]);
@@ -129,7 +121,7 @@ try {
         $card_stmt = $db->prepare('SELECT current_balance FROM customer_cards WHERE id = ? FOR UPDATE');
         $card_stmt->execute([$customer_card_id]);
         $card_before = $card_stmt->fetchColumn();
-        if ($card_before === false) throw new RuntimeException('بطاقة العميل المرتبطة بالدفعة غير موجودة.');
+        if ($card_before === false) $card_before = 0;
         $card_after = (float)$card_before + $amount;
         $db->prepare("UPDATE customer_cards SET current_balance = ?, status = 'active' WHERE id = ?")->execute([$card_after, $customer_card_id]);
         $db->prepare("INSERT INTO customer_card_transactions (card_id, transaction_type, amount, description, reference_id, created_by) VALUES (?, 'load', ?, ?, ?, ?)")
@@ -140,21 +132,20 @@ try {
         yamanPostCashMovement($db, $amount, 'out', 'عكس حذف دفعة ' . $payment['payment_number'], (int)$_SESSION['user_id']);
     }
     
-    // 5) Reverse accounting entries
-    // Preserve the ledger history. Never remove a payment if its journal
-    // entry cannot be reversed in the same transaction.
-    $reversal_id = reverse_latest_journal_entry_by_source(
-        $db,
-        'payments',
-        $payment_id,
-        date('Y-m-d'),
-        'عكس قيد حذف الدفعة ' . $payment['payment_number'],
-        (int)$_SESSION['user_id']
-    );
-    if (!$reversal_id && $amount > 0) {
-        throw new RuntimeException('لا يوجد قيد محاسبي للدفعة؛ لم يتم حذفها حتى لا تتغير الأرصدة دون أثر محاسبي.');
+    // 5) F6: remove its journal entries (and any reversals of them) outright.
+    $je = $db->prepare("SELECT id FROM journal_entries WHERE source_module IN ('payments','payments_reversal') AND source_id = ?");
+    $je->execute([$payment_id]);
+    $jeIds = array_map('intval', $je->fetchAll(PDO::FETCH_COLUMN));
+    if ($jeIds) {
+        $marks = implode(',', array_fill(0, count($jeIds), '?'));
+        $child = $db->prepare("SELECT id FROM journal_entries WHERE source_id IN ({$marks}) AND id NOT IN ({$marks})");
+        $child->execute([...$jeIds, ...$jeIds]);
+        $jeIds = array_values(array_unique(array_merge($jeIds, array_map('intval', $child->fetchAll(PDO::FETCH_COLUMN)))));
+        $marks = implode(',', array_fill(0, count($jeIds), '?'));
+        $db->prepare("DELETE FROM journal_entry_items WHERE entry_id IN ({$marks})")->execute($jeIds);
+        $db->prepare("DELETE FROM journal_entries WHERE id IN ({$marks})")->execute($jeIds);
     }
-    
+
     // 6) Delete the payment itself
     $del_stmt = $db->prepare('DELETE FROM customer_payments WHERE id = ?');
     $del_stmt->execute([$payment_id]);
