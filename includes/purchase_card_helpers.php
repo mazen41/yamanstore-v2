@@ -62,7 +62,9 @@ function yamanEnsurePurchaseCardDeferredSchema(PDO $db): int
     }
 
     if ($accountId <= 0) {
-        $insert = $db->prepare("INSERT INTO accounts (code, name, type, parent_id, is_active, created_at) VALUES (?, ?, 'liability', NULL, 1, NOW())");
+        // Deferred card rewards are YER amounts; tag the account YER explicitly
+        // (the column default tagged it SAR on staging).
+        $insert = $db->prepare("INSERT INTO accounts (code, name, type, parent_id, is_active, currency, created_at) VALUES (?, ?, 'liability', NULL, 1, 'YER', NOW())");
         $insert->execute(['2400', 'إيرادات مؤجلة - مكافآت بطاقات الشراء']);
         $accountId = (int)$db->lastInsertId();
     }
