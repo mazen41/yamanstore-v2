@@ -14,6 +14,20 @@
  * reversed), then re-posts via yaman_post_delivered_order_cogs(). Any
  * failure rolls the whole thing back, so the order is never left with the
  * reversal standing and no COGS, or with both entries active.
+ *
+ * action=card_residue: deleted card PC-QA-3 left its balance-edit journal
+ * entry standing (the old delete reversed only the purchase_card entry;
+ * modules/purchase_cards/delete.php now also reverses purchase_card_edit /
+ * _close / _funding, each as purchase_card_delete pointing at the original
+ * entry). The edit entry is source_module='purchase_card_edit',
+ * source_id=<deleted card id>, description 'تعديل رصيد بطاقة شراء PC-QA-3'
+ * (modules/purchase_cards/edit.php), with a Cr 1400 line of 100.00, which
+ * is why 1400 reads 649,900 instead of 650,000. Read-only by default:
+ * lists every purchase_card_edit entry whose card row no longer exists.
+ * With confirm=1 it reverses the entry only when exactly one candidate
+ * matches all of: source_module='purchase_card_edit', card row missing,
+ * Cr 1400 = 100.00, not already reversed. Zero or multiple matches change
+ * nothing. Re-running after a successful reversal is a no-op report.
  */
 declare(strict_types=1);
 const FIX_TOKEN = '7f845d6d5fd7e31ff76c9238c04a5783';
@@ -182,12 +196,169 @@ function fx_computed_share(PDO $db, array $order): array
     return ['cost' => $cost, 'source' => $source, 'breakdown' => $breakdown, 'whole_pool_guard' => $wholePoolGuard];
 }
 
+/**
+ * Every purchase_card_edit entry whose card row no longer exists, with the
+ * facts needed to identify the PC-QA-3 residue precisely: its Cr 1400
+ * amount, whether it is already reversed (by this script's
+ * purchase_card_edit_reversal or by card delete's purchase_card_delete),
+ * and whether the same deleted card's purchase entry was reversed.
+ * 'strict_match' is the only shape confirm=1 will reverse.
+ */
+function fx_card_residue_candidates(PDO $db, bool $lock = false): array
+{
+    $stmt = $db->query("SELECT je.id FROM journal_entries je
+        WHERE je.source_module='purchase_card_edit' AND je.source_id IS NOT NULL AND je.source_id>0
+          AND NOT EXISTS (SELECT 1 FROM purchase_cards pc WHERE pc.id=je.source_id)
+        ORDER BY je.id" . ($lock ? ' FOR UPDATE' : ''));
+    $candidates = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $id) {
+        $entry = fx_entry($db, (int)$id);
+        if ($entry === null) continue;
+        $cr1400 = 0.0;
+        foreach ($entry['lines'] as $line) {
+            if ((string)($line['code'] ?? '') === '1400' && $line['type'] === 'credit') {
+                $cr1400 += (float)$line['amount'];
+            }
+        }
+        $reversedBy = fx_active_reversal_of($db, (int)$entry['id'], 'purchase_card_edit_reversal')
+            ?? fx_active_reversal_of($db, (int)$entry['id'], 'purchase_card_delete');
+        $purchaseStmt = $db->prepare("SELECT id FROM journal_entries WHERE source_module='purchase_card' AND source_id=? ORDER BY id");
+        $purchaseStmt->execute([(int)$entry['source_id']]);
+        $purchaseEntries = [];
+        foreach ($purchaseStmt->fetchAll(PDO::FETCH_COLUMN) as $purchaseId) {
+            $purchaseEntries[] = [
+                'id' => (int)$purchaseId,
+                'reversed_by' => fx_active_reversal_of($db, (int)$purchaseId, 'purchase_card_delete'),
+            ];
+        }
+        $entry['cr_1400'] = round($cr1400, 2);
+        $entry['reversed_by'] = $reversedBy;
+        $entry['purchase_entries'] = $purchaseEntries;
+        $entry['strict_match'] = abs($entry['cr_1400'] - 100.00) < 0.005 && $reversedBy === null;
+        $candidates[] = $entry;
+    }
+    return $candidates;
+}
+
+function fx_print_card_residue_candidate(array $entry): void
+{
+    fx_print_entry('Candidate', $entry);
+    echo '  card row for source_id=' . $entry['source_id'] . ": missing\n";
+    echo '  Cr 1400 total: ' . fx_money($entry['cr_1400']) . "\n";
+    echo '  description mentions PC-QA-3: ' . (str_contains((string)$entry['description'], 'PC-QA-3') ? 'yes' : 'no') . "\n";
+    echo '  already reversed: ' . ($entry['reversed_by'] ? 'yes, by entry #' . $entry['reversed_by'] : 'no') . "\n";
+    if (!$entry['purchase_entries']) {
+        echo "  purchase_card entries for same card: (none)\n";
+    }
+    foreach ($entry['purchase_entries'] as $purchase) {
+        echo '  purchase_card entry #' . $purchase['id'] . ' reversed by delete: '
+            . ($purchase['reversed_by'] ? 'yes, by entry #' . $purchase['reversed_by'] : 'no') . "\n";
+    }
+    echo '  strict match (purchase_card_edit + card missing + Cr1400 100.00 + unreversed): '
+        . ($entry['strict_match'] ? 'YES' : 'no') . "\n";
+}
+
+/** Balance-sheet difference (assets - liabilities - equity) as of today, if computable. */
+function fx_print_balance_sheet_diff(PDO $db): void
+{
+    try {
+        require_once __DIR__ . '/includes/ledger_reports.php';
+        $sheet = yaman_ledger_balance_sheet($db, date('Y-m-d'));
+        echo 'Balance sheet as of ' . date('Y-m-d') . ': assets ' . fx_money((float)$sheet['assets_total'])
+            . ', liabilities+equity ' . fx_money((float)$sheet['liabilities_total'] + (float)$sheet['equity_total'])
+            . ', difference (assets - liabilities - equity) ' . fx_money((float)$sheet['difference'])
+            . ', unbalanced entries ' . count($sheet['unbalanced_entries']) . "\n";
+    } catch (Throwable $e) {
+        echo 'Balance sheet difference: not computable (' . $e->getMessage() . ")\n";
+    }
+}
+
 $action = (string)($_GET['action'] ?? 'order6_cogs');
 $confirm = ($_GET['confirm'] ?? '') === '1';
 
+if ($action === 'card_residue') {
+    // ---- Item 5: PC-QA-3 balance-edit residue -----------------------------
+    echo "Purchase-card edit entries whose card row no longer exists:\n";
+    $candidates = fx_card_residue_candidates($db);
+    if (!$candidates) echo "  (none)\n";
+    foreach ($candidates as $candidate) fx_print_card_residue_candidate($candidate);
+    echo "\n";
+    fx_print_balance($db, '1400');
+    fx_print_balance_sheet_diff($db);
+
+    if (!$confirm) {
+        echo "\nRead-only. To reverse the single strict-match entry, add &action=card_residue&confirm=1\n";
+        exit;
+    }
+
+    $userId = fx_user_id($db);
+    if ($userId < 1) exit("\nNo user id available (not logged in and no admin user found). Nothing changed.\n");
+
+    $db->beginTransaction();
+    try {
+        // Re-identify inside the transaction, with the candidate rows locked.
+        $locked = fx_card_residue_candidates($db, true);
+        $strict = array_values(array_filter($locked, static fn(array $e): bool => $e['strict_match']));
+
+        if (!$strict) {
+            $already = array_values(array_filter($locked, static fn(array $e): bool =>
+                abs($e['cr_1400'] - 100.00) < 0.005 && $e['reversed_by'] !== null));
+            if (count($already) === 1) {
+                $balance1400 = fx_account_balance($db, '1400');
+                $db->commit();
+                echo "\nAlready reversed (idempotent, nothing changed).\n";
+                echo 'Residue entry id: #' . $already[0]['id'] . ' reversal entry id: #' . $already[0]['reversed_by'] . "\n";
+                echo '1400 balance: ' . fx_money($balance1400['balance'] ?? null) . "\n";
+                fx_print_balance_sheet_diff($db);
+                echo "Now DELETE fix_order6_cogs.php from the server/repo.\n";
+                exit;
+            }
+            throw new RuntimeException('No unreversed entry matches purchase_card_edit + card missing + Cr1400 100.00'
+                . ' (' . count($locked) . ' orphan edit candidate(s) listed above); refusing to reverse anything.');
+        }
+        if (count($strict) > 1) {
+            throw new RuntimeException('Ambiguous: ' . count($strict) . ' entries match purchase_card_edit + card missing + Cr1400 100.00 (ids '
+                . implode(',', array_map(static fn(array $e): int => (int)$e['id'], $strict)) . '); refusing to guess which is PC-QA-3.');
+        }
+
+        $target = $strict[0];
+        $before = fx_account_balance($db, '1400');
+        $reversalId = yaman_reverse_entry(
+            $db,
+            (int)$target['id'],
+            'purchase_card_edit_reversal',
+            (int)$target['id'],
+            'عكس قيد تعديل رصيد بطاقة شراء محذوفة (قيد ' . (int)$target['id'] . '): ' . (string)$target['description'],
+            $userId
+        );
+        if ($reversalId === null) throw new RuntimeException('Reversal returned nothing.');
+        $reversalEntry = fx_entry($db, $reversalId);
+        if ($reversalEntry === null || (int)$reversalEntry['source_id'] !== (int)$target['id']) {
+            throw new RuntimeException("Reversal entry #$reversalId does not point at entry #{$target['id']}; rolling back.");
+        }
+        $after = fx_account_balance($db, '1400');
+        if ($before === null || $after === null || abs(($after['balance'] - $before['balance']) - 100.00) > 0.01) {
+            throw new RuntimeException('1400 did not increase by exactly 100.00 (before ' . fx_money($before['balance'] ?? null)
+                . ', after ' . fx_money($after['balance'] ?? null) . '); rolling back.');
+        }
+        $db->commit();
+
+        echo "\nDone.\n";
+        echo 'Residue entry id: #' . $target['id'] . ' (source purchase_card_edit/' . $target['source_id'] . ")\n";
+        echo 'Reversal entry id: #' . $reversalId . "\n";
+        fx_print_balance($db, '1400');
+        fx_print_balance_sheet_diff($db);
+        echo "Now DELETE fix_order6_cogs.php from the server/repo.\n";
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) $db->rollBack();
+        echo "\nFailed, rolled back, nothing changed: " . $e->getMessage() . "\n";
+    }
+    exit;
+}
+
 if ($action !== 'order6_cogs') {
     http_response_code(400);
-    exit("Unknown action. Use action=order6_cogs (default).\n");
+    exit("Unknown action. Use action=order6_cogs (default) or action=card_residue.\n");
 }
 
 // ---- Item 4: order 6 COGS -------------------------------------------------
