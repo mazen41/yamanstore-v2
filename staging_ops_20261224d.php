@@ -148,6 +148,27 @@ try {
         $cashId = (int)$db->query("SELECT id FROM accounts WHERE code='1000' LIMIT 1")->fetchColumn();
         $out['cash_ledger'] = yaman_cash_ledger_rows($db, $cashId, null, null);
     }
+    if ($action === 'verify_log') {
+        // Replicate bank_accounts_report.php row assembly + running balances.
+        $rows = [];
+        foreach ([['bank_transactions','bank_account_id'],['bank_account_transactions','account_id'],['cash_transactions',null]] as [$table,$keyCol]) {
+            try {
+                foreach ($db->query("SELECT * FROM `$table`")->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                    $type = strtolower((string)($r['transaction_type'] ?? $r['type'] ?? ''));
+                    $sign = in_array($type,['transfer_in','deposit','in'],true) ? 1
+                        : (in_array($type,['transfer_out','withdraw','withdrawal','out'],true) ? -1 : 0);
+                    $rows[] = ['table'=>$table,'id'=>(int)($r['id']??0),'type'=>$type,
+                        'date'=>(string)($r['transaction_date'] ?? $r['created_at'] ?? $r['date'] ?? ''),
+                        'account_key'=>$table.':'.($keyCol ? ($r[$keyCol] ?? 'none') : 'cash'),
+                        'seq'=>(int)($r['id']??0),'signed_amount'=>$sign*abs((float)($r['amount']??0))];
+                }
+            } catch (Throwable $e) { $out['log_errors'][$table] = $e->getMessage(); }
+        }
+        $rows = yaman_running_balances($rows);
+        $bad = 0;
+        foreach ($rows as $r) if (abs($r['balance_before'] + $r['signed_amount'] - $r['balance_after']) > 0.005) $bad++;
+        $out['log_rows'] = $rows; $out['log_bad_rows'] = $bad; $out['log_row_count'] = count($rows);
+    }
     echo json_encode($out, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
 } catch (Throwable $e) {
     try { if ($db->inTransaction()) $db->rollBack(); } catch (Throwable $ignored) {}
