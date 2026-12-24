@@ -1558,7 +1558,24 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
 
-        const count = Math.max(0, parseInt(quantityInput.value, 10) || 0);
+        let count = Math.max(0, parseInt(quantityInput.value, 10) || 0);
+
+        // Lowering عدد القطع truncates flat cards from the end. Ask first
+        // when a card being dropped carries typed SKU/name/price; empty
+        // cards disappear silently. Cancelling restores the previous count.
+        const currentCards = Array.from(container.querySelectorAll('[data-shein-index]'));
+        if (count < currentCards.length) {
+            const dropping = currentCards.slice(count);
+            const filled = dropping.filter(card =>
+                (card.querySelector('.shein-sku')?.value || '').trim() !== ''
+                || (card.querySelector('.shein-name')?.value || '').trim() !== ''
+                || (card.querySelector('.shein-price')?.value || '').trim() !== '');
+            if (filled.length > 0
+                && !window.confirm('تقليل عدد القطع سيحذف ' + filled.length + ' سطرًا فيه SKU أو اسم أو سعر مكتوب. هل تريد الحذف؟')) {
+                count = currentCards.length;
+                quantityInput.value = String(count);
+            }
+        }
 
         // Preserve existing values before re-render; seed from the rejected
         // POST so a typed SKU survives a server-side rejection.

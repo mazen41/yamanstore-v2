@@ -21,6 +21,9 @@ pieces_assert(str_contains($create, 'هل تريد الحفظ بعدد قطع ا
 pieces_assert(!str_contains($create, 'أكبر من قطع سطور SHEIN'), 'Create pieces above SHEIN lines must no longer be an error.');
 pieces_assert(!str_contains($create, 'quantityInput.min = String(Math.max(1, sheinImportedQuantity))'), 'Stale pieces minimum must be gone on create.');
 
+pieces_assert(str_contains($create, 'سطرًا فيه SKU أو اسم أو سعر مكتوب'), 'Lowering pieces must confirm before dropping filled flat lines.');
+pieces_assert(str_contains($create, 'quantityInput.value = String(count);'), 'Cancelling the drop must restore the pieces count.');
+
 // Create server rule kept: mismatch refused, not silently clamped.
 pieces_assert(str_contains($create, 'عدد القطع لا يمكن أن يكون أقل من عدد القطع المجلوبة من SHEIN'), 'Create server must refuse pieces below SHEIN lines.');
 pieces_assert(!str_contains($create, '$submittedTotalCount = $fetchedCount;'), 'Create server must not silently clamp pieces up.');
