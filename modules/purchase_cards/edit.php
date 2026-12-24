@@ -187,6 +187,33 @@ include '../../includes/header.php';
                 </a>
             </div>
         </form>
+
+        <?php
+        $card_balance = round((float)($item['balance'] ?? 0), 2);
+        $card_deferred = round((float)($item['deferred_discount_remaining'] ?? 0), 2);
+        $card_can_round_close = yamanPurchaseCardCanRoundClose((float)($item['initial_balance'] ?? 0), $card_balance);
+        ?>
+        <div class="mt-8 border-t pt-6">
+            <h2 class="text-lg font-bold text-gray-900 mb-2">إغلاق البطاقة (شطب المتبقي)</h2>
+            <p class="text-sm text-gray-600 mb-4">
+                الرصيد المتبقي: <?php echo number_format($card_balance, 2); ?> ر.ي —
+                الإيراد المؤجل المتبقي: <?php echo number_format($card_deferred, 2); ?> ر.ي.
+                وفق قاعدة التقريب يمكن إغلاق البطاقة فقط إذا كان المتبقي أقل من 1% من قيمتها الاسمية؛
+                عند الإغلاق يُشطب المتبقي من حساب بطاقات الشراء (1400) ويُحرَّر الإيراد المؤجل من حساب (2400).
+            </p>
+            <?php if ($card_can_round_close): ?>
+            <form method="POST" action="close.php" onsubmit="return confirm('إغلاق هذه البطاقة؟ سيتم شطب <?php echo number_format($card_balance, 2, '.', ''); ?> ر.ي من المتبقي وتحرير <?php echo number_format($card_deferred, 2, '.', ''); ?> ر.ي من الإيراد المؤجل.');">
+                <?php echo yaman_csrf_field(); ?>
+                <input type="hidden" name="card_id" value="<?php echo (int)$item['id']; ?>">
+                <button type="submit" class="bg-amber-600 text-white px-6 py-3 rounded-lg hover:bg-amber-700 font-semibold">
+                    <i class="fas fa-check-circle ml-2"></i>
+                    إغلاق المتبقي
+                </button>
+            </form>
+            <?php else: ?>
+            <p class="text-sm text-red-600">لا يمكن إغلاق البطاقة الآن لأن الرصيد المتبقي يبلغ 1% أو أكثر من قيمتها الاسمية.</p>
+            <?php endif; ?>
+        </div>
     </div>
 </div>
 

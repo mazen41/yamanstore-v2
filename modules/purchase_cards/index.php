@@ -26,6 +26,12 @@ $can_delete = hasPermission($_SESSION['user_id'], 'purchase_cards', 'delete');
 
 $page_title = 'بطاقات الشراء';
 $currency_symbol = 'ر.ي';
+// Consume the flash here so delete/close results show on the cards page and
+// cannot leak onto the next page that reads the session (orders/approvals.php).
+$success_message = $_SESSION['success_message'] ?? '';
+unset($_SESSION['success_message']);
+$flash_error_message = $_SESSION['error_message'] ?? '';
+unset($_SESSION['error_message']);
 
 // --- Filtering and Sorting Logic ---
 $filter_search = $_GET['search'] ?? '';
@@ -159,10 +165,21 @@ include '../../includes/header.php';
         </form>
     </div>
 
+    <?php if ($success_message): ?>
+        <div class="bg-green-100 border border-green-400 text-green-700 px-4 py-3 rounded relative mb-4" role="alert">
+            <span class="block sm:inline"><?php echo htmlspecialchars($success_message); ?></span>
+        </div>
+    <?php endif; ?>
+    <?php if ($flash_error_message): ?>
+        <div class="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded relative mb-4" role="alert">
+            <strong class="font-bold">خطأ!</strong>
+            <span class="block sm:inline"><?php echo htmlspecialchars($flash_error_message); ?></span>
+        </div>
+    <?php endif; ?>
     <?php if (isset($error_message)): ?>
         <div class="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded relative mb-4" role="alert">
             <strong class="font-bold">خطأ!</strong>
-            <span class="block sm:inline"><?php echo $error_message; ?></span>
+            <span class="block sm:inline"><?php echo htmlspecialchars($error_message); ?></span>
         </div>
     <?php endif; ?>
 
@@ -263,9 +280,13 @@ include '../../includes/header.php';
                                 <?php endif; ?>
 
                                 <?php if ($can_edit && $can_round_close): ?>
-                                    <button type="button" class="close-card-btn text-amber-700 hover:text-amber-900 mr-3 transition-colors" data-card-id="<?php echo (int)$item['id']; ?>" data-card-number="<?php echo htmlspecialchars($item['card_number'], ENT_QUOTES, 'UTF-8'); ?>" data-balance="<?php echo number_format((float)$current_balance, 2, '.', ''); ?>" data-deferred="<?php echo number_format($deferred_rem, 2, '.', ''); ?>" title="إغلاق المتبقي التقريبي وتحرير الإيراد المؤجل">
-                                        <i class="fas fa-check-circle"></i> إغلاق المتبقي
-                                    </button>
+                                    <form method="POST" action="close.php" class="inline" onsubmit="return confirm('إغلاق هذه البطاقة؟ سيتم شطب <?php echo number_format((float)$current_balance, 2, '.', ''); ?> ر.ي من المتبقي وتحرير <?php echo number_format($deferred_rem, 2, '.', ''); ?> ر.ي من الإيراد المؤجل.');">
+                                        <?php echo yaman_csrf_field(); ?>
+                                        <input type="hidden" name="card_id" value="<?php echo (int)$item['id']; ?>">
+                                        <button type="submit" class="text-amber-700 hover:text-amber-900 mr-3 transition-colors" title="إغلاق المتبقي التقريبي (أقل من 1% من القيمة الاسمية) وتحرير الإيراد المؤجل">
+                                            <i class="fas fa-check-circle"></i> إغلاق المتبقي
+                                        </button>
+                                    </form>
                                 <?php endif; ?>
 
                                 <?php if ($can_delete && empty($item['closed_at'])): ?>
@@ -309,32 +330,5 @@ include '../../includes/header.php';
         </div>
     </div>
 </div>
-
-<div id="cardCloseNotice" class="hidden fixed top-5 left-5 z-50 rounded-lg px-4 py-3 shadow-lg text-sm" role="status" aria-live="polite"></div>
-<script>
-(() => {
-  const csrf = <?php echo json_encode(yaman_csrf_token()); ?>;
-  const notice = document.getElementById('cardCloseNotice');
-  document.querySelectorAll('.close-card-btn').forEach(button => button.addEventListener('click', async () => {
-    const cardNo = button.dataset.cardNumber;
-    const balance = Number(button.dataset.balance || 0).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
-    const deferred = Number(button.dataset.deferred || 0).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
-    if (!window.confirm(`إغلاق البطاقة ${cardNo}؟ سيتم شطب ${balance} ر.ي من المتبقي وتحرير ${deferred} ر.ي من الإيراد المؤجل.`)) return;
-    button.disabled = true;
-    try {
-      const response = await fetch('close.php', {method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':csrf}, body:JSON.stringify({card_id:Number(button.dataset.cardId)})});
-      const result = await response.json();
-      notice.textContent = result.message || (result.success ? 'تم إغلاق البطاقة' : 'تعذر إغلاق البطاقة');
-      notice.className = `fixed top-5 left-5 z-50 rounded-lg px-4 py-3 shadow-lg text-sm ${result.success ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`;
-      if (result.success) { const row=button.closest('tr'); if (row) row.remove(); }
-      else button.disabled = false;
-    } catch (error) {
-      notice.textContent='حدث خطأ أثناء إغلاق البطاقة';
-      notice.className='fixed top-5 left-5 z-50 rounded-lg px-4 py-3 shadow-lg text-sm bg-red-100 text-red-800';
-      button.disabled=false;
-    }
-  }));
-})();
-</script>
 
 <?php include '../../includes/footer.php'; ?>

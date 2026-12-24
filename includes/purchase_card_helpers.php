@@ -120,6 +120,11 @@ function yamanBuildPurchaseCardCreateJournalLines(
     return $lines;
 }
 
+/**
+ * Rounding-close rule: a card may be closed/write-off only while its
+ * remaining balance is below 1% of face value. At 1% or more the remainder
+ * is real money and must be spent or corrected, not written off.
+ */
 function yamanPurchaseCardCanRoundClose(float $faceValue, float $balance): bool
 {
     $faceValue=round($faceValue,2);
@@ -127,6 +132,18 @@ function yamanPurchaseCardCanRoundClose(float $faceValue, float $balance): bool
     return $faceValue>0 && $balance>=-0.009 && $balance<round($faceValue*0.01,2)-0.001;
 }
 
+/**
+ * Close entry clearing both purchase-card subledgers for one card:
+ *   Dr5300 / Cr1400  full remaining balance written off (1400 -> 0 for card)
+ *   Dr2400 / Cr4900  full deferred remainder released   (2400 -> 0 for card)
+ * Deferred income is recognised proportionally as the card is consumed
+ * (yamanCalculateDeferredDiscountRecognition), so deferred_discount_remaining
+ * is already the proportional share tied to the unspent balance; releasing
+ * that whole remainder on close is what brings 2400 to zero. Net P&L effect
+ * is deferred - balance. A purchase fee (legacy fee cards) was expensed to
+ * 5300 at purchase time and is not part of balance/deferred, so closing a
+ * fee card needs no extra line. Either leg is omitted when its amount is 0.
+ */
 function yamanBuildPurchaseCardCloseJournalLines(int $assetId, int $expenseId, int $deferredLiabilityId, int $revenueId, float $balance, float $deferred): array
 {
     $balance=round(max(0.0,$balance),2);

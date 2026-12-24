@@ -23,7 +23,7 @@ try{
     if(!$card)throw new DomainException('لم يتم العثور على البطاقة المحددة أو قد تم حذفها بالفعل.');
     if(!empty($card['closed_at']))throw new DomainException('لا يمكن حذف بطاقة مغلقة؛ يجب الاحتفاظ بسجل معالجتها المحاسبية.');
     if((float)$card['balance']>0.009 || (float)$card['balance'] < -0.009 || (float)($card['deferred_discount_remaining']??0)>0.009){
-        throw new DomainException('لا يمكن حذف بطاقة لها رصيد متبقٍ. أغلق البطاقة وفق قاعدة التقريب أولاً.');
+        throw new DomainException('لا يمكن حذف بطاقة لها رصيد متبقٍ. أغلق البطاقة وفق قاعدة التقريب أولًا');
     }
     if((float)($card['purchase_amount']??0)>0.009)throw new DomainException('لا يمكن حذف بطاقة سبق استخدامها في مشتريات.');
     $uses=$db->prepare('SELECT id FROM purchase_baskets WHERE payment_source_type=\'purchase_card\' AND payment_source_id=? LIMIT 1 FOR UPDATE');
