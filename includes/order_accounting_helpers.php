@@ -143,16 +143,36 @@ function yaman_apply_order_status_accounting(PDO $db, array $order, string $newS
     if (!$newCancelled && yaman_order_status_is_delivered($db,$newStatus)) {
         // The sale is final on delivery. COGS may not have posted at
         // create/approve time when the cost source (purchase group/basket)
-        // was only linked afterwards, so post it here -- exactly once,
-        // guarded inside yaman_post_order_cogs -- provided the revenue
-        // entry it belongs to is active.
-        $activeRevenue=$db->prepare("SELECT 1 FROM journal_entries je WHERE je.source_module='orders' AND je.source_id=?
-            AND NOT EXISTS (SELECT 1 FROM journal_entries r WHERE r.source_module='orders_reversal' AND r.source_id=je.id
-                AND NOT EXISTS (SELECT 1 FROM journal_entries rr WHERE rr.source_module='orders_reversal_reversal' AND rr.source_id=r.id))
-            LIMIT 1 FOR UPDATE");
-        $activeRevenue->execute([$orderId]);
-        if ($activeRevenue->fetchColumn()) yaman_post_order_cogs($db,$order,$userId);
+        // was only linked afterwards, so post it here.
+        $order['status']=$newStatus;
+        yaman_post_delivered_order_cogs($db,$order,$userId);
     }
+}
+
+/**
+ * Post COGS for a delivered (تم التسليم), non-cancelled order whose revenue
+ * entry is active. Exactly once: yaman_post_order_cogs() refuses when an
+ * active orders_cogs entry already exists, so re-saving a delivered order,
+ * repeating the status transition, or re-running the backfill never doubles
+ * the cost. Returns the new entry id, or null when nothing was posted
+ * (not delivered, cancelled, no active revenue, already posted, or no
+ * resolvable cost source -- the last case is surfaced by
+ * yaman_delivered_orders_without_cogs()).
+ */
+function yaman_post_delivered_order_cogs(PDO $db, array $order, int $userId): ?int
+{
+    $orderId=(int)($order['id']??0);
+    if ($orderId<1) return null;
+    $status=(string)($order['status']??'');
+    if (yaman_order_status_is_cancelled($db,$status)) return null;
+    if (!yaman_order_status_is_delivered($db,$status)) return null;
+    $activeRevenue=$db->prepare("SELECT 1 FROM journal_entries je WHERE je.source_module='orders' AND je.source_id=?
+        AND NOT EXISTS (SELECT 1 FROM journal_entries r WHERE r.source_module='orders_reversal' AND r.source_id=je.id
+            AND NOT EXISTS (SELECT 1 FROM journal_entries rr WHERE rr.source_module='orders_reversal_reversal' AND rr.source_id=r.id))
+        LIMIT 1 FOR UPDATE");
+    $activeRevenue->execute([$orderId]);
+    if (!$activeRevenue->fetchColumn()) return null;
+    return yaman_post_order_cogs($db,$order,$userId);
 }
 
 function yaman_reverse_active_order_cogs(PDO $db, int $orderId, string $entryDate, string $description, int $userId): ?int
@@ -192,8 +212,8 @@ function yaman_post_order_cogs(PDO $db, array $order, int $userId): ?int
     if ((int)$active->fetchColumn() > 0) return null;
 
     $cost = yaman_order_cost_from_lines($db, $orderId);
+    if ($cost === null) $cost = yaman_order_cost_from_baskets($db, $order);
     if ($cost === null) $cost = yaman_order_cost_from_purchase_group($db, $order);
-    if ($cost === null) $cost = yaman_order_cost_from_basket($db, $order);
     if ($cost === null || $cost <= 0) {
         return null;
     }
@@ -237,13 +257,87 @@ function yaman_order_cost_from_lines(PDO $db, int $orderId): ?float
     return ($seen && $sum>0) ? $sum : null;
 }
 
+/**
+ * Share of a basket/group purchase-cost pool attributable to one order,
+ * allocated by order value (final_amount). Falls back to an equal split
+ * when values cannot allocate (e.g. a zero-value delivered order), and to
+ * the whole pool when the order is the only known link. Null = no cost.
+ */
+function yaman_allocate_pool_cost(float $pool, float $orderValue, float $linkedTotal, int $linkedCount): ?float
+{
+    if (!is_finite($pool) || $pool <= 0) return null;
+    if ($orderValue > 0 && $linkedTotal > 0) return round($pool * ($orderValue / $linkedTotal), 2);
+    if ($linkedCount > 1) return round($pool / $linkedCount, 2);
+    return round($pool, 2);
+}
+
+/**
+ * Basket ids an order's lines were bought in: the direct
+ * customer_orders.basket_id link PLUS basket_items rows. F8 root cause:
+ * orders linked to a basket only through basket_items (basket_id and
+ * purchase_group_id both NULL, and order_items has no cost column) resolved
+ * no cost source at all, so delivered orders silently posted no COGS while
+ * the basket showed its full purchase cost with zero sale value.
+ */
+function yaman_order_basket_ids(PDO $db, array $order): array
+{
+    $ids = [];
+    if (!empty($order['basket_id'])) $ids[] = (int)$order['basket_id'];
+    try {
+        $stmt = $db->prepare('SELECT DISTINCT basket_id FROM basket_items WHERE order_id=?');
+        $stmt->execute([(int)($order['id'] ?? 0)]);
+        foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $basketId) $ids[] = (int)$basketId;
+    } catch (Throwable $e) {
+        error_log('COGS basket_items lookup failed: ' . $e->getMessage());
+    }
+    return array_values(array_unique(array_filter($ids)));
+}
+
+/** Recorded purchase-cost pool of one basket (YER). A stored 0 grand total must not mask final_amount. */
+function yaman_basket_cost_pool(PDO $db, int $basketId): float
+{
+    $stmt = $db->prepare("SELECT COALESCE(NULLIF(grand_total_yer,0), NULLIF(final_amount,0), 0)
+        FROM purchase_baskets WHERE id=? AND COALESCE(status,'') NOT IN ('cancelled','canceled','rejected')");
+    $stmt->execute([$basketId]);
+    return round((float)$stmt->fetchColumn(), 2);
+}
+
+/**
+ * COGS from the basket cost of the order's lines: for every basket the
+ * order is linked to (directly or via basket_items), allocate that
+ * basket's purchase-cost pool across all orders linked to it the same way.
+ */
+function yaman_order_cost_from_baskets(PDO $db, array $order): ?float
+{
+    $orderId = (int)($order['id'] ?? 0);
+    $orderValue = (float)($order['final_amount'] ?? 0);
+    $total = 0.0;
+    $seen = false;
+    foreach (yaman_order_basket_ids($db, $order) as $basketId) {
+        $pool = yaman_basket_cost_pool($db, $basketId);
+        if ($pool <= 0) continue;
+        $linked = $db->prepare("SELECT COUNT(*) AS cnt, COALESCE(SUM(final_amount),0) AS total
+            FROM customer_orders
+            WHERE (basket_id=? OR id IN (SELECT order_id FROM basket_items WHERE basket_id=?))
+              AND (status NOT IN ('cancelled','canceled','returned') OR id=?)");
+        $linked->execute([$basketId, $basketId, $orderId]);
+        $row = $linked->fetch(PDO::FETCH_ASSOC) ?: ['cnt'=>0,'total'=>0];
+        $share = yaman_allocate_pool_cost($pool, $orderValue, (float)$row['total'], (int)$row['cnt']);
+        if ($share !== null && $share > 0) { $total += $share; $seen = true; }
+    }
+    return $seen ? round($total, 2) : null;
+}
+
 /** Allocate the active inventory purchases in a purchase group by order value. */
 function yaman_order_cost_from_purchase_group(PDO $db, array $order): ?float
 {
     $groupId=(int)($order['purchase_group_id']??0);
-    if ($groupId<1 && !empty($order['basket_id'])) {
-        $stmt=$db->prepare('SELECT purchase_group_id FROM purchase_baskets WHERE id=?');
-        $stmt->execute([(int)$order['basket_id']]); $groupId=(int)$stmt->fetchColumn();
+    if ($groupId<1) {
+        foreach (yaman_order_basket_ids($db,$order) as $basketId) {
+            $stmt=$db->prepare('SELECT purchase_group_id FROM purchase_baskets WHERE id=?');
+            $stmt->execute([$basketId]); $groupId=(int)$stmt->fetchColumn();
+            if ($groupId>0) break;
+        }
     }
     if ($groupId<1) return null;
     $inventoryId=(int)(get_accounting_setting($db,'default_inventory_asset_id')?:0);
@@ -262,47 +356,68 @@ function yaman_order_cost_from_purchase_group(PDO $db, array $order): ?float
     if ($pool<=0) {
         // No journal pool (e.g. basket saved before accounting was linked):
         // use the baskets' recorded purchase totals for the group.
-        $basketStmt=$db->prepare("SELECT COALESCE(SUM(COALESCE(grand_total_yer, final_amount, 0)),0)
+        $basketStmt=$db->prepare("SELECT COALESCE(SUM(COALESCE(NULLIF(grand_total_yer,0), final_amount, 0)),0)
             FROM purchase_baskets WHERE purchase_group_id=? AND COALESCE(status,'') NOT IN ('cancelled','canceled','rejected')");
         $basketStmt->execute([$groupId]); $pool=round((float)$basketStmt->fetchColumn(),2);
     }
     $orderId=(int)($order['id']??0);
-    $valueStmt=$db->prepare("SELECT COALESCE(SUM(final_amount),0) FROM customer_orders WHERE purchase_group_id=? AND (status NOT IN ('cancelled','canceled','returned') OR id=?)");
-    $valueStmt->execute([$groupId,$orderId]); $groupValue=(float)$valueStmt->fetchColumn();
-    $orderValue=(float)($order['final_amount']??0);
-    if ($pool<=0 || $groupValue<=0 || $orderValue<=0) return null;
-    return round($pool*($orderValue/$groupValue),2);
+    // Denominator covers every order bought through the group, however it is
+    // linked: directly, through a group basket, or through basket_items.
+    $valueStmt=$db->prepare("SELECT COUNT(*) AS cnt, COALESCE(SUM(final_amount),0) AS total
+        FROM customer_orders
+        WHERE (purchase_group_id=?
+            OR basket_id IN (SELECT id FROM purchase_baskets WHERE purchase_group_id=?)
+            OR id IN (SELECT bi.order_id FROM basket_items bi JOIN purchase_baskets pb ON pb.id=bi.basket_id WHERE pb.purchase_group_id=?))
+          AND (status NOT IN ('cancelled','canceled','returned') OR id=?)");
+    $valueStmt->execute([$groupId,$groupId,$groupId,$orderId]);
+    $row=$valueStmt->fetch(PDO::FETCH_ASSOC) ?: ['cnt'=>0,'total'=>0];
+    return yaman_allocate_pool_cost($pool,(float)($order['final_amount']??0),(float)$row['total'],(int)$row['cnt']);
 }
 
-/** F8: direct basket cost when the basket has no purchase group. */
-function yaman_order_cost_from_basket(PDO $db, array $order): ?float
+/** Active (not reversed) COGS existence, as a reusable SQL fragment on alias o. */
+function yaman_active_cogs_exists_sql(): string
 {
-    $basketId = (int)($order['basket_id'] ?? 0);
-    if ($basketId < 1) return null;
-    $stmt = $db->prepare("SELECT COALESCE(grand_total_yer, final_amount, 0) FROM purchase_baskets WHERE id=?");
-    $stmt->execute([$basketId]);
-    $pool = round((float)$stmt->fetchColumn(), 2);
-    if ($pool <= 0) return null;
-    $val = $db->prepare("SELECT COALESCE(SUM(final_amount),0) FROM customer_orders WHERE basket_id=? AND status NOT IN ('cancelled','canceled','returned')");
-    $val->execute([$basketId]);
-    $basketValue = (float)$val->fetchColumn();
-    $orderValue = (float)($order['final_amount'] ?? 0);
-    if ($basketValue <= 0 || $orderValue <= 0) return $pool;
-    return round($pool * ($orderValue / $basketValue), 2);
+    return "EXISTS (SELECT 1 FROM journal_entries je WHERE je.source_module='orders_cogs' AND je.source_id=o.id
+        AND NOT EXISTS (SELECT 1 FROM journal_entries r WHERE r.source_module='orders_cogs_reversal' AND r.source_id=je.id
+            AND NOT EXISTS (SELECT 1 FROM journal_entries rr WHERE rr.source_module='orders_cogs_reversal_reversal' AND rr.source_id=r.id)))";
 }
 
-/** F8: backfill COGS for already-delivered orders that never posted it. Idempotent. */
+/** Delivered, non-cancelled orders with no active COGS entry. Cached status lookups. */
+function yaman_delivered_orders_without_cogs(PDO $db, int $limit = 50): array
+{
+    $rows = $db->query("SELECT o.id, o.order_number, o.status, o.final_amount, o.basket_id, o.purchase_group_id
+        FROM customer_orders o WHERE NOT " . yaman_active_cogs_exists_sql() . " ORDER BY o.id")
+        ->fetchAll(PDO::FETCH_ASSOC);
+    $flags = [];
+    $missing = [];
+    foreach ($rows as $order) {
+        $status = (string)$order['status'];
+        if (!isset($flags[$status])) {
+            $flags[$status] = !yaman_order_status_is_cancelled($db, $status)
+                && yaman_order_status_is_delivered($db, $status);
+        }
+        if (!$flags[$status]) continue;
+        $missing[] = $order;
+        if ($limit > 0 && count($missing) >= $limit) break;
+    }
+    return $missing;
+}
+
+/**
+ * Backfill COGS for already-delivered orders that never posted it (or whose
+ * COGS was reversed). Idempotent via the active-entry guard in
+ * yaman_post_order_cogs(); orders still missing afterwards are returned by
+ * yaman_delivered_orders_without_cogs() for the P&L warning list.
+ */
 function yaman_backfill_delivered_cogs(PDO $db, int $userId): int
 {
-    $rows = $db->query("SELECT o.* FROM customer_orders o
-        WHERE EXISTS (SELECT 1 FROM journal_entries je WHERE je.source_module='orders' AND je.source_id=o.id)
-          AND NOT EXISTS (SELECT 1 FROM journal_entries je WHERE je.source_module='orders_cogs' AND je.source_id=o.id)
-        ORDER BY o.id")->fetchAll(PDO::FETCH_ASSOC);
     $posted = 0;
-    foreach ($rows as $order) {
-        if (!yaman_order_status_is_delivered($db, (string)$order['status'])) continue;
-        if (yaman_order_status_is_cancelled($db, (string)$order['status'])) continue;
-        try { if (yaman_post_order_cogs($db, $order, $userId)) $posted++; } catch (Throwable $e) { /* leave for manual review */ }
+    foreach (yaman_delivered_orders_without_cogs($db, 0) as $order) {
+        try {
+            if (yaman_post_delivered_order_cogs($db, $order, $userId)) $posted++;
+        } catch (Throwable $e) {
+            error_log('COGS backfill failed for order ' . (int)$order['id'] . ': ' . $e->getMessage());
+        }
     }
     return $posted;
 }

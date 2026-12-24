@@ -15,7 +15,9 @@ cogs_posting_assert(str_contains($helpers, 'yaman_order_status_is_delivered($db,
 cogs_posting_assert(str_contains($helpers, 'if ($qty>0 && $unit<=0) return null;'), 'Zero line cost must not mask the purchase-group cost.');
 // Group pool covers purchases + inventory mappings, with basket-total fallback.
 cogs_posting_assert(str_contains($helpers, "'default_purchases_account_id'"), 'Group cost pool must include the purchases account.');
-cogs_posting_assert(str_contains($helpers, 'COALESCE(grand_total_yer, final_amount, 0)'), 'Group cost must fall back to recorded basket totals.');
+cogs_posting_assert(str_contains($helpers, 'COALESCE(NULLIF(grand_total_yer,0), final_amount, 0)'), 'Group cost must fall back to recorded basket totals (stored 0 must not mask final_amount).');
+// F8: orders linked to a basket only via basket_items must still resolve cost.
+cogs_posting_assert(str_contains($helpers, 'FROM basket_items WHERE order_id=?'), 'Basket cost resolution must include the basket_items link.');
 // Exactly once: active-entry guard + unique posting marker stay in place.
 cogs_posting_assert(str_contains($helpers, "je.source_module='orders_cogs'"), 'Active COGS guard must remain.');
 cogs_posting_assert(str_contains($helpers, 'ON DUPLICATE KEY UPDATE journal_entry_id=VALUES(journal_entry_id)'), 'Unique COGS posting marker must remain.');

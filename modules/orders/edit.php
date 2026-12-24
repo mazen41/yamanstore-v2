@@ -714,6 +714,18 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order) && yaman_order_status
                 }
             }
 
+            // F8: re-saving a delivered order posts any missing COGS (e.g. the
+            // basket/group link was added after delivery). The active-entry
+            // guard inside makes this a no-op when COGS already posted, so a
+            // re-save never doubles the cost.
+            if (!$willBeCancelledStatus) {
+                yaman_post_delivered_order_cogs(
+                    $db,
+                    array_merge($order, ['status' => (string)$order_status, 'final_amount' => $final_amount]),
+                    (int)$_SESSION['user_id']
+                );
+            }
+
             // --- 9. Change Logging ---
             $change_descriptions = [];
             $old_final_amount = floatval($order['final_amount'] ?? 0);

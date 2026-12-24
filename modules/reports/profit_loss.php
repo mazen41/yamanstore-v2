@@ -34,8 +34,10 @@ foreach (['date_from' => 'date_from', 'date_to' => 'date_to'] as $k => $_) {
 $error_message = '';
 $invalidMargin = false;
 $credit_expense_accounts = [];
+$delivered_without_cogs = [];
 try {
     yaman_backfill_delivered_cogs($db, (int)$_SESSION['user_id']); // F8
+    $delivered_without_cogs = yaman_delivered_orders_without_cogs($db); // F8 warning list
     $pl = getProfitReport($db, $date_from, $date_to);
     $ledger_pl = yaman_ledger_profit_loss($db, $date_from, $date_to);
     $pl['revenue'] = $ledger_pl['revenue'];
@@ -102,6 +104,18 @@ include '../../includes/header.php';
 
         <?php if ($error_message): ?>
         <div class="bg-red-100 border-r-4 border-red-500 text-red-700 p-4 rounded-lg"><?php echo htmlspecialchars($error_message); ?></div>
+        <?php endif; ?>
+
+        <?php if (!empty($delivered_without_cogs)): ?>
+        <div class="rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-900" role="alert">
+            <h2 class="font-bold">تنبيه: طلبات تم تسليمها بدون قيد تكلفة مبيعات (COGS)</h2>
+            <p class="mt-1 text-sm">هامش الربح أعلاه لا يشمل تكلفة هذه الطلبات. اربط كل طلب بسلة الشراء أو مجموعة الشراء ثم أعد حفظ الطلب أو افتح هذا التقرير ليُرحَّل القيد.</p>
+            <ul class="mt-2 list-inside list-disc text-sm">
+                <?php foreach ($delivered_without_cogs as $missingCogs): ?>
+                <li><?= htmlspecialchars((string)($missingCogs['order_number'] ?: ('#' . $missingCogs['id']))) ?> — <?= htmlspecialchars((string)$missingCogs['status']) ?> — <?= fmt($missingCogs['final_amount']) ?> ر.ي</li>
+                <?php endforeach; ?>
+            </ul>
+        </div>
         <?php endif; ?>
 
         <?php if (!empty($credit_expense_accounts)): ?>
@@ -192,16 +206,16 @@ include '../../includes/header.php';
 
         <!-- Purchase baskets: sale value minus purchase cost -->
         <div class="bg-white rounded-2xl shadow-md p-5 overflow-x-auto">
-            <h3 class="font-bold text-gray-800 mb-1">مشتريات السلال</h3>
-            <p class="text-xs text-gray-500 mb-3">قيمة الطلبات المرتبطة بالسلال ناقص تكلفة الشراء وفق سجلات التشغيل. لا تستخدم هذه الأرقام بديلاً عن الربح المسجل في دفتر اليومية أعلاه.</p>
+            <h3 class="font-bold text-gray-800 mb-1">مشتريات السلال (من القيود المرحّلة)</h3>
+            <p class="text-xs text-gray-500 mb-3">قيمة البيع وتكلفة المبيعات (COGS) من نفس قيود دفتر اليومية وفترة التقرير أعلاه. سلة اشتريت ولم تُبع طلباتها بعد تظهر بصفر، لأن تكلفتها مخزون وليست خسارة في الفترة.</p>
             <table class="min-w-full text-sm">
                 <thead class="bg-gray-50 text-gray-600">
                     <tr>
                         <th class="px-3 py-2 text-right">رقم السلة</th>
                         <th class="px-3 py-2 text-right">التاريخ</th>
                         <th class="px-3 py-2 text-right">الحالة</th>
-                        <th class="px-3 py-2 text-right">قيمة البيع</th>
-                        <th class="px-3 py-2 text-right">تكلفة الشراء</th>
+                        <th class="px-3 py-2 text-right">قيمة البيع المثبتة</th>
+                        <th class="px-3 py-2 text-right">تكلفة المبيعات المثبتة</th>
                         <th class="px-3 py-2 text-right">الربح</th>
                     </tr>
                 </thead>
@@ -235,6 +249,13 @@ include '../../includes/header.php';
                 </tfoot>
                 <?php endif; ?>
             </table>
+            <?php if (!empty($basket_rows)): ?>
+            <p class="mt-3 text-sm text-gray-700">
+                تسوية مع الأرباح والخسائر: إيرادات غير مرتبطة بسلة وإيرادات أخرى <?= fmt($pl['revenue'] - $tot_sale) ?> ر.ي،
+                ومصروفات غير مرتبطة بسلة ومصروفات أخرى <?= fmt($pl['expenses'] - $tot_cost) ?> ر.ي؛
+                مجموع السلال مع الباقي يساوي إيرادات الفترة <?= fmt($pl['revenue']) ?> ر.ي ومصروفاتها <?= fmt($pl['expenses']) ?> ر.ي وصافي ربحها <?= fmt($pl['net_profit']) ?> ر.ي.
+            </p>
+            <?php endif; ?>
         </div>
 
         <!-- Coupons: discount given and the result after coupons -->

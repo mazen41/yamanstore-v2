@@ -21,6 +21,7 @@ $db->exec('CREATE TABLE journal_entries (id INTEGER PRIMARY KEY AUTOINCREMENT, e
 $db->exec('CREATE TABLE journal_entry_items (id INTEGER PRIMARY KEY AUTOINCREMENT, entry_id INTEGER, account_id INTEGER, type TEXT, amount REAL)');
 $db->exec('CREATE TABLE accounting_period_closures (id INTEGER PRIMARY KEY AUTOINCREMENT, close_date TEXT)');
 $db->exec('CREATE TABLE customer_orders (id INTEGER PRIMARY KEY AUTOINCREMENT, order_date TEXT, final_amount REAL, discount_amount REAL DEFAULT 0, additional_discount REAL DEFAULT 0, coupon_discount_amount REAL DEFAULT 0, shipping_cost REAL DEFAULT 0, coupon_code TEXT NULL, basket_id INTEGER NULL)');
+$db->exec('CREATE TABLE basket_items (id INTEGER PRIMARY KEY AUTOINCREMENT, basket_id INTEGER, order_id INTEGER)');
 $db->exec('CREATE TABLE purchase_baskets (id INTEGER PRIMARY KEY AUTOINCREMENT, basket_code TEXT, basket_name TEXT, status TEXT, purchase_date TEXT, created_at TEXT, grand_total_yer REAL, final_amount REAL)');
 
 $db->exec("INSERT INTO accounts (id, code, name, type) VALUES
@@ -116,6 +117,14 @@ if (abs($ledgerPl['net_profit'] - 100000.0) > 0.01) {
 }
 if (abs($calcPl['net_after_basket_cost'] - 100000.0) > 0.01) {
     fwrite(STDERR, "FAIL: Expected net_after_basket_cost 100000 (no double COGS), got {$calcPl['net_after_basket_cost']}\n");
+    exit(1);
+}
+
+// Basket table reads the same posted journals: sale 550,000 / COGS 500,000 / profit 50,000.
+$basketRows = getBasketProfitRows($db, '2026-12-01', '2026-12-31');
+if (count($basketRows) !== 1 || abs($basketRows[0]['sale_value'] - 550000.0) > 0.01
+    || abs($basketRows[0]['purchase_cost'] - 500000.0) > 0.01 || abs($basketRows[0]['profit'] - 50000.0) > 0.01) {
+    fwrite(STDERR, "FAIL: Basket row must come from posted journals, got " . json_encode($basketRows) . "\n");
     exit(1);
 }
 
