@@ -965,11 +965,7 @@ include '../../includes/header.php';
     @media (max-width: 640px) {
         .damaged-items-table thead { display: none; }
         .damaged-items-table, .damaged-items-table tbody { display: block; width: 100%; min-width: 0; }
-        .damaged-items-table .modification-row { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; border: 1px solid #e5e7eb; border-radius: .75rem; margin-bottom: .75rem; overflow: hidden; }
-        .damaged-items-table .modification-row td { display: grid; grid-template-columns: 7rem minmax(0, 1fr); align-items: center; gap: .5rem; width: 100%; min-width: 0; padding: .65rem; text-align: right; }
-        .damaged-items-table .modification-row td::before { content: attr(data-label); font-size: .8rem; font-weight: 700; color: #4b5563; }
-        .damaged-items-table .modification-row td input, .damaged-items-table .modification-row td select { min-width: 0; width: 100%; }
-        .damaged-items-table .modification-row td:last-child { display: flex; justify-content: space-between; }
+        .damaged-items-table{min-width:600px} /* F17 same table, scrolls sideways */
     }
 </style>
 
