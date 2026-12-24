@@ -408,6 +408,50 @@ include '../../includes/header.php';
             </div>
             <?php endif; ?>
         </div>
+
+        <!-- سجل حذف الدفعات (audit) -->
+        <?php
+        $deletedPayments = [];
+        try {
+            $deletedPayments = $db->query("SELECT d.*, u.username AS deleted_by_name, c.name AS customer_name
+                FROM deleted_payments_log d
+                LEFT JOIN users u ON u.id = d.deleted_by
+                LEFT JOIN customers c ON c.id = d.customer_id
+                ORDER BY d.deleted_at DESC LIMIT 50")->fetchAll(PDO::FETCH_ASSOC);
+        } catch (Throwable $e) { $deletedPayments = []; }
+        ?>
+        <div class="bg-white shadow rounded-lg mt-6" id="deleted-payments-log">
+            <div class="px-6 py-4 border-b border-gray-200">
+                <h2 class="text-lg font-bold text-gray-900">سجل حذف الدفعات</h2>
+                <p class="text-gray-600 mt-1 text-sm">من حذف أي دفعة، ومتى، والقيد الذي تم عكسه.</p>
+            </div>
+            <?php if (!$deletedPayments): ?>
+            <p class="px-6 py-4 text-gray-500 text-sm">لا توجد دفعات محذوفة.</p>
+            <?php else: ?>
+            <div class="overflow-x-auto">
+            <table class="payment-table w-full">
+                <thead><tr>
+                    <th>الدفعة</th><th>العميل</th><th>المبلغ</th><th>الطريقة</th>
+                    <th>حذفها</th><th>وقت الحذف</th><th>القيود المعكوسة</th><th>قيود العكس</th>
+                </tr></thead>
+                <tbody>
+                <?php foreach ($deletedPayments as $d): ?>
+                    <tr>
+                        <td><?php echo htmlspecialchars($d['payment_number'] ?: ('#' . $d['payment_id'])); ?></td>
+                        <td><?php echo htmlspecialchars($d['customer_name'] ?? ''); ?></td>
+                        <td><?php echo number_format((float)$d['amount'], 2); ?></td>
+                        <td><?php echo htmlspecialchars($d['payment_method']); ?></td>
+                        <td><?php echo htmlspecialchars($d['deleted_by_name'] ?? ('#' . $d['deleted_by'])); ?></td>
+                        <td dir="ltr"><?php echo htmlspecialchars($d['deleted_at']); ?></td>
+                        <td dir="ltr"><?php echo htmlspecialchars(implode(', ', json_decode($d['journal_entry_ids'], true) ?: [])); ?></td>
+                        <td dir="ltr"><?php echo htmlspecialchars(implode(', ', json_decode($d['reversal_entry_ids'], true) ?: [])); ?></td>
+                    </tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
+            </div>
+            <?php endif; ?>
+        </div>
     </div>
 </div>
 
