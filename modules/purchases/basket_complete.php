@@ -249,7 +249,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
         // ===================================================================
         try {
             // Get the account IDs from settings
-            $purchases_account_id    = get_accounting_setting($db, 'default_purchases_account_id');
+            // Client decision 2026-12-24: basket cost is expensed at purchase
+            // (Dr 5000 تكلفة البضاعة المباعة), never parked in inventory 1300.
+            $cogs_account_id         = get_accounting_setting($db, 'default_cost_of_goods_sold_id');
             $payable_account_id      = get_accounting_setting($db, 'default_accounts_payable_id');
             $shipping_expense_id     = get_accounting_setting($db, 'default_purchase_shipping_expense_id') ?: get_accounting_setting($db, 'default_shipping_expense_account_id');
             $purchase_card_asset_id  = get_accounting_setting($db, 'default_purchase_card_asset_id');
@@ -304,10 +306,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
                 }
             }
 
+            if (!$cogs_account_id || get_account_type($db, (int)$cogs_account_id) !== 'expense') {
+                throw new Exception('اربط حساب تكلفة البضاعة المباعة 5000 في إعدادات المحاسبة أولاً.');
+            }
             $description = "إثبات مشتريات للسلة رقم " . ($basket_code ?: "#$basket_id");
             
             $entry_items = [
-                ['account_id' => $purchases_account_id, 'type' => 'debit', 'amount' => $purchase_cost],
+                ['account_id' => $cogs_account_id, 'type' => 'debit', 'amount' => $purchase_cost],
                 ['account_id' => $credit_account_id, 'type' => 'credit', 'amount' => $total_liability],
             ];
             if ($shipping_cost > 0) {

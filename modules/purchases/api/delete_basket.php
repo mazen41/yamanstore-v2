@@ -84,9 +84,13 @@ try {
 
     // Preserve the original entry and add an exact reversal. Refuse if any later
     // journal entry already references the basket entry.
-    $basketEntries=$db->prepare("SELECT id FROM journal_entries WHERE source_module='baskets' AND source_id=? ORDER BY id FOR UPDATE");
+    // Reverse the basket purchase entry AND any COGS data-repair entry
+    // (1300 -> 5000) for this basket, so deletion nets 5000/1300 to zero.
+    $basketEntries=$db->prepare("SELECT id,source_module FROM journal_entries WHERE source_module IN ('baskets','basket_cogs_repair') AND source_id=? ORDER BY id FOR UPDATE");
     $basketEntries->execute([(int)$basket_id]);
-    $entryIds=array_map('intval',$basketEntries->fetchAll(PDO::FETCH_COLUMN));
+    $entryRows=$basketEntries->fetchAll(PDO::FETCH_ASSOC);
+    $entryIds=array_map(static fn($r)=>(int)$r['id'],$entryRows);
+    $entryModules=[]; foreach($entryRows as $r)$entryModules[(int)$r['id']]=$r['source_module'];
     $recognizedDeferred=0.0;
     $bankLedgerIncrease=0.0;
     $deferredAccountId=(int)$db->query("SELECT id FROM accounts WHERE code='2400' AND type='liability' ORDER BY id LIMIT 1")->fetchColumn();
@@ -104,7 +108,7 @@ try {
             if($deferredAccountId>0 && (int)$line['account_id']===$deferredAccountId && $line['type']==='debit')$recognizedDeferred+=(float)$line['amount'];
             if($bankChartId!==null && (int)$line['account_id']===$bankChartId)$bankLedgerIncrease+=($line['type']==='credit'?(float)$line['amount']:-(float)$line['amount']);
         }
-        create_journal_entry($db,date('Y-m-d'),'عكس إثبات مشتريات السلة ' . (string)($basket['basket_code']?:('#'.$basket_id)),$reversal,'baskets_reversal',$entryId,(int)$user_id);
+        create_journal_entry($db,date('Y-m-d'),'عكس إثبات مشتريات السلة ' . (string)($basket['basket_code']?:('#'.$basket_id)),$reversal,($entryModules[$entryId]??'baskets').'_reversal',$entryId,(int)$user_id);
     }
 
     // Step 2: Reverse financial transactions if a payment source exists.

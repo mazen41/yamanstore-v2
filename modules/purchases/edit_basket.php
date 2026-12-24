@@ -525,7 +525,47 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
         if (($original_basket['status'] ?? '') !== 'draft') {
             $posted_entry_stmt = $db->prepare("SELECT id FROM journal_entries WHERE source_module = 'baskets' AND source_id = ? ORDER BY id DESC LIMIT 1 FOR UPDATE");
             $posted_entry_stmt->execute([$basket_id]);
-            $has_posted_entry = (bool)$posted_entry_stmt->fetchColumn();
+            $posted_entry_id = (int)$posted_entry_stmt->fetchColumn();
+            $has_posted_entry = $posted_entry_id > 0;
+            // Card reward release already recognised on the entry being
+            // reversed: carry it into the replacement entry when the same
+            // card still pays, so 2400/4900 do not silently unwind on edit.
+            $carry_recognized_deferred = 0.0;
+            if ($has_posted_entry
+                && ($original_basket['payment_source_type'] ?? '') === 'purchase_card'
+                && $payment_source_type === 'purchase_card'
+                && (int)($original_basket['payment_source_id'] ?? 0) === (int)$payment_source_id) {
+                $deferred_stmt = $db->prepare("SELECT COALESCE(SUM(jei.amount),0) FROM journal_entry_items jei
+                    JOIN accounts a ON a.id = jei.account_id
+                    WHERE jei.entry_id = ? AND jei.type = 'debit' AND a.code = '2400'");
+                $deferred_stmt->execute([$posted_entry_id]);
+                $carry_recognized_deferred = round((float)$deferred_stmt->fetchColumn(), 2);
+            }
+            // A COGS data-repair entry (1300 -> 5000) for this basket must be
+            // reversed before reposting at full cost to 5000, or the cost
+            // would be expensed twice and 1300 left with a stray credit.
+            $repair_stmt = $db->prepare("SELECT je.id FROM journal_entries je
+                WHERE je.source_module = 'basket_cogs_repair' AND je.source_id = ?
+                  AND NOT EXISTS (SELECT 1 FROM journal_entries r
+                      WHERE r.source_module = 'basket_cogs_repair_reversal' AND r.source_id = je.id)
+                ORDER BY je.id FOR UPDATE");
+            $repair_stmt->execute([$basket_id]);
+            foreach ($repair_stmt->fetchAll(PDO::FETCH_COLUMN) as $repair_entry_id) {
+                $repair_lines_stmt = $db->prepare('SELECT account_id, type, amount FROM journal_entry_items WHERE entry_id = ? ORDER BY id');
+                $repair_lines_stmt->execute([(int)$repair_entry_id]);
+                $repair_reversal = [];
+                foreach ($repair_lines_stmt->fetchAll(PDO::FETCH_ASSOC) as $repair_line) {
+                    $repair_reversal[] = ['account_id' => (int)$repair_line['account_id'],
+                        'type' => $repair_line['type'] === 'debit' ? 'credit' : 'debit',
+                        'amount' => (float)$repair_line['amount']];
+                }
+                if ($repair_reversal) {
+                    create_journal_entry($db, date('Y-m-d'),
+                        'عكس قيد نقل تكلفة السلة لتعديل السلة ' . $basket_code,
+                        $repair_reversal, 'basket_cogs_repair_reversal', (int)$repair_entry_id,
+                        (int)$_SESSION['user_id']);
+                }
+            }
             if ($has_posted_entry) {
                 reverse_latest_journal_entry_by_source(
                     $db,
@@ -537,7 +577,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
                 );
             }
 
-            $purchases_account_id = (int)(get_accounting_setting($db, 'default_purchases_account_id') ?: 0);
+            // Basket cost is expensed at purchase (Dr 5000), not inventory 1300.
+            $cogs_account_id = (int)(get_accounting_setting($db, 'default_cost_of_goods_sold_id') ?: 0);
             $payable_account_id = (int)(get_accounting_setting($db, 'default_accounts_payable_id') ?: 0);
             $shipping_expense_id = (int)(get_accounting_setting($db, 'default_purchase_shipping_expense_id') ?: get_accounting_setting($db, 'default_shipping_expense_account_id') ?: 0);
             $purchase_card_asset_id = (int)(get_accounting_setting($db, 'default_purchase_card_asset_id') ?: 0);
@@ -559,15 +600,24 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
             $tax_inventory_cost_yer = $tax_included ? 0 : $tax_amount_yer;
             $purchase_cost_yer = $net_subtotal_yer + $tax_inventory_cost_yer;
             $basket_journal_total = $purchase_cost_yer + $shipping_cost_yer;
-            if ($purchases_account_id <= 0 || $credit_account_id <= 0 || ($shipping_cost_yer > 0 && $shipping_expense_id <= 0)) {
-                throw new Exception('إعدادات حسابات المشتريات والشحن ومصدر الدفع غير مكتملة.');
+            if ($cogs_account_id <= 0 || get_account_type($db, $cogs_account_id) !== 'expense' || $credit_account_id <= 0 || ($shipping_cost_yer > 0 && $shipping_expense_id <= 0)) {
+                throw new Exception('إعدادات حسابات تكلفة البضاعة والشحن ومصدر الدفع غير مكتملة.');
             }
             $basket_entry_items = [
-                ['account_id' => $purchases_account_id, 'type' => 'debit', 'amount' => $purchase_cost_yer],
+                ['account_id' => $cogs_account_id, 'type' => 'debit', 'amount' => $purchase_cost_yer],
                 ['account_id' => $credit_account_id, 'type' => 'credit', 'amount' => $basket_journal_total],
             ];
             if ($shipping_cost_yer > 0) {
                 $basket_entry_items[] = ['account_id' => $shipping_expense_id, 'type' => 'debit', 'amount' => $shipping_cost_yer];
+            }
+            if ($carry_recognized_deferred > 0) {
+                $deferred_account_id = (int)$db->query("SELECT id FROM accounts WHERE code = '2400' AND type = 'liability' AND is_active = 1 ORDER BY id LIMIT 1")->fetchColumn();
+                $rebate_account_id = (int)$db->query("SELECT id FROM accounts WHERE code = '4900' AND type = 'revenue' AND is_active = 1 ORDER BY id LIMIT 1")->fetchColumn();
+                if (!$deferred_account_id || !$rebate_account_id) {
+                    throw new Exception('حسابا الإيراد المؤجل 2400 ومكافآت الموردين 4900 غير موجودين.');
+                }
+                $basket_entry_items[] = ['account_id' => $deferred_account_id, 'type' => 'debit', 'amount' => $carry_recognized_deferred];
+                $basket_entry_items[] = ['account_id' => $rebate_account_id, 'type' => 'credit', 'amount' => $carry_recognized_deferred];
             }
             create_journal_entry(
                 $db,
