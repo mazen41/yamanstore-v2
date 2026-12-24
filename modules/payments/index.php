@@ -8,11 +8,18 @@ if (!isset($_SESSION['user_id'])) {
 
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
 if (!hasPermission($_SESSION['user_id'], 'payments', 'view')) { http_response_code(403); exit('ليس لديك صلاحية لعرض الدفعات.'); }
+// delete.php enforces payments/edit; only show the control to those users.
+$can_delete_payment = hasPermission($_SESSION['user_id'], 'payments', 'edit');
 
 $page_title = 'إدارة المدفوعات';
-$error_message = '';
-$success_message = '';
+// Consume the flash here so it shows on this page and cannot leak onto the
+// next page that reads the session (e.g. orders/approvals.php).
+$error_message = $_SESSION['error_message'] ?? '';
+unset($_SESSION['error_message']);
+$success_message = $_SESSION['success_message'] ?? '';
+unset($_SESSION['success_message']);
 
 // Get filter parameters
 $method_filter = $_GET['method'] ?? '';
@@ -137,14 +144,14 @@ include '../../includes/header.php';
         <?php if ($success_message): ?>
         <div class="bg-amber-100 border border-amber-400 text-amber-700 px-4 py-3 rounded-lg mb-6">
             <i class="fas fa-check-circle ml-2"></i>
-            <?php echo $success_message; ?>
+            <?php echo htmlspecialchars($success_message); ?>
         </div>
         <?php endif; ?>
 
         <?php if ($error_message): ?>
         <div class="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded-lg mb-6">
             <i class="fas fa-exclamation-circle ml-2"></i>
-            <?php echo $error_message; ?>
+            <?php echo htmlspecialchars($error_message); ?>
         </div>
         <?php endif; ?>
 
@@ -350,6 +357,17 @@ include '../../includes/header.php';
                                     <a href="../invoices/view.php?id=<?php echo $payment['invoice_id']; ?>" class="text-indigo-600 hover:text-indigo-900" title="عرض الفاتورة">
                                         <i class="fas fa-file-invoice"></i>
                                     </a>
+                                    <?php endif; ?>
+
+                                    <?php if ($can_delete_payment): ?>
+                                    <form method="POST" action="delete.php" class="inline" onsubmit="return confirm('هل أنت متأكد من حذف هذه الدفعة؟ سيتم عكس قيدها المحاسبي وتحديث رصيد الفاتورة والطلب.');">
+                                        <?php echo yaman_csrf_field(); ?>
+                                        <input type="hidden" name="id" value="<?php echo (int)$payment['id']; ?>">
+                                        <input type="hidden" name="redirect" value="index.php">
+                                        <button type="submit" class="text-red-600 hover:text-red-900" title="حذف">
+                                            <i class="fas fa-trash"></i>
+                                        </button>
+                                    </form>
                                     <?php endif; ?>
                                 </div>
                             </td>

@@ -10,6 +10,7 @@ if (!isset($_SESSION['user_id'])) {
 // Include necessary files
 require_once '../../config/database.php';
 require_once '../../includes/check_permissions.php';
+require_once '../../includes/csrf.php';
 
 // **Permission Check**: Use canView to check if the user has permission for this module.
 if (!canView($_SESSION['user_id'], 'customer_invoices')) {
@@ -35,11 +36,17 @@ if (!canView($_SESSION['user_id'], 'customer_invoices')) {
 }
 
 $page_title = 'عرض الدفعة';
-$error_message = '';
-$success_message = ''; // For the success alert
+// delete.php enforces payments/edit; only show the control to those users.
+$can_delete_payment = hasPermission($_SESSION['user_id'], 'payments', 'edit');
+// Consume the session flash here (e.g. set by edit.php before redirecting to
+// this page) so it cannot leak onto a later page such as orders/approvals.php.
+$error_message = $_SESSION['error_message'] ?? '';
+unset($_SESSION['error_message']);
+$success_message = $_SESSION['success_message'] ?? '';
+unset($_SESSION['success_message']);
 
 // Only render a fixed message for a recognized success code; never echo URL text.
-if (($_GET['success'] ?? '') === 'added') {
+if ($success_message === '' && ($_GET['success'] ?? '') === 'added') {
     $success_message = 'تمت إضافة الدفعة بنجاح.';
 }
 
@@ -126,13 +133,23 @@ include '../../includes/header.php';
                             <i class="fas fa-file-invoice mr-2"></i> عرض الفاتورة
                         </a>
                         <?php endif; ?>
+                        <?php if ($can_delete_payment): ?>
+                        <form method="POST" action="delete.php" class="inline" onsubmit="return confirm('هل أنت متأكد من حذف هذه الدفعة؟ سيتم عكس قيدها المحاسبي وتحديث رصيد الفاتورة والطلب.');">
+                            <?php echo yaman_csrf_field(); ?>
+                            <input type="hidden" name="id" value="<?php echo (int)$payment_id; ?>">
+                            <input type="hidden" name="redirect" value="index.php">
+                            <button type="submit" class="inline-flex items-center px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition duration-200 shadow-md">
+                                <i class="fas fa-trash mr-2"></i> حذف
+                            </button>
+                        </form>
+                        <?php endif; ?>
                     </div>
                 </div>
             </div>
         </div>
 
         <?php if ($error_message): ?>
-        <div class="bg-red-100 border-l-4 border-red-500 text-red-700 p-4 rounded-lg mb-6 shadow-md"><i class="fas fa-exclamation-circle mr-2"></i> <?php echo $error_message; ?></div>
+        <div class="bg-red-100 border-l-4 border-red-500 text-red-700 p-4 rounded-lg mb-6 shadow-md"><i class="fas fa-exclamation-circle mr-2"></i> <?php echo htmlspecialchars($error_message); ?></div>
         <?php endif; ?>
 
         <!-- Success message block -->
@@ -141,7 +158,7 @@ include '../../includes/header.php';
             <div class="flex items-center justify-between">
                 <div>
                     <p class="font-bold"><i class="fas fa-check-circle mr-2"></i>نجاح</p>
-                    <p><?php echo $success_message; ?></p>
+                    <p><?php echo htmlspecialchars($success_message); ?></p>
                 </div>
                 
                 <!-- ** EDITED CONDITION **: Only show this button if the invoice is not fully paid -->

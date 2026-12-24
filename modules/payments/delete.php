@@ -35,6 +35,25 @@ if ($payment_id <= 0) {
 }
 
 try {
+    // Audit table for deleted payments (same pattern as deleted_orders_log).
+    // DDL runs before the transaction: MySQL implicitly commits DDL.
+    $db->exec("CREATE TABLE IF NOT EXISTS deleted_payments_log (
+        id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+        payment_id INT NOT NULL,
+        payment_number VARCHAR(50) NOT NULL DEFAULT '',
+        customer_id INT NULL,
+        invoice_id INT NULL,
+        source_order_id INT NULL,
+        amount DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+        payment_method VARCHAR(50) NOT NULL DEFAULT '',
+        journal_entry_ids TEXT NOT NULL,
+        reversal_entry_ids TEXT NOT NULL,
+        deleted_by INT NOT NULL,
+        deleted_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        KEY idx_deleted_payments_payment (payment_id),
+        KEY idx_deleted_payments_date (deleted_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
     $db->beginTransaction();
 
     // Load payment row
@@ -132,18 +151,59 @@ try {
         yamanPostCashMovement($db, $amount, 'out', 'عكس حذف دفعة ' . $payment['payment_number'], (int)$_SESSION['user_id']);
     }
     
-    // 5) F6: remove its journal entries (and any reversals of them) outright.
-    $je = $db->prepare("SELECT id FROM journal_entries WHERE source_module IN ('payments','payments_reversal') AND source_id = ?");
-    $je->execute([$payment_id]);
-    $jeIds = array_map('intval', $je->fetchAll(PDO::FETCH_COLUMN));
-    if ($jeIds) {
-        $marks = implode(',', array_fill(0, count($jeIds), '?'));
-        $child = $db->prepare("SELECT id FROM journal_entries WHERE source_id IN ({$marks}) AND id NOT IN ({$marks})");
-        $child->execute([...$jeIds, ...$jeIds]);
-        $jeIds = array_values(array_unique(array_merge($jeIds, array_map('intval', $child->fetchAll(PDO::FETCH_COLUMN)))));
-        $marks = implode(',', array_fill(0, count($jeIds), '?'));
-        $db->prepare("DELETE FROM journal_entry_items WHERE entry_id IN ({$marks})")->execute($jeIds);
-        $db->prepare("DELETE FROM journal_entries WHERE id IN ({$marks})")->execute($jeIds);
+    // 5) Reverse the payment's journal entry instead of deleting it, so the
+    // audit trail survives and every account nets to zero (e.g. cash payment
+    // Dr1000/Cr1100 reverses as Dr1100/Cr1000; no orphan 1000/1100 balance).
+    // Only *active* entries are reversed: after an edit the chain is
+    // original -> reversal -> corrected entry, and reversing the corrected
+    // (active) entry alone nets the whole chain to zero. Reversing an
+    // already-reversed entry again would double-count.
+    // NOTE: subledger mirrors above (bank/card/cash) run before this reversal
+    // on purpose: yamanPostCashMovement checks the pre-reversal ledger
+    // balance and syncs the cash mirror from it.
+    $jeAll = $db->prepare("SELECT id FROM journal_entries WHERE source_module = 'payments' AND source_id = ? ORDER BY id");
+    $jeAll->execute([$payment_id]);
+    $journalEntryIds = array_map('intval', $jeAll->fetchAll(PDO::FETCH_COLUMN));
+
+    $jeActive = $db->prepare(
+        "SELECT je.id FROM journal_entries je
+         WHERE je.source_module = 'payments' AND je.source_id = ?
+           AND NOT EXISTS (
+               SELECT 1 FROM journal_entries r
+               WHERE r.source_module = 'payments_reversal' AND r.source_id = je.id
+                 AND NOT EXISTS (
+                     SELECT 1 FROM journal_entries rr
+                     WHERE rr.source_module = 'payments_reversal_reversal' AND rr.source_id = r.id
+                 )
+           )
+         ORDER BY je.id FOR UPDATE"
+    );
+    $jeActive->execute([$payment_id]);
+    $reversalEntryIds = [];
+    foreach (array_map('intval', $jeActive->fetchAll(PDO::FETCH_COLUMN)) as $entryId) {
+        $linesStmt = $db->prepare('SELECT account_id, type, amount FROM journal_entry_items WHERE entry_id = ? ORDER BY id');
+        $linesStmt->execute([$entryId]);
+        $reversalLines = [];
+        foreach ($linesStmt->fetchAll(PDO::FETCH_ASSOC) as $line) {
+            $reversalLines[] = [
+                'account_id' => (int)$line['account_id'],
+                'type' => $line['type'] === 'debit' ? 'credit' : 'debit',
+                'amount' => (float)$line['amount'],
+            ];
+        }
+        if (!$reversalLines) {
+            throw new RuntimeException('قيد الدفعة فارغ؛ لا يمكن حذفه بأمان.');
+        }
+        // create_journal_entry rejects an unbalanced reversal.
+        $reversalEntryIds[] = create_journal_entry(
+            $db,
+            date('Y-m-d'),
+            'عكس قيد حذف الدفعة ' . ($payment['payment_number'] ?? ('#' . $payment_id)),
+            $reversalLines,
+            'payments_reversal',
+            $entryId,
+            (int)$_SESSION['user_id']
+        );
     }
 
     // 6) Delete the payment itself
@@ -161,9 +221,28 @@ try {
         yaman_recalculate_invoice_and_order_paid($db, $src_inv_id, $source_order_id);
     }
 
+    // Audit line: what was deleted, which journals it had, and which
+    // reversal entries cancelled them. Same transaction as the delete.
+    $db->prepare(
+        'INSERT INTO deleted_payments_log
+            (payment_id, payment_number, customer_id, invoice_id, source_order_id, amount, payment_method, journal_entry_ids, reversal_entry_ids, deleted_by, deleted_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())'
+    )->execute([
+        $payment_id,
+        (string)($payment['payment_number'] ?? ''),
+        isset($payment['customer_id']) ? (int)$payment['customer_id'] : null,
+        !empty($invoice_id) ? (int)$invoice_id : null,
+        $source_order_id > 0 ? $source_order_id : null,
+        $amount,
+        (string)($payment['payment_method'] ?? ''),
+        json_encode($journalEntryIds),
+        json_encode($reversalEntryIds),
+        (int)$_SESSION['user_id'],
+    ]);
+
     $db->commit();
 
-    $_SESSION['success_message'] = 'تم حذف الدفعة وتحديث مبلغ الطلب المدفوع بنجاح';
+    $_SESSION['success_message'] = 'تم حذف الدفعة وعكس قيدها المحاسبي وتحديث مبلغ الطلب المدفوع بنجاح';
 
 } catch (PDOException $e) {
     if ($db->inTransaction()) {
