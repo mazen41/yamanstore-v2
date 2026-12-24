@@ -204,6 +204,16 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             ? (float)$flatOrderTotal
             : -1.0;
         $flatOrderTotal = yaman_resolve_manual_order_total_yer(max(0.0, $enteredTotalYer), $skuCardTotalYer);
+        // Zero total with typed SKU lines must never save silently (the JS
+        // banner blocks it first; this mirrors it if JS is bypassed). Priced
+        // cards filling the total above are exempt: that total is not zero.
+        $hasTypedSkuLine = false;
+        foreach ($skuCardRows as $typedRow) {
+            if (trim((string)($typedRow['sku'] ?? '')) !== '' || trim((string)($typedRow['name'] ?? '')) !== 'منتج يدوي') { $hasTypedSkuLine = true; break; }
+        }
+        if ($hasTypedSkuLine && $enteredTotalYer <= 0 && $skuCardTotalYer <= 0) {
+            $errors[] = 'إجمالي الطلب صفر — أدخل الإجمالي قبل الحفظ.';
+        }
         if ($enteredTotalYer < 0 || $flatOrderTotal > $maxOrderTotal) {
             $errors[] = 'تعذر حفظ الطلب بسبب تجاوز الحد المسموح لإجمالي الطلب أو عدد القطع.';
             $flatOrderTotal = 0;
@@ -2016,6 +2026,30 @@ document.addEventListener('DOMContentLoaded', () => {
             anchor.insertAdjacentElement('afterend', p);
         }
     }
+    // Typed flat SKU lines live in #sheinSkuGroups (renderSheinProductGroups);
+    // fetched cart lines live in #sheinProductGroups. Counting only the cart
+    // container made the zero-total guard unreachable in flat mode, so حفظ
+    // fell through to the no-lines confirm / a silent zero save.
+    function countTypedOrderLines() {
+        const flatTyped = Array.from(document.querySelectorAll('#sheinSkuGroups [data-shein-index]'))
+            .filter(group => (group.querySelector('.shein-sku')?.value || '').trim() !== ''
+                || (group.querySelector('.shein-name')?.value || '').trim() !== '').length;
+        const cartLines = document.querySelectorAll('#sheinProductGroups [data-shein-index]').length;
+        return flatTyped + cartLines;
+    }
+    function showCreateBanner(message, focusEl) {
+        if (createBanner) {
+            createBanner.textContent = message;
+            createBanner.classList.remove('hidden');
+            createBanner.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+        if (focusEl) {
+            showCreateInlineError(focusEl, message.replace(/^تعذر الحفظ: /, ''));
+            // Focus after the banner scroll starts; focusing immediately can
+            // cancel the smooth scroll and leave the banner off-screen.
+            setTimeout(() => focusEl.focus({ preventScroll: true }), 350);
+        }
+    }
     createOrderForm?.addEventListener('input', e => {
         const el = e.target;
         if (el && typeof el.setCustomValidity === 'function') el.setCustomValidity('');
@@ -2024,7 +2058,9 @@ document.addEventListener('DOMContentLoaded', () => {
         if (anchor?.nextElementSibling?.matches?.('[data-create-field-error]')) {
             anchor.nextElementSibling.remove();
         }
-        if (createBanner && !createOrderForm.querySelector(':invalid')) {
+        const totalNow = parseFloat(document.querySelector('input[name="items[0][total]"]')?.value || '0') || 0;
+        const zeroTotalPersists = totalNow <= 0 && countTypedOrderLines() > 0;
+        if (createBanner && !createOrderForm.querySelector(':invalid') && !zeroTotalPersists) {
             createBanner.classList.add('hidden');
         }
     });
@@ -2066,20 +2102,16 @@ document.addEventListener('DOMContentLoaded', () => {
             setTimeout(() => piecesInput?.focus({ preventScroll: true }), 0);
             return;
         }
-        const typedLines = document.querySelectorAll('#sheinProductGroups [data-shein-index]').length;
-        const typedTotal = parseFloat(document.querySelector('input[name="items[0][total]"]')?.value || '0') || 0;
+        const typedLines = countTypedOrderLines();
+        const totalInputEl = document.querySelector('input[name="items[0][total]"]');
+        const typedTotal = parseFloat(totalInputEl?.value || '0') || 0;
         if (typedLines > 0 && typedTotal <= 0) {
             event.preventDefault();
-            if (createBanner) {
-                createBanner.textContent = 'تعذر الحفظ: إجمالي الطلب صفر — أدخل الإجمالي قبل الحفظ.';
-                createBanner.classList.remove('hidden');
-                createBanner.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            }
-            document.querySelector('input[name="items[0][total]"]')?.focus({ preventScroll: true });
+            showCreateBanner('تعذر الحفظ: إجمالي الطلب صفر — أدخل الإجمالي قبل الحفظ.', totalInputEl);
             return;
         }
         const hasToken = !!(document.getElementById('sheinCartImportToken')?.value || '').trim();
-        const liveSheinLines = document.querySelectorAll('#sheinProductGroups [data-shein-index]').length;
+        const liveSheinLines = typedLines;
         const manualTotalVal = parseFloat(document.querySelector('input[name="items[0][total]"]')?.value || '0') || 0;
         if (hasToken && liveSheinLines === 0) {
             if (!window.confirm('لا توجد سطور منتجات في هذا الطلب. هل تريد المتابعة وحفظ الطلب؟')) {
