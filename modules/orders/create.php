@@ -1228,7 +1228,7 @@ $oldCouponCode = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['coupon
                                     <div>
                                         <div>
                                             <label class="block text-sm font-medium text-gray-700 mb-2">الإجمالي (ريال يمني YER)</label>
-                                            <input type="number" name="items[0][total]" value="<?php echo htmlspecialchars($oldItemTotal, ENT_QUOTES, 'UTF-8'); ?>" min="0" max="99999999.99" step="0.01" class="form-input item-total-input" oninput="updateTotals()">
+                                            <input type="number" name="items[0][total]" value="<?php echo htmlspecialchars($oldItemTotal, ENT_QUOTES, 'UTF-8'); ?>" min="0" max="99999999.99" step="0.01" class="form-input item-total-input" oninput="this.dataset.userEdited='1';updateTotals()">
                                         </div>
                                     </div>
                                 </div>
