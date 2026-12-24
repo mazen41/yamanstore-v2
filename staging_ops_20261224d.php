@@ -65,7 +65,7 @@ try {
         // Requires the backup file from action=backup to exist.
         $backups = glob('/home/yamanstg/backups/yaman-staging-20261224-reports*') ?: [];
         if (!$backups) throw new RuntimeException('backup missing');
-        $out['backup_found'] = basename(end($backups));
+        $out['backup_found'] = basename(end($backups)); @chmod(end($backups), 0600); $out['backup_mode'] = substr(sprintf('%o', fileperms(end($backups))), -4);
         $db->beginTransaction();
         $out['before_accounts'] = $db->query("SELECT id,code,name,type,currency,is_active FROM accounts ORDER BY code,id")->fetchAll(PDO::FETCH_ASSOC);
         // 2400 amounts are YER (deferred card rewards in YER base).
