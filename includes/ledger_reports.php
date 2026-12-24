@@ -59,8 +59,20 @@ function yaman_ledger_profit_loss(PDO $db, string $fromDate, string $toDate): ar
         GROUP BY a.id,a.code,a.name
         HAVING credit_balance>0.005 ORDER BY a.code");
     $creditStmt->execute([$fromDate,$toDate]);
+    // Basket cost (account 5000) is purchases, not an operating expense:
+    // split it out for the P&L grouping. The account itself is not renamed,
+    // 'expenses' keeps the total expense-type figure for existing callers,
+    // and net = revenue - purchases - operating expenses, unchanged.
+    $purchasesStmt = $db->prepare("SELECT COALESCE(SUM(CASE WHEN jei.type='debit' THEN jei.amount ELSE -jei.amount END),0)
+        FROM accounts a JOIN journal_entry_items jei ON jei.account_id=a.id
+        JOIN journal_entries je ON je.id=jei.entry_id
+        WHERE a.type='expense' AND a.code='5000' AND je.entry_date BETWEEN ? AND ?
+        AND COALESCE(je.source_module,'') NOT IN ('year_close','year_close_reversal')");
+    $purchasesStmt->execute([$fromDate,$toDate]);
+    $purchases = (float)$purchasesStmt->fetchColumn();
     return ['revenue'=>$netRevenue,'gross_revenue'=>$amounts['revenue'],'contra_revenue'=>$amounts['contra_revenue'],
-        'expenses'=>$amounts['expense'],'net_profit'=>$netRevenue-$amounts['expense'],
+        'purchases'=>$purchases,'operating_expenses'=>$amounts['expense']-$purchases,
+        'expenses'=>$amounts['expense'],'net_profit'=>$netRevenue-$purchases-($amounts['expense']-$purchases),
         'credit_expense_accounts'=>$creditStmt->fetchAll(PDO::FETCH_ASSOC)];
 }
 

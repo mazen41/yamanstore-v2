@@ -75,6 +75,6 @@ f8_money($pl['expenses'] - $basketCost, 100, 'residual expenses = operating expe
 $plPage = file_get_contents(__DIR__ . '/../modules/reports/profit_loss.php');
 f8_assert(!str_contains($plPage, 'yaman_backfill_delivered_cogs'), 'P&L must not backfill COGS');
 f8_assert(!str_contains($plPage, 'yaman_delivered_orders_without_cogs'), 'P&L must not warn about delivered-without-COGS');
-f8_assert(str_contains($plPage, 'تُحمَّل مصروفاً على حساب 5000 لحظة الشراء'), 'P&L note must state cost expensed at purchase');
+f8_assert(str_contains($plPage, 'تُثبت على حساب 5000 لحظة الشراء وتظهر في المشتريات لا في المصروفات التشغيلية'), 'P&L note must state cost recognised at purchase as purchases');
 
 echo "Basket COGS-at-purchase reconciliation checks passed.\n";

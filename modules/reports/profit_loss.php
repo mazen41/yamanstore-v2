@@ -40,6 +40,8 @@ try {
     $pl = getProfitReport($db, $date_from, $date_to);
     $ledger_pl = yaman_ledger_profit_loss($db, $date_from, $date_to);
     $pl['revenue'] = $ledger_pl['revenue'];
+    $pl['purchases'] = $ledger_pl['purchases'];
+    $pl['operating_expenses'] = $ledger_pl['operating_expenses'];
     $pl['expenses'] = $ledger_pl['expenses'];
     $pl['net_profit'] = $ledger_pl['net_profit'];
     $invalidMargin = $pl['revenue'] <= 0;
@@ -56,7 +58,7 @@ try {
                SUM(CASE WHEN jei.type='debit' THEN jei.amount ELSE -jei.amount END) AS category_total
         FROM journal_entries je
         JOIN journal_entry_items jei ON jei.entry_id=je.id
-        JOIN accounts a ON a.id=jei.account_id AND a.type='expense'
+        JOIN accounts a ON a.id=jei.account_id AND a.type='expense' AND a.code <> '5000'
         LEFT JOIN expenses e ON je.source_module='expenses' AND e.id=je.source_id
         LEFT JOIN expense_categories ec ON ec.id=e.category_id
         WHERE je.entry_date BETWEEN ? AND ? AND COALESCE(je.source_module,'') NOT IN ('year_close','year_close_reversal')
@@ -68,7 +70,7 @@ try {
     $expenses_by_category = $cat_stmt->fetchAll(PDO::FETCH_ASSOC);
 } catch (PDOException $e) {
     $error_message = 'حدث خطأ: ' . $e->getMessage();
-    $pl = ['revenue' => 0, 'expenses' => 0, 'net_profit' => 0, 'margin' => 0,
+    $pl = ['revenue' => 0, 'purchases' => 0, 'operating_expenses' => 0, 'expenses' => 0, 'net_profit' => 0, 'margin' => 0,
            'orders_final_total' => 0, 'discounts' => 0, 'coupon_discounts' => 0,
            'shipping' => 0, 'baskets_profit' => 0, 'basket_cost' => 0, 'net_after_basket_cost' => 0];
     $basket_rows = [];
@@ -136,21 +138,26 @@ include '../../includes/header.php';
         </div>
 
         <!-- Main figures -->
-        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-4">
             <div class="bg-white rounded-2xl shadow-md p-5 border-r-4 border-emerald-500">
                 <div class="text-sm font-semibold text-gray-600">إجمالي الإيرادات المسجلة محاسبياً</div>
                 <div class="text-2xl font-bold text-gray-900 mt-1"><?php echo fmt($pl['revenue']); ?> ر.ي</div>
                 <p class="text-xs text-gray-500 mt-2">صافي حركات حسابات الإيرادات والخصومات في دفتر اليومية خلال الفترة.</p>
             </div>
+            <div class="bg-white rounded-2xl shadow-md p-5 border-r-4 border-orange-500">
+                <div class="text-sm font-semibold text-gray-600">المشتريات (تكلفة سلال الشراء)</div>
+                <div class="text-2xl font-bold text-gray-900 mt-1"><?php echo fmt($pl['purchases']); ?> ر.ي</div>
+                <p class="text-xs text-gray-500 mt-2">تكلفة سلال الشراء على حساب 5000؛ تُثبت في دفتر اليومية عند شراء سلة الشراء.</p>
+            </div>
             <div class="bg-white rounded-2xl shadow-md p-5 border-r-4 border-red-500">
-                <div class="text-sm font-semibold text-gray-600">إجمالي المصروفات المسجلة محاسبياً</div>
-                <div class="text-2xl font-bold text-gray-900 mt-1"><?php echo fmt($pl['expenses']); ?> ر.ي</div>
-                <p class="text-xs text-gray-500 mt-2">حركات حسابات المصروفات في دفتر اليومية خلال الفترة.</p>
+                <div class="text-sm font-semibold text-gray-600">المصروفات التشغيلية</div>
+                <div class="text-2xl font-bold text-gray-900 mt-1"><?php echo fmt($pl['operating_expenses']); ?> ر.ي</div>
+                <p class="text-xs text-gray-500 mt-2">حركات حسابات المصروفات التشغيلية في دفتر اليومية خلال الفترة، دون تكلفة سلال الشراء.</p>
             </div>
             <div class="bg-white rounded-2xl shadow-md p-5 border-r-4 border-blue-500">
                 <div class="text-sm font-semibold text-gray-600">صافي الربح / الخسارة</div>
                 <div class="text-2xl font-bold mt-1 <?php echo $pl['net_profit'] >= 0 ? 'text-emerald-600' : 'text-red-600'; ?>"><?php echo fmt($pl['net_profit']); ?> ر.ي</div>
-                <p class="text-xs text-gray-500 mt-2">= صافي الإيرادات والمصروفات المثبتة في دفتر اليومية خلال الفترة.</p>
+                <p class="text-xs text-gray-500 mt-2">= الإيرادات − المشتريات (تكلفة سلال الشراء) − المصروفات التشغيلية، من دفتر اليومية خلال الفترة.</p>
                 <div class="mt-3 pt-3 border-t">
                     <div class="text-xs font-semibold text-gray-600">صافي الربح من القيود المحاسبية</div>
                     <div class="text-lg font-bold mt-1 <?php echo $pl['net_after_basket_cost'] >= 0 ? 'text-emerald-600' : 'text-red-600'; ?>"><?php echo fmt($pl['net_after_basket_cost']); ?> ر.ي</div>
@@ -167,7 +174,7 @@ include '../../includes/header.php';
         <!-- Info lines (not added to profit) -->
         <div class="bg-white rounded-2xl shadow-md p-5">
             <h3 class="font-bold text-gray-800 mb-3"><i class="fas fa-info-circle text-gray-500 ml-1"></i> مؤشرات تشغيلية (ليست أرقاماً دفترية)</h3>
-            <p class="mb-3 text-xs text-amber-800">هذه الأرقام مأخوذة من سجلات الطلبات والكوبونات للمراجعة فقط. الأرقام المحاسبية المعتمدة هي الإيرادات والمصروفات وصافي الربح من دفتر اليومية أعلاه.</p>
+            <p class="mb-3 text-xs text-amber-800">هذه الأرقام مأخوذة من سجلات الطلبات والكوبونات للمراجعة فقط. الأرقام المحاسبية المعتمدة هي الإيرادات والمشتريات والمصروفات التشغيلية وصافي الربح من دفتر اليومية أعلاه.</p>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
                 <div class="flex justify-between border-b py-2"><span>إجمالي الطلبات بعد الخصم</span><span class="font-semibold"><?php echo fmt($pl['orders_final_total']); ?> ر.ي</span></div>
                 <div class="flex justify-between border-b py-2"><span>الخصومات (يدوي + إضافي)</span><span class="font-semibold"><?php echo fmt($pl['discounts']); ?> ر.ي</span></div>
@@ -194,7 +201,7 @@ include '../../includes/header.php';
         <!-- Purchase baskets: sale value minus purchase cost -->
         <div class="bg-white rounded-2xl shadow-md p-5 overflow-x-auto">
             <h3 class="font-bold text-gray-800 mb-1">مشتريات السلال (من القيود المرحّلة)</h3>
-            <p class="text-xs text-gray-500 mb-3">قيمة البيع من قيود إيراد طلبات السلة، وتكلفة الشراء من قيد شراء السلة نفسه؛ فتكلفة السلة تُحمَّل مصروفاً على حساب 5000 لحظة الشراء، وسلة اشتريت ولم تُبع طلباتها بعد تظهر تكلفتها كاملة خسارةً في الفترة حتى تُباع طلباتها.</p>
+            <p class="text-xs text-gray-500 mb-3">قيمة البيع من قيود إيراد طلبات السلة، وتكلفة الشراء من قيد شراء السلة نفسه؛ فتكلفة السلة تُثبت على حساب 5000 لحظة الشراء وتظهر في المشتريات لا في المصروفات التشغيلية، وسلة اشتريت ولم تُبع طلباتها بعد تظهر تكلفتها كاملة خسارةً في الفترة حتى تُباع طلباتها.</p>
             <table class="min-w-full text-sm">
                 <thead class="bg-gray-50 text-gray-600">
                     <tr>
@@ -239,8 +246,9 @@ include '../../includes/header.php';
             <?php if (!empty($basket_rows)): ?>
             <p class="mt-3 text-sm text-gray-700">
                 تسوية مع الأرباح والخسائر: إيرادات غير مرتبطة بسلة وإيرادات أخرى <?= fmt($pl['revenue'] - $tot_sale) ?> ر.ي،
-                ومصروفات غير مرتبطة بسلة ومصروفات أخرى <?= fmt($pl['expenses'] - $tot_cost) ?> ر.ي؛
-                مجموع السلال مع الباقي يساوي إيرادات الفترة <?= fmt($pl['revenue']) ?> ر.ي ومصروفاتها <?= fmt($pl['expenses']) ?> ر.ي وصافي ربحها <?= fmt($pl['net_profit']) ?> ر.ي.
+                ومشتريات غير مرتبطة بسلة <?= fmt($pl['purchases'] - $tot_cost) ?> ر.ي،
+                ومصروفات تشغيلية <?= fmt($pl['operating_expenses']) ?> ر.ي؛
+                مجموع السلال مع الباقي يساوي إيرادات الفترة <?= fmt($pl['revenue']) ?> ر.ي ومشترياتها <?= fmt($pl['purchases']) ?> ر.ي ومصروفاتها التشغيلية <?= fmt($pl['operating_expenses']) ?> ر.ي وصافي ربحها <?= fmt($pl['net_profit']) ?> ر.ي.
             </p>
             <?php endif; ?>
         </div>
