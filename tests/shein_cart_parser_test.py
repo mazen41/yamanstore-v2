@@ -25,6 +25,14 @@ class SheinCartParserTest(unittest.TestCase):
         self.assertIsNone(explicit_quantity({"goods_sn": "SKU"}))
         self.assertEqual(explicit_quantity({"goods_sn": "SKU", "quantity": "3"}), 3)
 
+    def test_quantity_aliases_from_shared_cart_payload(self):
+        # Current landing payload: quantity under "num", value 1 -> no hint.
+        self.assertEqual(explicit_quantity({"goods_sn": "SKU", "num": 1}), 1)
+        self.assertEqual(explicit_quantity({"goods_sn": "SKU", "cartInfo": {"productQuantity": "2"}}), 2)
+        self.assertEqual(explicit_quantity({"goods_sn": "SKU", "quantity": {"value": 3}}), 3)
+        # Stock figures are not the cart quantity.
+        self.assertIsNone(explicit_quantity({"goods_sn": "SKU", "stock_num": 50, "max_buy_num": 5}))
+
     def test_attributes_preserve_color_size_and_remaining_details(self):
         self.assertEqual(
             split_attributes("أزرق / L / تفاصيل إضافية"),

@@ -4,29 +4,69 @@ import re
 
 
 QUANTITY_FIELDS = (
-    "quantity", "qty", "goods_num", "goodsNum", "goods_count", "goodsCount",
-    "buy_num", "buyNum", "buy_quantity", "buyQuantity", "product_num", "productNum",
+    "quantity", "qty", "num", "count", "goods_num", "goodsNum", "goods_count", "goodsCount",
+    "buy_num", "buyNum", "buy_quantity", "buyQuantity", "buy_count", "buyCount",
+    "product_num", "productNum", "product_quantity", "productQuantity",
+    "cart_quantity", "cartQuantity", "sku_quantity", "skuQuantity",
+    "item_count", "itemCount", "item_num", "itemNum", "quantity_num", "quantityNum",
+    "purchase_num", "purchaseNum", "order_num", "orderNum", "selected_num", "selectedNum",
 )
+
+# Keys that look quantity-ish but mean stock/limits, never the cart quantity.
+_QUANTITY_KEY_EXCLUDES = ("stock", "inventory", "max", "min", "limit", "remain", "available_num", "sold")
+
+
+def _quantity_value(value):
+    if isinstance(value, dict):
+        for key in ("value", "amount", "num", "quantity"):
+            if key in value:
+                return _quantity_value(value[key])
+        return None
+    if value is None or isinstance(value, bool):
+        return None
+    match = re.fullmatch(r"\s*(\d+)\s*", str(value))
+    if match:
+        parsed = int(match.group(1))
+        if parsed > 0:
+            return parsed
+    return None
 
 
 def explicit_quantity(product):
-    """Return an explicit positive integer quantity, or None when unavailable."""
+    """Return an explicit positive integer quantity, or None when unavailable.
+
+    The shared-cart payload carries the quantity under varying field names
+    (``num`` in the current landing payload); missing every alias made the
+    UI claim "quantity unavailable" on rows whose quantity came back as 1.
+    Search the product and its nested info dicts, known aliases first, then
+    any quantity-like key that is not a stock/limit figure.
+    """
     if not isinstance(product, dict):
         return None
     candidates = [product]
-    for key in ("skuInfo", "sku_info", "goodsInfo", "goods_info", "productInfo", "product_info"):
-        nested = product.get(key)
-        if isinstance(nested, dict):
-            candidates.append(nested)
+    seen = {id(product)}
+    queue = [product]
+    while queue and len(candidates) < 40:
+        current = queue.pop(0)
+        for nested in current.values():
+            if isinstance(nested, dict) and id(nested) not in seen:
+                seen.add(id(nested))
+                candidates.append(nested)
+                queue.append(nested)
     for candidate in candidates:
         for field in QUANTITY_FIELDS:
-            value = candidate.get(field)
-            if value is None or isinstance(value, bool):
+            if field in candidate:
+                parsed = _quantity_value(candidate[field])
+                if parsed is not None:
+                    return parsed
+    for candidate in candidates:
+        for key, value in candidate.items():
+            lowered = str(key).lower()
+            if any(word in lowered for word in _QUANTITY_KEY_EXCLUDES):
                 continue
-            match = re.fullmatch(r"\s*(\d+)\s*", str(value))
-            if match:
-                parsed = int(match.group(1))
-                if parsed > 0:
+            if "quant" in lowered or lowered.endswith("_num") or lowered.endswith("num"):
+                parsed = _quantity_value(value)
+                if parsed is not None:
                     return parsed
     return None
 
