@@ -7,6 +7,7 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once '../../config/database.php';
+require_once '../../includes/reporting_movements.php';
 $page_title = 'سجل الحركات المالي الشامل';
 
 // Date filters
@@ -51,7 +52,9 @@ try {
             'balance_before' => $row['balance_before'] ?? null,
             'balance_after' => $row['balance_after'] ?? null,
             'desc' => $desc,
-            'source' => 'bank'
+            'source' => 'bank',
+            'account_key' => 'bank_transactions:' . ($row['bank_account_id'] ?? 'none'),
+            'seq' => (int)($row['id'] ?? 0),
         ];
     }
 } catch (Exception $e) { 
@@ -86,7 +89,9 @@ try {
             'balance_before' => $row['balance_before'] ?? null,
             'balance_after' => $row['balance_after'] ?? null,
             'desc' => $desc,
-            'source' => 'bank'
+            'source' => 'bank',
+            'account_key' => 'bank_account_transactions:' . ($row['account_id'] ?? 'none'),
+            'seq' => (int)($row['id'] ?? 0),
         ];
     }
 } catch (Exception $e) { }
@@ -111,10 +116,23 @@ try {
             'balance_before' => $row['balance_before'] ?? null,
             'balance_after' => $row['balance_after'] ?? null,
             'desc' => $desc,
-            'source' => 'cash'
+            'source' => 'cash',
+            'account_key' => 'cash_transactions',
+            'seq' => (int)($row['id'] ?? 0),
         ];
     }
 } catch (Exception $e) { }
+
+// الرصيد قبل/بعد: يُحسب لكل حساب بترتيب التاريخ على كل الحركات قبل الفلترة،
+// فتبقى الأرصدة صحيحة حتى عند عرض فترة جزئية.
+foreach ($all_transactions as &$txn) {
+    $t = strtolower((string)$txn['type']);
+    $sign = in_array($t, ['transfer_in', 'deposit', 'in'], true) ? 1
+        : (in_array($t, ['transfer_out', 'withdraw', 'withdrawal', 'out'], true) ? -1 : 0);
+    $txn['signed_amount'] = $sign * abs((float)$txn['amount']);
+}
+unset($txn);
+$all_transactions = yaman_running_balances($all_transactions);
 
 // ========================================================================
 // تطبيق الفلاتر والترتيب 
