@@ -45,6 +45,7 @@ $sql = "SELECT
     pc.card_number,
     pc.card_name,
     pc.initial_balance,
+    pc.original_face_value,
     COALESCE(SUM(COALESCE(pb.grand_total_yer, pb.final_amount)), 0) as purchase_amount,
     pc.balance,
     pc.card_purchase_amount,
@@ -65,7 +66,7 @@ if (!empty($filter_search)) {
 }
 
 // Add GROUP BY since we're using aggregate function
-$sql .= " GROUP BY pc.id, pc.card_number, pc.card_name, pc.initial_balance, pc.balance, pc.card_purchase_amount, pc.deferred_discount_initial, pc.deferred_discount_remaining, pc.closed_at, pc.rounding_writeoff_amount, pc.deferred_release_amount, pc.created_at";
+$sql .= " GROUP BY pc.id, pc.card_number, pc.card_name, pc.initial_balance, pc.original_face_value, pc.balance, pc.card_purchase_amount, pc.deferred_discount_initial, pc.deferred_discount_remaining, pc.closed_at, pc.rounding_writeoff_amount, pc.deferred_release_amount, pc.created_at";
 
 // Add sorting
 $sort_direction = ($sort_order === 'asc') ? 'ASC' : 'DESC';
@@ -231,9 +232,10 @@ include '../../includes/header.php';
                             $can_round_close = empty($item['closed_at']) && yamanPurchaseCardCanRoundClose((float)$initial_balance,(float)$current_balance);
 
                             // Calculate profit for this card
-                            $profit = $initial_balance - $card_purchase_amount;
-                            $profit_percentage = ($card_purchase_amount > 0) ? ($profit / $card_purchase_amount) * 100 : 0;
-                            $discount_commission_percentage = ($initial_balance > 0) ? ($profit / $initial_balance) * 100 : 0;
+                            $face_value = yamanPurchaseCardOriginalFace($item);
+                            $profit = $face_value - $card_purchase_amount;
+                            $profit_percentage = ($face_value > 0) ? ($profit / $face_value) * 100 : 0;
+                            $discount_commission_percentage = ($face_value > 0) ? ($profit / $face_value) * 100 : 0;
 
                             $total_card_purchase_amount += $card_purchase_amount;
                             $total_initial_balance += $initial_balance;
@@ -255,13 +257,13 @@ include '../../includes/header.php';
                                 <?php echo number_format($purchase_amount, 0, '', ''); ?> <?php echo $currency_symbol; ?>
                             </td>
                             <td class="px-6 py-4 whitespace-nowrap text-sm font-bold text-green-600">
-                                <div><?php echo number_format($current_balance, 0, '', ''); ?> <?php echo $currency_symbol; ?></div>
+                                <div><?php echo number_format($current_balance, 2); ?> <?php echo $currency_symbol; ?></div>
                                 <?php $deferred_rem = (float)($item['deferred_discount_remaining'] ?? 0); ?>
                                 <div class="text-xs font-normal text-amber-700 mt-0.5">مؤجل متبقي: <?php echo number_format($deferred_rem, 2); ?> <?php echo $currency_symbol; ?></div>
                                 <?php if (!empty($item['closed_at'])): ?><div class="text-xs font-bold text-gray-500 mt-1">مغلقة</div><?php endif; ?>
                             </td>
                             <td class="px-6 py-4 whitespace-nowrap text-sm font-bold <?php echo ($profit >= 0) ? 'text-teal-600' : 'text-orange-600'; ?>">
-                                <?php echo number_format($profit, 0, '', ''); ?> <?php echo $currency_symbol; ?>
+                                <?php echo number_format($profit, 2); ?> <?php echo $currency_symbol; ?>
                             </td>
                             <td class="px-6 py-4 whitespace-nowrap text-sm font-semibold <?php echo $profit_percentage >= 0 ? 'text-green-600' : 'text-red-600'; ?>">
                                 <?php echo number_format($profit_percentage, 2); ?>%
