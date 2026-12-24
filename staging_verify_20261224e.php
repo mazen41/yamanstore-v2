@@ -5,6 +5,7 @@
 if (($_SERVER['HTTP_HOST'] ?? '') !== 'staging.yamanstore.org') { http_response_code(404); exit; }
 if (!hash_equals('81745ec1bd481a127df500be91817083', (string)($_GET['t'] ?? ''))) { http_response_code(404); exit; }
 header('Content-Type: application/json; charset=utf-8');
+set_exception_handler(static function ($e) { http_response_code(200); echo json_encode(['error' => $e->getMessage(), 'at' => basename($e->getFile()) . ':' . $e->getLine()]); });
 require_once __DIR__ . '/config/database.php';
 require_once __DIR__ . '/includes/account_helpers.php';
 require_once __DIR__ . '/includes/reporting_movements.php';
