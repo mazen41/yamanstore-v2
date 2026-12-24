@@ -1,5 +1,5 @@
 <?php
-// Read-only verification 2026-12-24: cash flow today + tomorrow range.
+// Read-only verification 2026-12-24 (retrigger deploy): cash flow today + tomorrow range.
 // Token-guarded, staging host only. Stub to 410 after use.
 if ((['HTTP_HOST'] ?? '') !== 'staging.yamanstore.org') { http_response_code(404); exit; }
 if (!hash_equals('0b475107c8ed92ab2d7d07e969dcbd11', (string)($_GET['t'] ?? ''))) { http_response_code(403); exit; }
