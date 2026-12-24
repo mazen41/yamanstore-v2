@@ -128,7 +128,7 @@ out('orders', $db->query('SELECT id, order_number, status, basket_id, purchase_g
 out('basket_items_links', $db->query('SELECT basket_id, order_id, COUNT(*) AS n FROM basket_items WHERE order_id IS NOT NULL GROUP BY basket_id, order_id')->fetchAll(PDO::FETCH_ASSOC));
 try { out('journal_90_110', $db->query(
     "SELECT je.id, je.entry_date, je.source_module, je.source_id, je.description,
-            GROUP_CONCAT(CONCAT(a.code, ':', jei.type, ':', jei.amount) ORDER BY jei.id SEPARATOR ' | ') AS lines
+            GROUP_CONCAT(CONCAT(a.code, ':', jei.type, ':', jei.amount) ORDER BY jei.id SEPARATOR ' | ') AS entry_lines
      FROM journal_entries je JOIN journal_entry_items jei ON jei.entry_id = je.id
      JOIN accounts a ON a.id = jei.account_id
      WHERE je.id >= 90 GROUP BY je.id ORDER BY je.id"
