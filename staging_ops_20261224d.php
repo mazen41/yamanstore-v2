@@ -22,7 +22,7 @@ function figures(PDO $db): array {
     $pl = yaman_ledger_profit_loss($db, '1900-01-01', $today);
     $bs = yaman_ledger_balance_sheet($db, $today);
     $journal = $db->query("SELECT COUNT(*) entries, COALESCE(SUM(id),0) id_sum FROM journal_entries")->fetch(PDO::FETCH_ASSOC);
-    $lines = $db->query("SELECT COUNT(*) lines, COALESCE(SUM(amount),0) amount_sum FROM journal_entry_items")->fetch(PDO::FETCH_ASSOC);
+    $lines = $db->query("SELECT COUNT(*) line_count, COALESCE(SUM(amount),0) amount_sum FROM journal_entry_items")->fetch(PDO::FETCH_ASSOC);
     $hash = $db->query("SELECT MD5(GROUP_CONCAT(CONCAT(id,':',entry_id,':',account_id,':',type,':',amount) ORDER BY id SEPARATOR '|')) h FROM journal_entry_items")->fetchColumn();
     $entryHash = $db->query("SELECT MD5(GROUP_CONCAT(CONCAT(id,':',entry_date,':',COALESCE(source_module,''),':',COALESCE(source_id,'')) ORDER BY id SEPARATOR '|')) h FROM journal_entries")->fetchColumn();
     return [
@@ -31,7 +31,7 @@ function figures(PDO $db): array {
                  'operating_expenses'=>round($pl['operating_expenses'],2),'net'=>round($pl['net_profit'],2)],
         'bs_period_result' => round((float)end($bs['equity'])['value'],2),
         'bs_difference' => round($bs['difference'],2),
-        'journal_entries' => (int)$journal['entries'], 'journal_lines' => (int)$lines['lines'],
+        'journal_entries' => (int)$journal['entries'], 'journal_lines' => (int)$lines['line_count'],
         'journal_lines_hash' => $hash, 'journal_entries_hash' => $entryHash,
     ];
 }
