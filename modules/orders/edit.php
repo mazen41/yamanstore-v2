@@ -259,6 +259,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && !empty($order) && yaman_order_status
         }
         if ($postedTotalPieces < $fetchedPiecesCount) {
             $error_message = 'عدد القطع لا يمكن أن يكون أقل من عدد القطع المجلوبة من SHEIN (' . $fetchedPiecesCount . ').';
+        } elseif ($postedTotalPieces < $currentPiecesCount) {
+            $error_message = 'عدد القطع أقل من قطع سطور الطلب (' . $currentPiecesCount . ').';
         } elseif ($postedTotalPieces > $currentPiecesCount) {
             // Extra pieces used to become empty manual lines; they no longer
             // can. Raise a line quantity instead.
@@ -1202,14 +1204,14 @@ include '../../includes/header.php';
                             <div class="p-5 space-y-1">
                                 <?php if (!empty($original_items)):
                                     $editTotalPieces = array_sum(array_map(static fn($i) => max(1, (int)($i['quantity'] ?? 1)), $original_items));
-                                    $editFetchedPieces = array_sum(array_map(static fn($i) => !empty($i['shein_sku']) ? max(1, (int)($i['quantity'] ?? 1)) : 0, $original_items));
                                 ?>
                                 <div class="money-input-group">
                                     <label><span>إجمالي القطع:</span></label>
                                     <div class="input-wrapper">
                                         <span class="currency">قطعة</span>
-                                        <input type="number" name="edit_total_pieces" id="edit_total_pieces_input" min="<?php echo max(1, $editFetchedPieces); ?>" max="10000" step="1" class="form-input text-indigo-700 border-indigo-200 focus:border-indigo-500" value="<?php echo (int)$editTotalPieces; ?>">
+                                        <input type="number" name="edit_total_pieces" id="edit_total_pieces_input" min="0" max="10000" step="1" class="form-input text-indigo-700 border-indigo-200 focus:border-indigo-500" value="<?php echo (int)$editTotalPieces; ?>">
                                     </div>
+                                    <p id="editPiecesInlineError" class="hidden text-xs font-semibold text-red-600 mt-1" role="alert"></p>
                                 </div>
                                 <?php endif; ?>
 
@@ -1356,6 +1358,8 @@ include '../../includes/header.php';
 <script src="../../assets/js/shein_cart_import.js"></script>
 <script>
 let itemIndex        = <?php echo count($display_items); ?>;
+let editImportedQuantity = 0;
+let editImportedSkuPieces = 0;
 let modificationIndex = <?php echo count($original_damaged_items); ?>;
 let manualOverrideActive = false;
 let savedSummaryValues = null;
@@ -1632,16 +1636,22 @@ document.addEventListener('DOMContentLoaded', () => {
     if (editPiecesInput) {
         editPiecesInput.addEventListener('invalid', () => {
             editPiecesInput.setCustomValidity('');
-            if (editPiecesInput.validity.rangeUnderflow) {
-                editPiecesInput.setCustomValidity(`عدد القطع لا يمكن أن يكون أقل من عدد القطع المجلوبة من SHEIN (${editPiecesInput.min}).`);
-            } else if (editPiecesInput.validity.rangeOverflow) {
+            if (editPiecesInput.validity.rangeOverflow) {
                 editPiecesInput.setCustomValidity(`عدد القطع يجب أن يكون أقل من أو يساوي ${editPiecesInput.max}.`);
             } else if (editPiecesInput.validity.valueMissing || editPiecesInput.validity.badInput) {
                 editPiecesInput.setCustomValidity('يرجى إدخال عدد قطع صالح.');
             }
         });
-        editPiecesInput.addEventListener('input', () => editPiecesInput.setCustomValidity(''));
+        editPiecesInput.addEventListener('input', () => { editPiecesInput.setCustomValidity(''); validateEditPieces(); });
     }
+    document.addEventListener('yaman:shein-cart-change', event => {
+        editImportedQuantity = event.detail ? (Number(event.detail.item_count) || 0) : 0;
+        editImportedSkuPieces = event.detail
+            ? (event.detail.items || []).filter(item => !item._removed && String(item.goods_sn || '').trim() !== '')
+                .reduce((sum, item) => sum + Math.max(1, parseInt(item.quantity, 10) || 1), 0)
+            : 0;
+        updateAllTotals();
+    });
     const addonsEditInput = document.getElementById('addons_price_input');
     if (addonsEditInput) {
         addonsEditInput.addEventListener('invalid', () => {
@@ -1699,6 +1709,18 @@ document.addEventListener('DOMContentLoaded', () => {
     editForm.addEventListener('submit', function(event) {
         clearEditInlineErrors(editForm);
         if (editBanner) editBanner.classList.add('hidden');
+
+        if (!validateEditPieces()) {
+            event.preventDefault();
+            const piecesInput = document.getElementById('edit_total_pieces_input');
+            if (editBanner) {
+                editBanner.textContent = document.getElementById('editPiecesInlineError')?.textContent || 'تعذر الحفظ: تحقق من عدد القطع';
+                editBanner.classList.remove('hidden');
+            }
+            piecesInput?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            setTimeout(() => piecesInput?.focus({ preventScroll: true }), 0);
+            return;
+        }
 
         if (!editForm.checkValidity()) {
             event.preventDefault();
@@ -1775,6 +1797,44 @@ const DISCOUNT_TYPE         = '<?php echo htmlspecialchars($is_coupon_discount ?
 const DISCOUNT_VALUE        = <?php echo floatval($is_coupon_discount ? (!empty($order['coupon_discount_type']) ? $order['coupon_discount_value'] : ($order['coupon_discount_amount'] ?? 0)) : $order['automatic_discount_percentage']); ?>;
 const DISCOUNT_MAX          = <?php echo floatval($order['coupon_max_discount_amount'] ?? 0); ?>;
 
+// Pieces validation lives on the field, not at submit time. The count must
+// match the live lines (existing table + fetched cart); removing a line
+// auto-adjusts it in updateAllTotals instead of trapping on a stale minimum.
+function editLiveLineCounts() {
+    let skuPieces = editImportedSkuPieces;
+    let totalPieces = editImportedQuantity;
+    document.querySelectorAll('#items-container .item-row').forEach(row => {
+        const qty = Math.max(1, parseInt(row.querySelector('.item-quantity')?.value, 10) || 1);
+        const hasSku = Array.from(row.querySelectorAll('input[name$="[sku]"], input[name$="[shein_sku]"]'))
+            .some(input => input.value.trim() !== '');
+        totalPieces += qty;
+        if (hasSku) skuPieces += qty;
+    });
+    return { skuPieces, totalPieces };
+}
+
+function validateEditPieces() {
+    const piecesInput = document.getElementById('edit_total_pieces_input');
+    const errorEl = document.getElementById('editPiecesInlineError');
+    if (!piecesInput || !errorEl) return true;
+    const { skuPieces, totalPieces } = editLiveLineCounts();
+    const pieces = parseInt(piecesInput.value, 10);
+    let message = '';
+    if (totalPieces === 0) {
+        message = 'لا توجد سطور منتجات في الطلب؛ اجلب سلة SHEIN أو أعد تحميل الصفحة.';
+    } else if (!Number.isInteger(pieces) || pieces < skuPieces) {
+        message = `عدد القطع (${Number.isInteger(pieces) ? pieces : 0}) أقل من قطع سطور SHEIN (${skuPieces}). ارفع العدد أو احذف سطرًا.`;
+    } else if (pieces < totalPieces) {
+        message = `عدد القطع (${pieces}) أقل من قطع سطور الطلب (${totalPieces}).`;
+    } else if (pieces > totalPieces) {
+        message = `عدد القطع (${pieces}) أكبر من قطع سطور الطلب (${totalPieces}). عدّل كمية سطر بدل إضافة قطع يدوية.`;
+    }
+    errorEl.textContent = message;
+    errorEl.classList.toggle('hidden', message === '');
+    piecesInput.classList.toggle('border-red-500', message !== '');
+    return message === '';
+}
+
 function updateAllTotals() {
     const originalById = new Map(ORIGINAL_ITEM_TOTALS.map(item => [Number(item.id), Number(item.total)]));
     const postedById = new Map();
@@ -1808,34 +1868,18 @@ function updateAllTotals() {
         : DB_SUBTOTAL + subtotalDelta;
     const subtotal = Math.round((baseSubtotal + addonsDelta) * 100) / 100;
     document.getElementById('subtotal_input').value = subtotal.toFixed(2);
-    // Live piece count = sum of current line quantities (removed lines are no longer in the DOM)
-    const livePieceCount = Array.from(document.querySelectorAll('#items-container .item-quantity'))
-        .reduce((sum, input) => sum + (parseInt(input.value, 10) || 0), 0);
+    // Pieces auto-adjust to the live lines (existing + fetched cart) on
+    // every totals update — quantity edits and line removals included,
+    // down to zero when the last line is removed. No native minimum: a
+    // stale min trapped the form after a removal; inline validation rules.
     const piecesInput = document.getElementById('edit_total_pieces_input');
     if (piecesInput) {
-        // Follow line-quantity changes, but never erase extra pieces the admin
-        // typed into عدد القطع (they become new empty lines on save).
-        const lastLive = parseInt(piecesInput.dataset.lastLivePieces || '', 10);
-        const typed = parseInt(piecesInput.value, 10) || 0;
-        if (Number.isFinite(lastLive) && typed > lastLive) {
-            piecesInput.value = String(Math.max(livePieceCount, typed + (livePieceCount - lastLive)));
-        } else {
-            piecesInput.value = String(livePieceCount);
-        }
-        piecesInput.dataset.lastLivePieces = String(livePieceCount);
-    }
-    // Minimum = pieces of SHEIN/SKU rows still in the list (never the originally fetched count)
-    if (piecesInput) {
-        let liveFetchedPieces = 0;
-        document.querySelectorAll('#items-container .item-row').forEach(row => {
-            const hasSku = Array.from(row.querySelectorAll('input[name$="[sku]"], input[name$="[shein_sku]"]'))
-                .some(input => input.value.trim() !== '');
-            if (hasSku) liveFetchedPieces += Math.max(1, parseInt(row.querySelector('.item-quantity')?.value, 10) || 1);
-        });
-        piecesInput.min = String(Math.max(1, liveFetchedPieces));
+        piecesInput.min = '0';
+        piecesInput.value = String(editLiveLineCounts().totalPieces);
     }
     updateItemsBadge();
     document.dispatchEvent(new CustomEvent('yaman:existing-lines-change'));
+    validateEditPieces();
     const lineSum = Array.from(document.querySelectorAll('#items-container .item-row .item-total'))
         .reduce((sum, input) => sum + (parseFloat(input.value) || 0), 0);
     const sheinAdjustment = document.getElementById('shein_adjustment_preview');
@@ -1899,15 +1943,9 @@ function removeItem(button) {
     const sku = row.querySelector('input[name$="[sku]"]')?.value.trim() || '';
     const sourceId = Number(row.querySelector('input[name$="[id]"]')?.value || 0);
     const original = Number(row.dataset.originalTotal || 0);
-    const isShein = !!row.querySelector('.shein-cart-card');
-    const hasCustomName = name !== '' && name !== 'قطع يدوية';
-    // Auto-created empty manual row: removed silently, never recorded as damaged
-    const isEmptyManual = !isShein && sku === '' && total === 0 && (name === '' || name === 'قطع يدوية');
-    if (isEmptyManual || total <= 0) {
-        const piecesInput = document.getElementById('edit_total_pieces_input');
-        const qty = Math.max(0, parseInt(row.querySelector('.item-quantity')?.value, 10) || 0);
-        if (piecesInput) piecesInput.value = String(Math.max(0, (parseInt(piecesInput.value, 10) || 0) - qty));
-    } else if (total > 0) {
+    // Priced lines move to damaged; empty/manual lines just go. Pieces
+    // auto-adjust in updateAllTotals after the row is removed.
+    if (total > 0) {
         addModificationRow({name, amount: total, sourceId, sourceTotal: total, sourceOriginal: original});
     }
     row.remove();

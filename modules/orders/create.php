@@ -190,6 +190,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         }
         $shein_items = $skuCardRows;
         if ($skuCardRows) {
+            if (is_numeric($submittedCartItems['item_count'] ?? null) && (int)$submittedCartItems['item_count'] < $skuCardPieces) {
+                $errors[] = 'عدد القطع لا يمكن أن يكون أقل من عدد القطع المجلوبة من SHEIN (' . $skuCardPieces . ').';
+            }
             $flatItemCount = min($maxOrderQuantity, max(1, $skuCardPieces));
         }
         // items[0][total] is entered in YER ("الإجمالي (ريال يمني)"): save it
@@ -267,8 +270,16 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         $submittedTotalAmount = is_numeric($submittedCartItems['total'] ?? null)
             ? round((float)$submittedCartItems['total'], 2)
             : $effectiveSheinTotalYer;
-        if ($submittedTotalCount < $fetchedCount) {
-            $submittedTotalCount = $fetchedCount;
+        // Pieces must match the SHEIN lines exactly: fewer is refused,
+        // more cannot become manual lines. The form validates this inline
+        // and auto-adjusts pieces when a line is removed, so a mismatch
+        // here is a stale/tampered POST.
+        if ($fetchedCount === 0) {
+            $errors[] = 'لا توجد سطور SHEIN في الطلب؛ اجلب سلة أو امسح رابط السلة.';
+        } elseif ($submittedTotalCount < $fetchedCount) {
+            $errors[] = 'عدد القطع لا يمكن أن يكون أقل من عدد القطع المجلوبة من SHEIN (' . $fetchedCount . ').';
+        } elseif ($submittedTotalCount > $fetchedCount) {
+            $errors[] = 'عدد القطع أكبر من قطع سطور SHEIN (' . $fetchedCount . ')؛ عدّل كمية سطر بدل إضافة قطع يدوية.';
         }
         if ($submittedTotalAmount + 0.01 < $effectiveSheinTotalYer) {
             $errors[] = 'إجمالي الطلب لا يمكن أن يقل عن إجمالي سلة SHEIN المستوردة.';
@@ -1114,9 +1125,10 @@ $oldCouponCode = $_SERVER['REQUEST_METHOD'] === 'POST' ? (string)($_POST['coupon
                                         <label class="block text-sm font-medium text-gray-700 mb-2">عدد القطع</label>
                                         <div class="flex items-center gap-2">
                                             <button type="button" data-quantity-step="-1" class="rounded border px-3 py-2" aria-label="تقليل الكمية">−</button>
-                                            <input type="number" name="items[0][item_count]" value="<?php echo htmlspecialchars($oldItemCount, ENT_QUOTES, 'UTF-8'); ?>" min="1" max="10000" class="form-input item-quantity text-center" oninput="updateTotals()">
+                                            <input type="number" id="create_total_pieces_input" name="items[0][item_count]" value="<?php echo htmlspecialchars($oldItemCount, ENT_QUOTES, 'UTF-8'); ?>" min="1" max="10000" class="form-input item-quantity text-center" oninput="updateTotals()">
                                             <button type="button" data-quantity-step="1" class="rounded border px-3 py-2" aria-label="زيادة الكمية">+</button>
                                         </div>
+                                        <p id="piecesInlineError" class="hidden text-xs font-semibold text-red-600 mt-1" role="alert"></p>
                                     </div>
                                     <div>
                                         <div>
@@ -1577,6 +1589,31 @@ document.addEventListener('DOMContentLoaded', () => {
     let flatQuantity = Math.max(0, parseInt(document.querySelector('input[name="items[0][item_count]"]')?.value, 10) || 0);
     let typedTotalExcess = 0;
 
+    // Pieces validation lives on the field, not at submit time: typing a
+    // count that disagrees with the SHEIN lines shows an inline message
+    // immediately, and removing a line auto-adjusts the count (see the
+    // cart-change handler) instead of trapping the form on a stale minimum.
+    function validatePiecesInline() {
+        const quantityInput = document.querySelector('input[name="items[0][item_count]"]');
+        const errorEl = document.getElementById('piecesInlineError');
+        if (!quantityInput || !errorEl) return true;
+        let message = '';
+        if (sheinImportedQuantity !== null) {
+            const pieces = parseInt(quantityInput.value, 10);
+            if (sheinImportedQuantity === 0) {
+                message = 'لا توجد سطور SHEIN في الطلب؛ اجلب سلة أو امسح رابط السلة.';
+            } else if (!Number.isInteger(pieces) || pieces < sheinImportedQuantity) {
+                message = `عدد القطع (${Number.isInteger(pieces) ? pieces : 0}) أقل من قطع سطور SHEIN (${sheinImportedQuantity}). ارفع العدد أو احذف سطرًا من السلة.`;
+            } else if (pieces > sheinImportedQuantity) {
+                message = `عدد القطع (${pieces}) أكبر من قطع سطور SHEIN (${sheinImportedQuantity}). عدّل كمية سطر SHEIN بدل إضافة قطع يدوية.`;
+            }
+        }
+        errorEl.textContent = message;
+        errorEl.classList.toggle('hidden', message === '');
+        quantityInput.classList.toggle('border-red-500', message !== '');
+        return message === '';
+    }
+
     (function bindManualSheinSync() {
         const quantityInput = document.querySelector('input[name="items[0][item_count]"]');
         const totalInput = document.querySelector('input[name="items[0][total]"]');
@@ -1616,15 +1653,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (sheinImportedQuantity === null) {
                     flatQuantity = Math.max(0, parseInt(quantityInput.value, 10) || 0);
                 }
+                validatePiecesInline();
             });
             quantityInput.addEventListener('change', () => {
-                if (sheinImportedQuantity !== null) {
-                    // Pieces come from the SHEIN lines only; extra pieces
-                    // cannot become manual lines.
-                    quantityInput.value = String(sheinImportedQuantity);
-                    quantityInput.setCustomValidity('');
-                    updateTotals();
-                }
+                validatePiecesInline();
+                updateTotals();
             });
         }
         if (totalInput) {
@@ -1652,7 +1685,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 typedTotalExcess = Math.max(0, Math.round((flatTypedTotal - sheinImportedTotalYer + Number.EPSILON) * 100) / 100);
             }
             if (quantityInput) {
-                quantityInput.min = String(Math.max(1, sheinImportedQuantity));
+                // No native minimum in cart mode: a stale min trapped the
+                // form after removing a line. Inline validation rules here,
+                // and pieces auto-adjust to the live lines on every change
+                // (fetch, quantity edit, removal — including the last line).
+                quantityInput.min = '0';
                 quantityInput.dataset.preserveTotal = '1';
                 quantityInput.value = String(sheinImportedQuantity);
             }
@@ -1676,6 +1713,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             renderSheinProductGroups();
         }
+        validatePiecesInline();
         Promise.resolve(updateTotals()).then(() => {
             if (event.detail) {
                 const couponEl = document.getElementById('coupon_code');
@@ -1993,6 +2031,17 @@ document.addEventListener('DOMContentLoaded', () => {
                 invalids[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
                 setTimeout(() => invalids[0].focus({ preventScroll: true }), 0);
             }
+            return;
+        }
+        if (!validatePiecesInline()) {
+            event.preventDefault();
+            const piecesInput = document.getElementById('create_total_pieces_input');
+            if (createBanner) {
+                createBanner.textContent = document.getElementById('piecesInlineError')?.textContent || 'تعذر الحفظ: تحقق من عدد القطع';
+                createBanner.classList.remove('hidden');
+            }
+            piecesInput?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            setTimeout(() => piecesInput?.focus({ preventScroll: true }), 0);
             return;
         }
         const hasToken = !!(document.getElementById('sheinCartImportToken')?.value || '').trim();

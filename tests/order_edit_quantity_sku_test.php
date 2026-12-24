@@ -11,7 +11,8 @@ qty_assert(str_contains($edit, "\$safe_sku = (!empty(\$sku_value)) ? \$sku_value
 // Quantity raise recalculates plain-row total; pieces raise survives updateAllTotals.
 qty_assert(str_contains($edit, 'scale the line total by the quantity change'), 'Plain quantity change scales total.');
 qty_assert(str_contains($edit, 'data-previous-quantity'), 'Previous quantity tracked.');
-qty_assert(str_contains($edit, 'lastLivePieces'), 'Manual piece count preserved.');
+qty_assert(str_contains($edit, 'function validateEditPieces()'), 'Pieces validated inline on the field.');
+qty_assert(!str_contains($edit, 'lastLivePieces'), 'Typed extra pieces are not preserved as placeholder lines.');
 qty_assert(!str_contains($edit, "'name' => 'قطع يدوية'"), 'Extra pieces must not become manual lines.');
 qty_assert(str_contains($edit, 'لا يمكن إضافة سطر منتج يدوي جديد'), 'New manual lines are rejected with a visible error.');
 // Refusal is visible.
